@@ -334,15 +334,12 @@ extension SVG {
             [curve.x1, curve.y1, curve.x2, curve.y2].map { number($0, decimals: 3) }.joined(separator: " ")
         }
 
-        /// A colour as sRGB hex, which browsers animate everywhere. Colours more vivid than sRGB are brought inside it.
+        /// A colour in Display P3, as CSS writes it: browsers that show P3 show it exactly. Chromium draws a colour
+        /// that animates in sRGB; one that doesn't change stays P3.
         static func color(_ color: Blink.Color) -> String {
-            let c = color.sRGB
-            func byte(_ v: Double) -> String {
-                let text = String(Int((min(max(v, 0), 1) * 255).rounded()), radix: 16)
-                return text.count == 1 ? "0" + text : text
-            }
-            return "#" + byte(c.red) + byte(c.green) + byte(c.blue)
-                + (color.alpha.value < 1 ? byte(color.alpha.value) : "")
+            let channels = [color.red, color.green, color.blue].map { number($0, decimals: 4) }.joined(separator: " ")
+            return "color(display-p3 \(channels)"
+                + (color.alpha.value < 1 ? " / \(number(color.alpha.value, decimals: 4)))" : ")")
         }
 
         static func escaped(_ text: String) -> String {
