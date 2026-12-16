@@ -2,9 +2,10 @@
     import Blink
     import Foundation
 
-    /// The check scene: words of a question pop up in a row, fly into an object, which becomes a card. Text, rows,
-    /// padding, backgrounds, parts, tracks, springs, bent moves, cues, a glow and a typeface of our own: what every
-    /// output has to draw the same. Labelled for the output drawing it, with a glow of a given size.
+    /// The check scene: words of a question pop up in a row, fly into an object, which becomes a card; then the next
+    /// scene pushes in. Text, rows, padding, backgrounds, parts, tracks, springs, bent moves, cues, a glow, a typeface of
+    /// our own and a transition: what every output has to draw the same. Labelled for the output drawing it, with a
+    /// glow of a given size.
     struct Demo {
         let label: String
         let typeface: Typeface
@@ -56,7 +57,17 @@
             }
         }
 
+        /// Both scenes, the second pushing in from the right.
         var scene: Blink.Scene {
+            SceneGroup(background: Self.ground) {
+                question
+                outputs.transition(.push(from: .trailing), over: 0.6, .slowInOut)
+            }
+            .scene
+        }
+
+        /// The question becoming a card.
+        var question: Blink.Scene {
             let tidy = Cue("tidy up", at: 3.2)
             let card = Cue("card", at: 3.3)
             let object = Placement.place(of: "object")
@@ -109,6 +120,27 @@
                     .color(Self.ink)
                     .opacity(Track<Opacity>(0).hold(for: 0.2).slowInOut(to: 1, over: 0.4))
                     .at(Point(960, 960))
+                Text("Demo · \(label)", font: Font(typeface, size: 28, weight: .semibold))
+                    .color(Self.muted)
+                    .at(Point(80, 80), anchor: .leading)
+            }
+        }
+
+        /// The same scene, every output.
+        var outputs: Blink.Scene {
+            Blink.Scene(length: 3, background: Self.ground) {
+                Text("One scene, every output.", font: Font(typeface, size: 56, weight: .semibold))
+                    .color(Self.ink)
+                    .at(Point(960, 440))
+                Row(gap: 24) {
+                    for name in ["Video", "Web", "SwiftUI"] {
+                        Text(name, font: Font(typeface, size: 40, weight: .semibold))
+                            .color(Self.ink)
+                            .padding(Insets(horizontal: 30, vertical: 14))
+                            .background(Box().radius(22).fill(Self.blue))
+                    }
+                }
+                .at(Point(960, 600))
                 Text("Demo · \(label)", font: Font(typeface, size: 28, weight: .semibold))
                     .color(Self.muted)
                     .at(Point(80, 80), anchor: .leading)
