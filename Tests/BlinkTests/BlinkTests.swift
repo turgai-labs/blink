@@ -194,6 +194,66 @@ struct CompositionTests {
     }
 }
 
+struct SceneGroupTests {
+    func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
+            if case .box(let box) = $0 { box } else { nil }
+        }
+    }
+    /// A scene with one 10-point box at a point, on a background of its own.
+    func scene(_ length: Length, size: Size = Size(1000, 500), at point: Point = Point(100, 100)) -> Scene {
+        Scene(size: size, length: length, background: .white) { Box(size: Size(10, 10)).at(point) }
+    }
+
+    @Test func scenesFollowEachOtherOverlappingByTheirTransitions() {
+        let group = SceneGroup(size: Size(1000, 500)) {
+            scene(4)
+            scene(6).transition(.opacity, over: 1)
+            scene(3)
+        }
+        #expect(group.scene.length == 12)
+        // Each scene is its background and its box: one scene before the dissolve, two during it.
+        #expect(boxes(group.scene, at: 2).count == 2)
+        #expect(boxes(group.scene, at: 3.5).count == 4)
+        #expect(boxes(group.scene, at: 10).count == 2)
+    }
+
+    @Test func aDissolveFadesTheSceneComingInOverTheOneGoingOut() {
+        let group = SceneGroup(size: Size(1000, 500)) {
+            scene(4)
+            scene(6).transition(.opacity, over: 1, .linear)
+        }
+        let opacities = boxes(group.scene, at: 3.5).map(\.opacity)
+        #expect(opacities == [1, 1, 0.5, 0.5])
+    }
+
+    @Test func aPushSlidesOneSceneInAndTheOtherOut() {
+        let group = SceneGroup(size: Size(1000, 500)) {
+            scene(4)
+            scene(6).transition(.push(from: .trailing), over: 1, .linear)
+        }
+        // Halfway, the scene going out is half off to the left, the one coming in half on from the right.
+        let centers = boxes(group.scene, at: 3.5).map(\.center)
+        #expect(centers == [Point(0, 250), Point(-400, 100), Point(1000, 250), Point(600, 100)])
+    }
+
+    @Test func aRemovalGoesToTheLookItsTransitionWouldComeInFrom() {
+        // Coming in from the right while the other goes out to the left is a push.
+        #expect(
+            Transition.asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .leading))
+                == .push(from: .trailing))
+    }
+
+    @Test func aSceneKeepsItsOwnPointsAndASmallerOneSitsInTheMiddle() {
+        let group = SceneGroup(size: Size(1000, 500)) {
+            scene(1)
+            scene(1, size: Size(100, 100), at: Point(0, 0))
+        }
+        #expect(boxes(group.scene, at: 0.5).map(\.center) == [Point(500, 250), Point(100, 100)])
+        #expect(boxes(group.scene, at: 1.5).map(\.center) == [Point(500, 250), Point(450, 200)])
+    }
+}
+
 struct ColorTests {
     @Test func sRGBRoundTripsThroughDisplayP3() {
         let blue = Color(sRGB: 0x2864e8)

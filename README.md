@@ -53,7 +53,7 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 
 | Module | What it is | Platforms |
 | --- | --- | --- |
-| `Blink` | Elements (`Text`, `Box`, `Row`, `Group`, `Run`, and parts you make), tracks, curves and cues, and scenes | Any, Linux included |
+| `Blink` | Elements (`Text`, `Box`, `Row`, `Group`, `Run`, and parts you make), tracks, curves and cues, scenes and scene groups | Any, Linux included |
 | `BlinkLayout` | A scene laid out once into a `Composition`: where every element is and how big, each value still a track; and its `Picture` at any moment | Any, Linux included |
 | `BlinkCoreText` | Text measured as Core Text lays it out, for the Apple renderers | Apple |
 | `BlinkVideo` | Core Animation drawn offscreen into Metal, encoded with AVFoundation: HEVC or ProRes, sRGB or Display P3 10-bit; stills, contact sheets and wedges | Apple |
@@ -72,6 +72,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Tracks and cues.** A track is where a value starts, then moves: `hold`, `linear`, `slowIn`, `slowOut`, `slowInOut`,
   `spring`, any Bézier, bent through a point or smooth through stops. A `Cue` names a moment; moves that start from it
   move when it moves.
+- **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with SwiftUI's transitions,
+  `.transition(.push(from: .trailing), over: 0.6)`, overlapping the scene before.
 - **Types keep it honest.** Moments and lengths are never negative, opacities stay between 0 and 1, distances never go
   below zero, and only a scene makes its frames.
 
@@ -95,8 +97,9 @@ Blink is declarative: a scene says what is there and how it moves, and nothing e
 6. **What renderers read is data.** A track is a chain of moves a renderer can inspect and translate exactly, as the
    web turns moves into SVG curves; a function of time is the escape hatch, and is sampled.
 7. **Illegal states can't be written,** and effects live only in renderers.
-8. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; time is
-   Fran's continuous time (Elliott and Hudak, 1997), with frames only where something is drawn.
+8. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; scenes
+   take SwiftUI's transitions; time is Fran's continuous time (Elliott and Hudak, 1997), with frames only where
+   something is drawn.
 
 ## Try it
 
