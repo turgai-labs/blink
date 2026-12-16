@@ -1,0 +1,191 @@
+/// A value that has an in-between, so a move can carry it from one value to another.
+public protocol Interpolatable: Sendable {
+    /// The value a fraction of the way between two: 0 is `from`, 1 is `to`; a spring may go past either end.
+    static func interpolate(_ from: Self, _ to: Self, _ progress: Double) -> Self
+}
+
+extension Double: Interpolatable {
+    public static func interpolate(_ from: Double, _ to: Double, _ progress: Double) -> Double {
+        from + (to - from) * progress
+    }
+}
+extension Point: Interpolatable {
+    public static func interpolate(_ from: Point, _ to: Point, _ progress: Double) -> Point {
+        Point(.interpolate(from.x, to.x, progress), .interpolate(from.y, to.y, progress))
+    }
+}
+extension Distance: Interpolatable {
+    public static func interpolate(_ from: Distance, _ to: Distance, _ progress: Double) -> Distance {
+        Distance(clamping: .interpolate(from.points, to.points, progress))
+    }
+}
+extension Size: Interpolatable {
+    public static func interpolate(_ from: Size, _ to: Size, _ progress: Double) -> Size {
+        Size(.interpolate(from.width, to.width, progress), .interpolate(from.height, to.height, progress))
+    }
+}
+extension Scale: Interpolatable {
+    public static func interpolate(_ from: Scale, _ to: Scale, _ progress: Double) -> Scale {
+        Scale(clamping: .interpolate(from.factor, to.factor, progress))
+    }
+}
+extension Opacity: Interpolatable {
+    public static func interpolate(_ from: Opacity, _ to: Opacity, _ progress: Double) -> Opacity {
+        Opacity(clamping: .interpolate(from.value, to.value, progress))
+    }
+}
+extension Color: Interpolatable {
+    public static func interpolate(_ from: Color, _ to: Color, _ progress: Double) -> Color {
+        Color(
+            displayP3: .interpolate(from.red, to.red, progress), .interpolate(from.green, to.green, progress),
+            .interpolate(from.blue, to.blue, progress), alpha: .interpolate(from.alpha, to.alpha, progress))
+    }
+}
+
+/// A cubic Bézier from (0, 0) to (1, 1) through two control points, as CSS's `cubic-bezier` and SVG's `keySplines`.
+public struct Bezier: Sendable, Hashable {
+    public let x1: Double
+    public let y1: Double
+    public let x2: Double
+    public let y2: Double
+
+    /// A curve, if its control points' x stay within 0...1, so time only runs forward.
+    public init?(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) {
+        guard (0...1).contains(x1), (0...1).contains(x2) else { return nil }
+        (self.x1, self.y1, self.x2, self.y2) = (x1, y1, x2, y2)
+    }
+    private init(always x1: Double, _ y1: Double, _ x2: Double, _ y2: Double) {
+        (self.x1, self.y1, self.x2, self.y2) = (x1, y1, x2, y2)
+    }
+
+    public static let linear = Bezier(always: 0, 0, 1, 1)
+    public static let slowIn = Bezier(always: 0.42, 0, 1, 1)
+    public static let slowOut = Bezier(always: 0, 0, 0.58, 1)
+    public static let slowInOut = Bezier(always: 0.42, 0, 0.58, 1)
+
+    /// The curve's height at the point it reaches `x`.
+    func y(atX x: Double) -> Double {
+        func coordinate(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
+            let s = 1 - t
+            return 3 * s * s * t * p1 + 3 * s * t * t * p2 + t * t * t
+        }
+        func slope(_ t: Double) -> Double {
+            let s = 1 - t
+            return 3 * s * s * x1 + 6 * s * t * (x2 - x1) + 3 * t * t * (1 - x2)
+        }
+        // Newton's method converges in a few steps on these curves; bisection catches the flat cases it can't.
+        let newton = (0..<8).reduce(x) { t, _ in
+            let d = slope(t)
+            return Swift.abs(d) < 1e-6 ? t : min(1, max(0, t - (coordinate(t, x1, x2) - x) / d))
+        }
+        if Swift.abs(coordinate(newton, x1, x2) - x) < 1e-6 { return coordinate(newton, y1, y2) }
+        let bracket = (0..<40).reduce((low: 0.0, high: 1.0)) { range, _ in
+            let middle = (range.low + range.high) / 2
+            return coordinate(middle, x1, x2) < x ? (middle, range.high) : (range.low, middle)
+        }
+        return coordinate((bracket.low + bracket.high) / 2, y1, y2)
+    }
+}
+
+/// How much a spring overshoots before it settles: 0 not at all, up to 0.95 a lot.
+public struct Bounce: Sendable, Hashable, ExpressibleByFloatLiteral {
+    public let amount: Double
+
+    public init(clamping amount: Double) { self.amount = amount.isFinite ? min(0.95, max(0, amount)) : 0 }
+    public init(floatLiteral amount: Double) {
+        precondition((0...0.95).contains(amount), "a bounce is between 0 and 0.95")
+        self.amount = amount
+    }
+}
+
+/// How a move goes from one value to the next. The names are the animators': ASAS (1982) used hold, linear, slowin,
+/// slowout and slowio.
+public enum Curve: Sendable, Hashable {
+    /// Keeps the value it starts with, and arrives at the next only as the move ends.
+    case hold
+    /// Along a Bézier: `.linear`, `.slowIn` (starts at rest), `.slowOut` (comes to rest), `.slowInOut`, or any other.
+    case bezier(Bezier)
+    /// Overshoots and settles by the end of the move.
+    case spring(Bounce)
+
+    public static let linear = Curve.bezier(.linear)
+    public static let slowIn = Curve.bezier(.slowIn)
+    public static let slowOut = Curve.bezier(.slowOut)
+    public static let slowInOut = Curve.bezier(.slowInOut)
+
+    /// How far along the move is, 0 at its start and 1 at its end, at a fraction of its time.
+    public func progress(_ fraction: Double) -> Double {
+        let u = min(1, max(0, fraction))
+        switch self {
+        case .hold: return u < 1 ? 0 : 1
+        case .bezier(let curve): return curve.y(atX: u)
+        case .spring(let bounce): return Self.spring(u, bounce: bounce)
+        }
+    }
+
+    /// A damped spring, scaled so it has settled exactly at the end.
+    private static func spring(_ u: Double, bounce: Bounce) -> Double {
+        let damping = max(0.05, 1 - bounce.amount)
+        let natural = 6.9 / damping  // settles to a thousandth of its distance by the end
+        func position(_ t: Double) -> Double {
+            if damping >= 1 { return 1 - Math.exp(-natural * t) * (1 + natural * t) }
+            let damped = natural * (1 - damping * damping).squareRoot()
+            return 1 - Math.exp(-damping * natural * t)
+                * (Math.cos(damped * t) + damping * natural / damped * Math.sin(damped * t))
+        }
+        return u >= 1 ? 1 : position(u) / position(1)
+    }
+}
+
+/// A value over time: where it starts, then a chain of moves. ASAS's "newton": an animated number that holds its future
+/// as a chain of curves. Time starts at the start of what holds the track; after its last move it keeps its last value.
+public struct Track<Value: Interpolatable>: Sendable {
+    /// One move: to a value, over a length of time, along a curve.
+    public struct Move: Sendable {
+        public let to: Value
+        public let length: Length
+        public let curve: Curve
+    }
+
+    public let start: Value
+    public let moves: [Move]
+
+    public init(_ start: Value) { (self.start, self.moves) = (start, []) }
+    private init(start: Value, moves: [Move]) { (self.start, self.moves) = (start, moves) }
+
+    /// The value after the last move.
+    public var end: Value { moves.last?.to ?? start }
+    /// How long all the moves take.
+    public var length: Length { moves.reduce(.zero) { $0 + $1.length } }
+
+    public func move(to value: Value, over length: Length, _ curve: Curve) -> Track {
+        Track(start: start, moves: moves + [Move(to: value, length: length, curve: curve)])
+    }
+    public func hold(for length: Length) -> Track { move(to: end, over: length, .hold) }
+    /// Holds until a cue. The cue can't come before the moves so far end: a track only runs forward.
+    public func hold(until cue: Cue) -> Track {
+        guard let gap = cue.moment.since(length.fromStart) else {
+            preconditionFailure("\(cue) comes before this track's moves end, at \(length)")
+        }
+        return hold(for: gap)
+    }
+    public func linear(to value: Value, over length: Length) -> Track { move(to: value, over: length, .linear) }
+    public func slowIn(to value: Value, over length: Length) -> Track { move(to: value, over: length, .slowIn) }
+    public func slowOut(to value: Value, over length: Length) -> Track { move(to: value, over: length, .slowOut) }
+    public func slowInOut(to value: Value, over length: Length) -> Track { move(to: value, over: length, .slowInOut) }
+    public func spring(to value: Value, over length: Length, bounce: Bounce = 0.3) -> Track {
+        move(to: value, over: length, .spring(bounce))
+    }
+
+    /// The value at a moment measured from the track's start.
+    public func value(at moment: Moment) -> Value {
+        let found = moves.reduce((from: start, elapsed: Length.zero, value: Value?.none)) { course, move in
+            guard course.value == nil else { return course }
+            let ends = course.elapsed + move.length
+            guard moment < ends.fromStart else { return (move.to, ends, nil) }
+            let fraction = move.length.seconds > 0 ? (moment.seconds - course.elapsed.seconds) / move.length.seconds : 1
+            return (course.from, ends, Value.interpolate(course.from, move.to, move.curve.progress(fraction)))
+        }
+        return found.value ?? end
+    }
+}

@@ -1,0 +1,32 @@
+# Tests Blink on macOS with the image's Xcode 27, every output included, and on Linux, x86-64 and arm64, where core and
+# the web output build and the Apple-only outputs build empty.
+name: ci
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - name: Swift
+        run: swift --version
+      - name: test
+        timeout-minutes: 30
+        run: swift test
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: swift:6.4-noble
+    steps:
+      - uses: actions/checkout@v7
+      - name: test
+        timeout-minutes: 30
+        run: swift test
