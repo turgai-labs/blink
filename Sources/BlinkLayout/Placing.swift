@@ -1,17 +1,17 @@
 /// Placing elements: each gets a slot in what holds it and the room it's offered, and becomes a layer. Where each layer
 /// ends up is worked out after, once every element is placed: see `LayerTree`.
 extension Composition {
-    /// Nodes stacked in the middle of a space, each offered all of it.
+    /// Nodes stacked in a space, each offered all of it, placed by an alignment: in its middle unless said.
     static func stacked(
-        _ nodes: [Node], in room: Size, under prefix: Identity, in parent: Identity?, startTime: Moment,
-        _ measure: Measure,
-        _ tree: inout LayerTree
+        _ nodes: [Node], in room: Size, alignment: Anchor = .center, under prefix: Identity, in parent: Identity?,
+        startTime: Moment, _ measure: Measure, _ tree: inout LayerTree
     ) -> [Layer] {
         nodes.enumerated().map { place, node in
             let frame = frame(node, offered: room, measure)
             let slot = Rect(
                 origin: Point(
-                    (room.width.points - frame.width.points) / 2, (room.height.points - frame.height.points) / 2),
+                    (room.width.points - frame.width.points) * alignment.x,
+                    (room.height.points - frame.height.points) * alignment.y),
                 size: frame)
             return layer(
                 node, prefix.appending(node.step(at: place)), slot: slot, room: room, in: parent, startTime: startTime,
@@ -71,6 +71,14 @@ extension Composition {
                             measure, &tree)),
                     .constant(start)
                 )
+            case .frame(_, _, let alignment, let nodes):
+                (
+                    .group(
+                        stacked(
+                            nodes, in: start, alignment: alignment, under: identity, in: inside, startTime: startTime,
+                            measure, &tree)),
+                    .constant(start)
+                )
             case .row(let arrangement, let nodes):
                 (
                     .group(
@@ -126,6 +134,11 @@ extension Composition {
             return Size(
                 Distance(clamping: frames.map(\.width.points).max() ?? 0),
                 Distance(clamping: frames.map(\.height.points).max() ?? 0))
+        case .frame(let width, let height, _, let nodes):
+            let frames = nodes.map { frame($0, offered: .zero, measure) }
+            return Size(
+                width ?? Distance(clamping: frames.map(\.width.points).max() ?? 0),
+                height ?? Distance(clamping: frames.map(\.height.points).max() ?? 0))
         case .row(let arrangement, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, measure) }
             let gaps = arrangement.gap.points * Double(max(0, frames.count - 1))

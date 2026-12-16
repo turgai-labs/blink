@@ -48,6 +48,8 @@ public struct Node: Element {
         case run(Run.Window, [Node])
         /// A part made of elements, under its type's name.
         case part(String, [Node])
+        /// Nodes in a frame of a size of its own, either side left to them, placed in it by an alignment.
+        case frame(width: Distance?, height: Distance?, alignment: Anchor, [Node])
     }
 
     public let content: Content
@@ -85,6 +87,7 @@ public struct Node: Element {
         case .row: "row"
         case .run: "run"
         case .part(let type, _): type
+        case .frame: "frame"
         }
     }
 
@@ -140,6 +143,11 @@ extension Element {
     /// Room around the element, inside its frame.
     public func padding(_ insets: Insets) -> some Element { unit.modified(.padding) { $0.padding = insets } }
     public func padding(_ all: Distance) -> some Element { padding(Insets(all)) }
+    /// A frame of its own size, either side left to what it holds, as SwiftUI's frame: what it holds sits in it by the
+    /// alignment, a box in it fills it, and nothing is clipped.
+    public func frame(width: Distance? = nil, height: Distance? = nil, alignment: Anchor = .center) -> some Element {
+        Node(.frame(width: width, height: height, alignment: alignment, _nodes))
+    }
     /// A box drawn behind the element, filling its frame unless its size says otherwise.
     public func background(_ box: Box) -> some Element { unit.modified(.background) { $0.background = box } }
     /// Names the element: only where structure can't tell it apart, or something has to point at it.

@@ -28,8 +28,9 @@ public struct SceneGroup: Sendable {
         scene = Scene(size: size, rate: rate, length: length.sinceStart, background: background, nodes: nodes)
     }
 
-    /// A scene in the group: a run from its start for its length, holding its background and its elements in a group
-    /// as big as the scene, which comes in and goes out as its transitions say.
+    /// A scene in the group: a run from its start for its length, holding its background and its elements in a frame
+    /// as big as the scene, so an element bigger than the scene doesn't move its points. It comes in and goes out as its
+    /// transitions say.
     static func node(_ scene: Scene, at start: Moment, in size: Size, removal: Scene.Transitioned?) -> Node {
         let insertion = scene.transition
         let held =
@@ -60,13 +61,17 @@ public struct SceneGroup: Sendable {
             }
         }
         let shifted = course(Point.zero, insertion: { shift($0.insertionEdge) }, removal: { shift($0.removalEdge) })
-        let group = Node(.group(Box(size: scene.size).fill(scene.background)._nodes + scene.nodes))
-            .changed {
-                // In its place in the middle, shifted while it comes in or goes out.
-                $0.placement = shifted.map { .inLayout + .offset(x: $0.x, y: $0.y) }
-                $0.scale = course(Scale.none, insertion: \.insertionScale, removal: \.removalScale)
-                $0.opacity = course(Opacity.solid, insertion: \.insertionOpacity, removal: \.removalOpacity)
-            }
+        let group = Node(
+            .frame(
+                width: scene.size.width, height: scene.size.height, alignment: .center,
+                Box().fill(scene.background)._nodes + scene.nodes)
+        )
+        .changed {
+            // In its place in the middle, shifted while it comes in or goes out.
+            $0.placement = shifted.map { .inLayout + .offset(x: $0.x, y: $0.y) }
+            $0.scale = course(Scale.none, insertion: \.insertionScale, removal: \.removalScale)
+            $0.opacity = course(Opacity.solid, insertion: \.insertionOpacity, removal: \.removalOpacity)
+        }
         return Node(.run(Run.Window(start: start, end: .after(scene.length)), [group]))
     }
 }

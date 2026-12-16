@@ -174,6 +174,25 @@ struct CompositionTests {
         #expect(box?.radius == 8)
     }
 
+    @Test func aFrameHasItsOwnSizeAndPlacesWhatItHoldsByItsAlignment() {
+        let centred = Scene(size: Size(1000, 500), length: 1) {
+            Text("ab", font: Self.font).frame(width: 100, height: 50).background(Box())
+        }
+        #expect(boxes(centred).map(\.size) == [Size(100, 50)])
+        #expect(texts(centred).map(\.center) == [Point(500, 250)])
+
+        // The frame runs from 450 to 550 across; the 20-wide text sits at its leading edge.
+        let leading = Scene(size: Size(1000, 500), length: 1) {
+            Text("ab", font: Self.font).frame(width: 100, height: 50, alignment: .leading)
+        }
+        #expect(texts(leading).map(\.center) == [Point(460, 250)])
+    }
+
+    @Test func aBoxFillsTheFrameItsIn() {
+        let scene = Scene(size: Size(1000, 500), length: 1) { Box().frame(width: 30, height: 20) }
+        #expect(boxes(scene).map(\.size) == [Size(30, 20)])
+    }
+
     struct Chip: Element {
         let word: String
         var body: some Element { Text(word, font: CompositionTests.font).padding(5) }
@@ -235,6 +254,16 @@ struct SceneGroupTests {
         // Halfway, the scene going out is half off to the left, the one coming in half on from the right.
         let centers = boxes(group.scene, at: 3.5).map(\.center)
         #expect(centers == [Point(0, 250), Point(-400, 100), Point(1000, 250), Point(600, 100)])
+    }
+
+    @Test func anElementBiggerThanItsSceneDoesntMoveTheScenesPoints() {
+        let group = SceneGroup(size: Size(1000, 500)) {
+            Scene(size: Size(1000, 500), length: 1) {
+                Box(size: Size(3000, 3000))
+                Box(size: Size(10, 10)).at(Point(100, 100))
+            }
+        }
+        #expect(boxes(group.scene, at: 0.5).last?.center == Point(100, 100))
     }
 
     @Test func aRemovalGoesToTheLookItsTransitionWouldComeInFrom() {
