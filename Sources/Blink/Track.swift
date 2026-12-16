@@ -65,6 +65,8 @@ public struct Bezier: Sendable, Hashable {
 
     /// The curve's height at the point it reaches `x`.
     func y(atX x: Double) -> Double {
+        // A curve whose control points lie on the diagonal is the diagonal: exact, not solved.
+        if x1 == y1, x2 == y2 { return x }
         func coordinate(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
             let s = 1 - t
             return 3 * s * s * t * p1 + 3 * s * t * t * p2 + t * t * t
@@ -74,12 +76,12 @@ public struct Bezier: Sendable, Hashable {
             return 3 * s * s * x1 + 6 * s * t * (x2 - x1) + 3 * t * t * (1 - x2)
         }
         // Newton's method converges in a few steps on these curves; bisection catches the flat cases it can't.
-        let newton = (0..<8).reduce(x) { t, _ in
+        let newton = (0..<12).reduce(x) { t, _ in
             let d = slope(t)
-            return Swift.abs(d) < 1e-6 ? t : min(1, max(0, t - (coordinate(t, x1, x2) - x) / d))
+            return Swift.abs(d) < 1e-9 ? t : min(1, max(0, t - (coordinate(t, x1, x2) - x) / d))
         }
-        if Swift.abs(coordinate(newton, x1, x2) - x) < 1e-6 { return coordinate(newton, y1, y2) }
-        let bracket = (0..<40).reduce((low: 0.0, high: 1.0)) { range, _ in
+        if Swift.abs(coordinate(newton, x1, x2) - x) < 1e-12 { return coordinate(newton, y1, y2) }
+        let bracket = (0..<60).reduce((low: 0.0, high: 1.0)) { range, _ in
             let middle = (range.low + range.high) / 2
             return coordinate(middle, x1, x2) < x ? (middle, range.high) : (range.low, middle)
         }
@@ -144,7 +146,10 @@ public struct Track<Value: Interpolatable>: Sendable {
     public struct Move: Sendable {
         public let to: Value
         public let length: Length
+        /// How the move's time is shaped: slow in, slow out, a spring.
         public let curve: Curve
+        /// Which way it goes between its values: straight, bent, or smoothly through its neighbours.
+        public let route: Route
     }
 
     public let start: Value
@@ -159,8 +164,33 @@ public struct Track<Value: Interpolatable>: Sendable {
     public var length: Length { moves.reduce(.zero) { $0 + $1.length } }
 
     public func move(to value: Value, over length: Length, _ curve: Curve) -> Track {
-        Track(start: start, moves: moves + [Move(to: value, length: length, curve: curve)])
+        adding(Move(to: value, length: length, curve: curve, route: .straight))
     }
+    /// Moves bent towards a control value, as a ball thrown through the air bends towards the top of its arc.
+    public func move(to value: Value, through control: Value, over length: Length, _ curve: Curve = .linear) -> Track {
+        adding(Move(to: value, length: length, curve: curve, route: .through(control)))
+    }
+    /// Moves smoothly through each stop in turn: a spline, so speed carries across each stop instead of jumping.
+    public func smooth(through stops: [Stop]) -> Track {
+        let values = [end] + stops.map(\.value)
+        let lengths = stops.map(\.after)
+        return stops.indices.reduce(self) { track, index in
+            let before =
+                index > 0
+                ? Neighbour(value: values[index - 1], gap: lengths[index - 1])
+                : Neighbour(value: values[index], gap: lengths[index])
+            let after =
+                index < stops.count - 1
+                ? Neighbour(value: values[index + 2], gap: lengths[index + 1])
+                : Neighbour(value: values[index + 1], gap: lengths[index])
+            return track.adding(
+                Move(
+                    to: values[index + 1], length: lengths[index], curve: .linear,
+                    route: .smooth(before: before, after: after)))
+        }
+    }
+
+    private func adding(_ move: Move) -> Track { Track(start: start, moves: moves + [move]) }
     public func hold(for length: Length) -> Track { move(to: end, over: length, .hold) }
     /// Holds until a cue. The cue can't come before the moves so far end: a track only runs forward.
     public func hold(until cue: Cue) -> Track {
@@ -184,8 +214,60 @@ public struct Track<Value: Interpolatable>: Sendable {
             let ends = course.elapsed + move.length
             guard moment < ends.fromStart else { return (move.to, ends, nil) }
             let fraction = move.length.seconds > 0 ? (moment.seconds - course.elapsed.seconds) / move.length.seconds : 1
-            return (course.from, ends, Value.interpolate(course.from, move.to, move.curve.progress(fraction)))
+            return (course.from, ends, move.value(from: course.from, at: move.curve.progress(fraction)))
         }
         return found.value ?? end
+    }
+}
+
+extension Track {
+    /// A keyframe a smooth course passes through: a value, reached this long after the one before.
+    public struct Stop: Sendable {
+        public let value: Value
+        public let after: Length
+
+        public init(_ value: Value, after: Length) { (self.value, self.after) = (value, after) }
+    }
+
+    /// The keyframe beyond one end of a smooth move, and how far in time it lies from that end.
+    public struct Neighbour: Sendable {
+        public let value: Value
+        public let gap: Length
+    }
+
+    /// The way a move goes from one value to the next.
+    public enum Route: Sendable {
+        /// Straight.
+        case straight
+        /// Bent towards a control value: a quadratic Bézier.
+        case through(Value)
+        /// Part of a spline: shaped by the keyframes either side, so speed carries across the joints.
+        case smooth(before: Neighbour, after: Neighbour)
+    }
+}
+
+extension Track.Move {
+    /// The value a fraction of the way along this move from `from`; the curve has already shaped the fraction.
+    func value(from: Value, at progress: Double) -> Value {
+        switch route {
+        case .straight:
+            return Value.interpolate(from, to, progress)
+        case .through(let control):
+            // De Casteljau: the in-between of two in-betweens is a point on the curve.
+            return Value.interpolate(
+                Value.interpolate(from, control, progress), Value.interpolate(control, to, progress), progress)
+        case .smooth(let before, let after):
+            // Catmull-Rom timed by its keyframes, in Barry and Goldman's form, which needs only in-betweens.
+            let (t0, t1, t2, t3) = (-before.gap.seconds, 0.0, length.seconds, length.seconds + after.gap.seconds)
+            guard t2 > t1, t1 > t0, t3 > t2 else { return Value.interpolate(from, to, progress) }
+            let t = progress * t2
+            func between(_ a: Value, _ b: Value, _ ta: Double, _ tb: Double) -> Value {
+                Value.interpolate(a, b, (t - ta) / (tb - ta))
+            }
+            let a1 = between(before.value, from, t0, t1)
+            let a2 = between(from, to, t1, t2)
+            let a3 = between(to, after.value, t2, t3)
+            return between(between(a1, a2, t0, t2), between(a2, a3, t1, t3), t1, t2)
+        }
     }
 }

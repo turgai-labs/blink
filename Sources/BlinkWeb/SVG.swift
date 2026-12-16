@@ -266,6 +266,11 @@ extension SVG {
         ) -> Keys<Value> {
             let finish = moment + move.length
             let fits = !(length.fromStart < finish)
+            let straight: Bool =
+                switch move.route {
+                case .straight: true
+                case .through, .smooth: false
+                }
             switch move.curve {
             case _ where move.length == .zero:
                 return keys.adding(moment + Self.instant, move.to, .linear)
@@ -274,10 +279,11 @@ extension SVG {
                     moment + (Length(seconds: move.length.seconds - Self.instant.seconds) ?? .zero), from, .linear
                 )
                 .adding(finish, move.to, .linear)
-            case .bezier(let curve) where fits:
+            case .bezier(let curve) where fits && straight:
                 return keys.adding(finish, move.to, curve)
             default:
-                // A spring, or a move the scene ends in the middle of.
+                // A spring, a bent or smooth move, which go beyond what one SVG timing curve can say, or a move the
+                // scene ends in the middle of.
                 let stop = fits ? finish : length.fromStart
                 return (1...pieces(from: moment, to: stop)).reduce(keys) { keys, index in
                     let at = sampledMoment(index, from: moment, to: stop)

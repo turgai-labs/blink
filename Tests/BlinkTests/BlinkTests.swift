@@ -21,6 +21,36 @@ struct TrackTests {
         #expect(late.value(at: 5.5) == 1.5)
     }
 
+    @Test func aBentMoveGoesThroughTheMiddleOfItsCurve() {
+        let arc = Track(Point(0, 0)).move(to: Point(100, 0), through: Point(50, 100), over: 1)
+        // A quadratic Bézier is halfway between the middle of its two legs at its middle: (50, 50) here.
+        #expect(arc.value(at: 0.5) == Point(50, 50))
+        #expect(arc.value(at: 1) == Point(100, 0))
+    }
+
+    @Test func aSmoothCourseHitsEachStop() {
+        let course = Track<Double>(0).smooth(through: [.init(10, after: 1), .init(4, after: 2), .init(8, after: 1)])
+        #expect(course.value(at: 1) == 10)
+        #expect(course.value(at: 3) == 4)
+        #expect(course.value(at: 4) == 8)
+    }
+
+    @Test func speedCarriesAcrossASmoothCoursesStops() {
+        let course = Track<Double>(0).smooth(through: [.init(10, after: 1), .init(4, after: 2), .init(8, after: 1)])
+        let (h, joint) = (0.0001, 1.0)
+        func speed(_ from: Double, _ to: Double) -> Double {
+            (course.value(at: Moment(seconds: to) ?? .start) - course.value(at: Moment(seconds: from) ?? .start))
+                / (to - from)
+        }
+        // The same speed arriving at the stop as leaving it: no corner.
+        #expect(abs(speed(joint - h, joint) - speed(joint, joint + h)) < 0.01)
+        // A straight chain of moves turns a corner there instead.
+        let chain = Track<Double>(0).linear(to: 10, over: 1).linear(to: 4, over: 2)
+        let arriving = (chain.value(at: 1) - chain.value(at: Moment(seconds: 1 - h) ?? .start)) / h
+        let leaving = (chain.value(at: Moment(seconds: 1 + h) ?? .start) - chain.value(at: 1)) / h
+        #expect(abs(arriving - leaving) > 1)
+    }
+
     @Test func springsOvershootThenSettle() {
         let values = (0...100).map { track.value(at: Moment(seconds: 3 + Double($0) / 100) ?? .start) }
         #expect(values.contains { $0 > 20 })

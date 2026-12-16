@@ -62,10 +62,11 @@
                                 )
                                 .hold(until: flies).linear(to: 0, over: 0.24))
                     }
+                    // An arc: a quadratic curve's middle lies halfway to its control, so 240 above gives a 120 lift.
                     .offset(
-                        Animated<Point>.function { moment in
-                            flight(from: from, to: to, leaving: flies.moment, at: moment)
-                        }
+                        Track(from).hold(until: flies).move(
+                            to: to, through: Point((from.x + to.x) / 2, (from.y + to.y) / 2 - 240), over: 0.8,
+                            .slowInOut)
                     )
                     .scale(Track<Scale>(0).hold(until: pops).spring(to: 1, over: 0.5, bounce: 0.4))
                 }
@@ -84,10 +85,5 @@
             }
         }
 
-        /// A word's flight: along an arc into the object, starting at `leaving` and lasting 0.8 s.
-        static func flight(from: Point, to: Point, leaving: Moment, at moment: Moment) -> Point {
-            let u = Curve.slowInOut.progress(((moment.since(leaving) ?? .zero).seconds) / 0.8)
-            return Point(from.x + (to.x - from.x) * u, from.y + (to.y - from.y) * u - 120 * sin(.pi * u))
-        }
     }
 #endif
