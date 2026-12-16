@@ -1,6 +1,6 @@
 // swift run BlinkDemo [video|web|compare|sheets]...: with none, all of them, into out/.
-#if canImport(SwiftUI)
+#if os(macOS)
     try await Command.run(Array(CommandLine.arguments.dropFirst()))
 #else
-    print("BlinkDemo draws with Core Animation and SwiftUI, so it runs on Apple platforms.")
+    print("BlinkDemo is a Mac tool: it writes videos and pictures with Core Animation and SwiftUI on macOS.")
 #endif

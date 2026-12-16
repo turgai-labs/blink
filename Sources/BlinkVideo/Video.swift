@@ -7,7 +7,12 @@
     public enum Video {
         /// How a video is encoded.
         public struct Format: Sendable, Hashable {
-            public enum Codec: Sendable, Hashable { case hevc, proRes422, proRes4444 }
+            public enum Codec: Sendable, Hashable {
+                case hevc
+                /// ProRes, for editing; not on visionOS, which can't encode it.
+                @available(visionOS, unavailable) case proRes422
+                @available(visionOS, unavailable) case proRes4444
+            }
 
             public enum Depth: Sendable, Hashable {
                 /// 8 bits a channel, sRGB: plays the same everywhere.
@@ -23,7 +28,7 @@
 
             public static let hevc = Format(.hevc, .sRGB8)
             public static let hevcP3 = Format(.hevc, .displayP3TenBit)
-            public static let proRes = Format(.proRes422, .displayP3TenBit)
+            @available(visionOS, unavailable) public static let proRes = Format(.proRes422, .displayP3TenBit)
 
             /// The file a video in this format is written as.
             public var fileExtension: String { codec == .hevc ? "mp4" : "mov" }

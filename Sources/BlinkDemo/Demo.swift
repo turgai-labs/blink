@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if os(macOS)
     import Blink
     import Foundation
 

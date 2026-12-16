@@ -49,8 +49,10 @@
                 return common.merging([
                     AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoCompressionPropertiesKey: compression,
                 ]) { $1 }
-            case .proRes422: return common.merging([AVVideoCodecKey: AVVideoCodecType.proRes422]) { $1 }
-            case .proRes4444: return common.merging([AVVideoCodecKey: AVVideoCodecType.proRes4444]) { $1 }
+            #if !os(visionOS)
+                case .proRes422: return common.merging([AVVideoCodecKey: AVVideoCodecType.proRes422]) { $1 }
+                case .proRes4444: return common.merging([AVVideoCodecKey: AVVideoCodecType.proRes4444]) { $1 }
+            #endif
             }
         }
     }
