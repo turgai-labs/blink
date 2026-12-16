@@ -1,10 +1,12 @@
-@_exported public import Blink
+@_exported public import BlinkLayout
 public import Elementary
 
 /// Scenes as SVG drawings that animate themselves with SVG's own animation: no JavaScript, looping.
 ///
-/// Each track's moves become spline animations with the same curves, so they play exactly, not as samples. Springs and
-/// functions of time are sampled; inputs take the values given.
+/// A drawing is made from a scene's composition, whose tracks are already in the scene's points: each move becomes a spline
+/// animation with the same curve, so it plays exactly, not as samples. Springs, bent and smooth moves and functions of
+/// time are sampled; inputs take the values given. Typefaces of our own are embedded, so the page draws what layout
+/// measured.
 public enum SVG {
     /// How often a spring or a function of time is sampled.
     public struct SamplesPerSecond: Sendable, Hashable, ExpressibleByIntegerLiteral {
@@ -20,29 +22,42 @@ public enum SVG {
         }
     }
 
-    /// A scene's drawing, as SVG markup.
-    public static func drawing(of scene: Blink.Scene, inputs: Inputs = .none, sampling: SamplesPerSecond = 30) -> String
+    /// A laid-out scene's drawing, as SVG markup.
+    public static func drawing(of composition: Composition, inputs: Inputs = .none, sampling: SamplesPerSecond = 30)
+        -> String
     {
+        let scene = composition.scene
         let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs)
-        let filters = blurs(in: scene.marks).sorted().map {
+        let filters = blurs(in: composition.layers).sorted().map {
             "<filter id=\"blink-blur-\($0)\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feGaussianBlur stdDeviation=\"\($0)\"/></filter>"
         }
+        let faces = typefaces(in: composition.layers).sorted { $0.name < $1.name }.map(Format.fontFace)
+        let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
-        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\" "
-            + "style=\"font-family: system-ui, -apple-system, sans-serif\">"
-            + "<defs>\(filters.joined())</defs>"
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">"
+            + "<defs>\(style)\(filters.joined())</defs>"
             + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
-            + scene.marks.map { drawing.mark($0, start: .start) }.joined() + "</svg>"
+            + composition.layers.map { drawing.layer($0, start: .start) }.joined() + "</svg>"
     }
 
     /// The blur radii a scene's glows need, each defined once as a filter.
-    static func blurs(in marks: [Mark]) -> Set<Int> {
-        marks.reduce(into: Set<Int>()) { radii, mark in
-            switch mark {
+    static func blurs(in layers: [Layer]) -> Set<Int> {
+        layers.reduce(into: Set<Int>()) { radii, layer in
+            switch layer.content {
             case .box(let box): if let glow = box.glow { radii.insert(Int(glow.radius.points.rounded())) }
             case .text: break
-            case .group(let group): radii.formUnion(blurs(in: group.marks))
-            case .run(let run): radii.formUnion(blurs(in: run.marks))
+            case .group(let layers), .run(_, let layers): radii.formUnion(blurs(in: layers))
+            }
+        }
+    }
+
+    /// The typefaces of our own a scene's text is in, each embedded once.
+    static func typefaces(in layers: [Layer]) -> Set<Typeface> {
+        layers.reduce(into: Set<Typeface>()) { faces, layer in
+            switch layer.content {
+            case .text(let text): if case .typeface(let face) = text.font.face { faces.insert(face) }
+            case .box: break
+            case .group(let layers), .run(_, let layers): faces.formUnion(typefaces(in: layers))
             }
         }
     }
@@ -50,11 +65,13 @@ public enum SVG {
 
 /// A scene's drawing as an Elementary component, to place in a page.
 public struct SceneSVG: HTML {
-    public let scene: Blink.Scene
+    public let composition: Composition
     public let inputs: Inputs
 
-    public init(_ scene: Blink.Scene, inputs: Inputs = .none) { (self.scene, self.inputs) = (scene, inputs) }
-    public var body: some HTML { HTMLRaw(SVG.drawing(of: scene, inputs: inputs)) }
+    public init(_ composition: Composition, inputs: Inputs = .none) {
+        (self.composition, self.inputs) = (composition, inputs)
+    }
+    public var body: some HTML { HTMLRaw(SVG.drawing(of: composition, inputs: inputs)) }
 }
 
 extension SVG {
@@ -87,7 +104,7 @@ extension SVG {
         "<\(tag)\(attributes.map { " " + $0.fixed }.joined())>\(attributes.compactMap(\.animation).joined())\(content)</\(tag)>"
     }
 
-    /// Writes marks as SVG for one scene: how long it lasts, how finely to sample, and the inputs.
+    /// Writes layers as SVG for one scene: how long it lasts, how finely to sample, and the inputs.
     struct Drawing {
         let length: Length
         let sampling: SamplesPerSecond
@@ -95,38 +112,61 @@ extension SVG {
         /// A step too short to see, to put two values at one moment: a jump.
         static let instant: Length = 0.0001
 
-        /// A mark, whose time begins at `start` in the scene.
-        func mark(_ mark: Mark, start: Moment) -> String {
-            switch mark {
-            case .box(let box): return self.box(box, start: start)
-            case .text(let text): return self.text(text, start: start)
-            case .group(let group):
-                let inner = group.marks.map { self.mark($0, start: start) }.joined()
-                let scaled = element(
-                    "g", [transform("scale", keys(group.scale, start: start).map { Format.number($0.factor) })],
-                    holding: inner)
-                let moved = element(
-                    "g", [transform("translate", keys(group.offset, start: start).map(Format.point))], holding: scaled)
-                return element(
-                    "g", [attribute("opacity", keys(group.opacity, start: start).map { Format.number($0.value) })],
-                    holding: moved)
-            case .run(let run):
-                let runStart = start + run.start.sinceStart
-                let inner = run.marks.map { self.mark($0, start: runStart) }.joined()
+        /// A layer, whose time begins at `start` in the scene: moved to its position, scaled around its anchor, then
+        /// drawn from its frame's top left.
+        func layer(_ layer: Layer, start: Moment) -> String {
+            let anchor = layer.anchor
+            let parts = [
+                ("translate", keys(layer.position, start: start).map(Format.point), "0,0"),
+                ("scale", keys(layer.scale, start: start).map { Format.number($0.factor) }, "1"),
+                (
+                    "translate",
+                    keys(
+                        layer.size.map { Point(-anchor.x * $0.width.points, -anchor.y * $0.height.points) },
+                        start: start
+                    ).map(Format.point), "0,0"
+                ),
+            ]
+            .map { (type: $0.0, keys: collapsed($0.1), none: $0.2) }
+            let inner = content(layer, start: start)
+            let placed: String
+            if parts.allSatisfy({ $0.keys.values.count == 1 }) {
+                let fixed = parts.filter { $0.keys.values[0] != $0.none }.map { "\($0.type)(\($0.keys.values[0]))" }
+                placed =
+                    fixed.isEmpty
+                    ? inner : element("g", [.plain("transform=\"\(fixed.joined(separator: " "))\"")], holding: inner)
+            } else {
+                placed = parts.reversed().reduce(inner) { inner, part in
+                    part.keys.values == [part.none]
+                        ? inner : element("g", [transform(part.type, part.keys)], holding: inner)
+                }
+            }
+            let opacity = collapsed(keys(layer.opacity, start: start).map { Format.number($0.value) })
+            return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
+        }
+
+        private func content(_ layer: Layer, start: Moment) -> String {
+            switch layer.content {
+            case .box(let box): return self.box(box, size: layer.size, start: start)
+            case .text(let text): return self.text(text, size: layer.size, start: start)
+            case .group(let layers): return layers.map { self.layer($0, start: start) }.joined()
+            case .run(let window, let layers):
+                let runStart = start + window.start.sinceStart
                 let cut: Moment? =
-                    switch run.end {
+                    switch window.end {
                     case .withHolder: nil
                     case .after(let lasting): runStart + lasting
                     }
-                return element("g", visibility(from: runStart, until: cut), holding: inner)
+                return element(
+                    "g", visibility(from: runStart, until: cut),
+                    holding: layers.map { self.layer($0, start: runStart) }.joined())
             }
         }
 
-        private func box(_ box: Box, start: Moment) -> String {
-            let size = keys(box.size, start: start)
+        /// A box filling its frame.
+        private func box(_ box: Layer.Box, size animated: Animated<Size>, start: Moment) -> String {
+            let size = keys(animated, start: start)
             let shape = [
-                attribute("x", size.map { Format.number(-$0.width.points / 2) }),
-                attribute("y", size.map { Format.number(-$0.height.points / 2) }),
                 attribute("width", size.map { Format.number($0.width.points) }),
                 attribute("height", size.map { Format.number($0.height.points) }),
                 attribute("rx", keys(box.radius, start: start).map { Format.number($0.points) }),
@@ -149,39 +189,27 @@ extension SVG {
                         .plain("filter=\"url(#blink-blur-\(Int(light.radius.points.rounded())))\""),
                     ])
             }
-            return element(
-                "g",
-                [
-                    transform("translate", keys(box.center, start: start).map(Format.point)),
-                    attribute("opacity", keys(box.opacity, start: start).map { Format.number($0.value) }),
-                ],
-                holding: (glow ?? "") + element("rect", shape + paint))
+            return (glow ?? "") + element("rect", shape + paint)
         }
 
-        private func text(_ text: Text, start: Moment) -> String {
-            let anchor =
-                switch text.anchor {
-                case .leading: "start"
-                case .center: "middle"
-                case .trailing: "end"
-                }
-            let weight =
-                switch text.font.weight {
-                case .regular: 400
-                case .medium: 500
-                case .semibold: 600
-                case .bold: 700
-                case .heavy: 800
+        /// A line of text in the middle of its frame.
+        private func text(_ text: Layer.Text, size animated: Animated<Size>, start: Moment) -> String {
+            let size = keys(animated, start: start)
+            let family =
+                switch text.font.face {
+                case .system: "system-ui, -apple-system, sans-serif"
+                case .typeface(let face): face.name
                 }
             let look: [Attribute] = [
-                .plain("text-anchor=\"\(anchor)\" dominant-baseline=\"central\""),
-                .plain("font-size=\"\(Format.number(text.font.size.points))\" font-weight=\"\(weight)\""),
+                attribute("x", size.map { Format.number($0.width.points / 2) }),
+                attribute("y", size.map { Format.number($0.height.points / 2) }),
+                .plain("text-anchor=\"middle\" dominant-baseline=\"central\""),
+                .plain(
+                    "font-family=\"\(family)\" font-size=\"\(Format.number(text.font.size.points))\" "
+                        + "font-weight=\"\(Format.number(text.font.weight.value))\""),
                 attribute("fill", keys(text.color, start: start).map(Format.color)),
-                attribute("opacity", keys(text.opacity, start: start).map { Format.number($0.value) }),
             ]
-            return element(
-                "g", [transform("translate", keys(text.position, start: start).map(Format.point))],
-                holding: element("text", look, holding: Format.escaped(text.string)))
+            return element("text", look, holding: Format.escaped(text.string))
         }
 
         // MARK: Attributes
@@ -340,6 +368,29 @@ extension SVG {
             let channels = [color.red, color.green, color.blue].map { number($0, decimals: 4) }.joined(separator: " ")
             return "color(display-p3 \(channels)"
                 + (color.alpha.value < 1 ? " / \(number(color.alpha.value, decimals: 4)))" : ")")
+        }
+
+        /// A typeface embedded in the drawing, every weight a variable file has.
+        static func fontFace(_ face: Typeface) -> String {
+            let (mime, format) =
+                switch face.format {
+                case .trueType: ("font/ttf", "truetype")
+                case .openType: ("font/otf", "opentype")
+                }
+            return "@font-face{font-family:\"\(face.name)\";font-weight:1 1000;"
+                + "src:url(data:\(mime);base64,\(base64(face.bytes))) format(\"\(format)\")}"
+        }
+
+        /// Bytes as base64, as a data URL holds them.
+        static func base64(_ bytes: [UInt8]) -> String {
+            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+            return stride(from: 0, to: bytes.count, by: 3).reduce(into: "") { text, index in
+                let chunk = bytes[index..<min(index + 3, bytes.count)]
+                let value = chunk.enumerated().reduce(0) { $0 | Int($1.element) << (16 - 8 * $1.offset) }
+                for position in 0..<4 {
+                    text.append(position <= chunk.count ? alphabet[value >> (18 - 6 * position) & 63] : "=")
+                }
+            }
         }
 
         static func escaped(_ text: String) -> String {

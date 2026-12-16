@@ -141,16 +141,103 @@ public enum ColorSpace {
     }
 }
 
-/// A size and weight of the system typeface: San Francisco on Apple platforms.
-public struct Font: Sendable, Hashable {
-    public enum Weight: Sendable, Hashable, CaseIterable { case regular, medium, semibold, bold, heavy }
+/// Which point of an element's frame sits at its position: a fraction across and down it, 0...1 each way.
+public struct Anchor: Sendable, Hashable {
+    public let x: Double
+    public let y: Double
 
-    public let size: Distance
-    public let weight: Weight
+    public init(x: Double, y: Double) {
+        func fraction(_ value: Double) -> Double { value.isFinite ? min(1, max(0, value)) : 0.5 }
+        (self.x, self.y) = (fraction(x), fraction(y))
+    }
 
-    public init(size: Distance, weight: Weight = .regular) { (self.size, self.weight) = (size, weight) }
-    public func scaled(_ scale: Scale) -> Font { Font(size: size.scaled(scale), weight: weight) }
+    public static let center = Anchor(x: 0.5, y: 0.5)
+    public static let leading = Anchor(x: 0, y: 0.5)
+    public static let trailing = Anchor(x: 1, y: 0.5)
+    public static let top = Anchor(x: 0.5, y: 0)
+    public static let bottom = Anchor(x: 0.5, y: 1)
+    public static let topLeading = Anchor(x: 0, y: 0)
 }
 
-/// Where a line of text sits against its position.
-public enum TextAnchor: Sendable, Hashable { case leading, center, trailing }
+/// Room around an element, inside its frame: what its background covers beyond it.
+public struct Insets: Sendable, Hashable {
+    public let top: Distance
+    public let leading: Distance
+    public let bottom: Distance
+    public let trailing: Distance
+
+    public init(top: Distance, leading: Distance, bottom: Distance, trailing: Distance) {
+        (self.top, self.leading, self.bottom, self.trailing) = (top, leading, bottom, trailing)
+    }
+    public init(_ all: Distance) { self.init(top: all, leading: all, bottom: all, trailing: all) }
+    public init(horizontal: Distance, vertical: Distance) {
+        self.init(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal)
+    }
+
+    public static let zero = Insets(.zero)
+    public var width: Distance { Distance(clamping: leading.points + trailing.points) }
+    public var height: Distance { Distance(clamping: top.points + bottom.points) }
+}
+
+/// Where an element is: a sum of points, each weighted. A point can be its place in layout, a point in what holds it, a
+/// point in the scene, or where another element is; layout works each out. `.inLayout` is its place, `.point` a point,
+/// and a sum moves from one to another, or between them: `.between(.inLayout, .place(of: "object")) + .offset(y: -240)`
+/// is halfway from its place to the object's, lifted.
+public struct Placement: Sendable, Hashable {
+    /// A point layout works out.
+    public enum Reference: Sendable, Hashable {
+        /// Its place in layout.
+        case slot
+        /// A point in the space of what holds it.
+        case point(Point)
+        /// A point in the scene.
+        case scene(Point)
+        /// Where the element of that name is.
+        case place(of: String)
+    }
+
+    /// How much of each point, summed.
+    public let weights: [Reference: Double]
+
+    public init(_ weights: [Reference: Double]) { self.weights = weights.filter { $0.value.isFinite && $0.value != 0 } }
+    /// Exactly at a point in what holds it.
+    public init(_ point: Point) { self.init([.point(point): 1]) }
+
+    public static let inLayout = Placement([.slot: 1])
+    public static func point(_ x: Double, _ y: Double) -> Placement { Placement(Point(x, y)) }
+    /// A point in the scene, whatever holds the element.
+    public static func scene(_ x: Double, _ y: Double) -> Placement { Placement([.scene(Point(x, y)): 1]) }
+    /// Where the element of that name is.
+    public static func place(of name: String) -> Placement { Placement([.place(of: name): 1]) }
+    /// A shift, to add to a placement.
+    public static func offset(x: Double = 0, y: Double = 0) -> Placement { .point(x, y) }
+
+    public static func + (a: Placement, b: Placement) -> Placement {
+        Placement(a.weights.merging(b.weights, uniquingKeysWith: +))
+    }
+    /// A fraction of the way from one placement to another: halfway unless said.
+    public static func between(_ a: Placement, _ b: Placement, _ fraction: Double = 0.5) -> Placement {
+        .interpolate(a, b, fraction)
+    }
+}
+
+/// How big a box is: a share of the frame it fills, plus a fixed size. A background fills the frame of the element it's
+/// behind; a box on its own fills the frame its starting size gives it. `.natural` fills it, a size is just that size.
+public struct Extent: Sendable, Hashable {
+    /// How much of the frame the box fills, 1 all of it.
+    public let share: Double
+    public let fixed: Size
+
+    public init(share: Double, fixed: Size) { (self.share, self.fixed) = (share.isFinite ? max(0, share) : 0, fixed) }
+    /// Exactly a size.
+    public init(_ size: Size) { self.init(share: 0, fixed: size) }
+
+    public static let natural = Extent(share: 1, fixed: .zero)
+
+    /// The size this is, filling a frame of the given size.
+    public func size(filling frame: Size) -> Size {
+        Size(
+            Distance(clamping: share * frame.width.points + fixed.width.points),
+            Distance(clamping: share * frame.height.points + fixed.height.points))
+    }
+}

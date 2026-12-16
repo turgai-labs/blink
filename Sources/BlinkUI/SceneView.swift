@@ -1,5 +1,7 @@
 #if canImport(SwiftUI)
     @_exported public import Blink
+    internal import BlinkCoreText
+    internal import BlinkLayout
     public import SwiftUI
 
     /// A scene drawn live by SwiftUI, sharp at any size: playing in a loop, or held at one frame.
@@ -9,18 +11,20 @@
             case held(Frame)
         }
 
-        private let scene: Blink.Scene
+        private let composition: Composition
         private let showing: Showing
         private let inputs: Inputs
 
         /// Plays the scene, looping.
         public init(_ scene: Blink.Scene, inputs: Inputs = .none) {
-            (self.scene, self.showing, self.inputs) = (scene, .playing, inputs)
+            (composition, showing, self.inputs) = (Composition(scene, measure: .coreText), .playing, inputs)
         }
         /// Holds the scene at a frame.
         public init(_ scene: Blink.Scene, at frame: Frame, inputs: Inputs = .none) {
-            (self.scene, self.showing, self.inputs) = (scene, .held(frame), inputs)
+            (composition, showing, self.inputs) = (Composition(scene, measure: .coreText), .held(frame), inputs)
         }
+
+        private var scene: Blink.Scene { composition.scene }
 
         public var body: some View {
             TimelineView(.animation(paused: isHeld)) { timeline in
@@ -36,19 +40,19 @@
             }
         }
 
-        private func picture(at date: Date) -> Blink.Picture {
+        private func picture(at date: Date) -> BlinkLayout.Picture {
             switch showing {
-            case .held(let frame): return scene.picture(at: frame, inputs)
+            case .held(let frame): return composition.picture(at: frame, inputs)
             case .playing:
                 let loop = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
-                return scene.picture(
+                return composition.picture(
                     at: Moment(seconds: date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: loop))
                         ?? .start, inputs)
             }
         }
     }
 
-    extension Blink.Picture {
+    extension BlinkLayout.Picture {
         /// Draws the picture with SwiftUI, scaled to fit and centred. Text uses the very Core Text font the video draws with.
         func draw(in context: inout GraphicsContext, fitting space: CGSize) {
             let (width, height) = (size.width.points, size.height.points)
@@ -64,7 +68,7 @@
             }
         }
 
-        private static func draw(_ box: Blink.Picture.Box, in context: GraphicsContext) {
+        private static func draw(_ box: BlinkLayout.Picture.Box, in context: GraphicsContext) {
             let rect = CGRect(
                 x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
                 width: box.size.width.points, height: box.size.height.points)
@@ -86,18 +90,12 @@
             }
         }
 
-        private static func draw(_ text: Blink.Picture.Text, in context: GraphicsContext) {
+        private static func draw(_ text: BlinkLayout.Picture.Text, in context: GraphicsContext) {
             var writing = context
             writing.opacity = text.opacity.value
-            let anchor: UnitPoint =
-                switch text.anchor {
-                case .leading: .leading
-                case .center: .center
-                case .trailing: .trailing
-                }
             writing.draw(
                 SwiftUI.Text(text.string).font(SwiftUI.Font(text.font.coreText)).foregroundStyle(swiftUI(text.color)),
-                at: CGPoint(x: text.position.x, y: text.position.y), anchor: anchor)
+                at: CGPoint(x: text.center.x, y: text.center.y), anchor: .center)
         }
 
         private static func swiftUI(_ color: Blink.Color) -> SwiftUI.Color {

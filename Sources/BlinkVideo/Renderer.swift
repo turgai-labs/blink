@@ -1,6 +1,8 @@
 #if canImport(AVFoundation)
     public import Blink
     public import Foundation
+    internal import BlinkCoreText
+    internal import BlinkLayout
     internal import AVFoundation
     internal import CoreVideo
     internal import ImageIO
@@ -54,9 +56,10 @@
                     throw Failure.writer(writer.error.map(String.init(describing:)) ?? "no pixel buffers")
                 }
 
+                let composition = Composition(scene, measure: .coreText)
                 let frames = stride(from: 0, to: scene.frames.count, by: draft.everyNthFrame).map { scene.frames[$0] }
                 for (index, frame) in frames.enumerated() {
-                    stage.draw(scene.picture(at: frame, inputs(frame)))
+                    stage.draw(composition.picture(at: frame, inputs(frame)))
                     let buffer = try pool.makeMutablePixelBuffer()
                     try buffer.withUnsafeBuffer { try stage.copy(into: $0) }
                     try await receiver.append(
@@ -80,8 +83,9 @@
             ) throws -> [URL] {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let stage = try Stage(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands)
+                let composition = Composition(scene, measure: .coreText)
                 return try frames.map { frame in
-                    stage.draw(scene.picture(at: frame, inputs(frame)))
+                    stage.draw(composition.picture(at: frame, inputs(frame)))
                     let name =
                         String(repeating: "0", count: max(0, 4 - String(frame.index).count)) + String(frame.index)
                     let url = directory.appending(path: "frame-\(name).png")
@@ -106,18 +110,18 @@
 
             private func grid(_ cells: [(Blink.Scene, Frame)], columns: Int, width: Int, to url: URL) throws {
                 guard let first = cells.first else { return }
-                let layout = Grid(cells: cells.count, columns: columns, width: width, aspect: first.0.size)
+                let grid = Grid(cells: cells.count, columns: columns, width: width, aspect: first.0.size)
                 guard
                     let context = CGContext(
-                        data: nil, width: Int(layout.size.width), height: Int(layout.size.height), bitsPerComponent: 8,
+                        data: nil, width: Int(grid.size.width), height: Int(grid.size.height), bitsPerComponent: 8,
                         bytesPerRow: 0,
                         space: CGColorSpace(name: CGColorSpace.displayP3)!,
                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
                 else { throw Failure.image }
                 for (index, (scene, frame)) in cells.enumerated() {
                     let stage = try Stage(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands)
-                    stage.draw(scene.picture(at: frame))
-                    context.draw(try stage.image(), in: layout.rect(of: index))
+                    stage.draw(Composition(scene, measure: .coreText).picture(at: frame))
+                    context.draw(try stage.image(), in: grid.rect(of: index))
                 }
                 guard let image = context.makeImage() else { throw Failure.image }
                 try Self.writePNG(image, to: url)

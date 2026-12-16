@@ -1,4 +1,4 @@
-/// A moment, in seconds from the start of a scene or of what holds a mark. Never before the start.
+/// A moment, in seconds from the start of a scene or of what holds an element. Never before the start.
 public struct Moment: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     CustomStringConvertible
 {

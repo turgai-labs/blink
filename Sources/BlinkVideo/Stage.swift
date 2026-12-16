@@ -1,5 +1,7 @@
 #if canImport(AVFoundation)
     internal import Blink
+    internal import BlinkCoreText
+    internal import BlinkLayout
     internal import CoreImage
     internal import CoreText
     internal import CoreVideo
@@ -19,14 +21,14 @@
         private let content = CALayer()
         private let colorSpace: CGColorSpace
         private let textureCache: CVMetalTextureCache
-        private var boxes: [MarkPath: BoxLayers] = [:]
-        private var texts: [MarkPath: TextLayer] = [:]
+        private var boxes: [Identity: DrawnBox] = [:]
+        private var texts: [Identity: DrawnText] = [:]
 
-        private struct BoxLayers {
+        private struct DrawnBox {
             let shape: CAShapeLayer
             let glow: CAShapeLayer
         }
-        private struct TextLayer {
+        private struct DrawnText {
             let layer: CATextLayer
             let shown: Picture.Text
         }
@@ -85,12 +87,12 @@
                 case .text(let text): show(text, depth: depth)
                 }
             }
-            let shown = Set(picture.items.map(\.path))
-            for (path, layers) in boxes where !shown.contains(path) {
+            let shown = Set(picture.items.map(\.identity))
+            for (identity, layers) in boxes where !shown.contains(identity) {
                 layers.shape.isHidden = true
                 layers.glow.isHidden = true
             }
-            for (path, text) in texts where !shown.contains(path) { text.layer.isHidden = true }
+            for (identity, text) in texts where !shown.contains(identity) { text.layer.isHidden = true }
             CATransaction.commit()
             CATransaction.flush()
 
@@ -139,7 +141,7 @@
         // MARK: Layers
 
         private func show(_ box: Picture.Box, depth: Int) {
-            let layers = boxes[box.path] ?? made(for: box.path)
+            let layers = boxes[box.identity] ?? made(for: box.identity)
             let path = CGPath(
                 roundedRect: CGRect(
                     x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
@@ -175,24 +177,24 @@
             }
         }
 
-        private func made(for path: MarkPath) -> BoxLayers {
-            let layers = BoxLayers(shape: CAShapeLayer(), glow: CAShapeLayer())
+        private func made(for identity: Identity) -> DrawnBox {
+            let layers = DrawnBox(shape: CAShapeLayer(), glow: CAShapeLayer())
             content.addSublayer(layers.glow)
             content.addSublayer(layers.shape)
-            boxes[path] = layers
+            boxes[identity] = layers
             return layers
         }
 
         private func show(_ text: Picture.Text, depth: Int) {
             let layer =
-                texts[text.path]?.layer
+                texts[text.identity]?.layer
                 ?? {
                     let made = CATextLayer()
                     made.contentsScale = 1
                     content.addSublayer(made)
                     return made
                 }()
-            let previous = texts[text.path]?.shown
+            let previous = texts[text.identity]?.shown
             if previous?.string != text.string || previous?.font != text.font || previous?.color != text.color {
                 layer.string = CFAttributedStringCreate(
                     nil, text.string as CFString,
@@ -200,21 +202,15 @@
                         kCTFontAttributeName: text.font.coreText,
                         kCTForegroundColorAttributeName: Self.cgColor(text.color),
                     ] as CFDictionary)
-                layer.bounds = CGRect(
-                    x: 0, y: 0, width: ceil(text.font.width(of: text.string).points) + 2,
-                    height: ceil(text.font.lineHeight.points))
             }
-            layer.anchorPoint =
-                switch text.anchor {
-                case .leading: CGPoint(x: 0, y: 0.5)
-                case .center: CGPoint(x: 0.5, y: 0.5)
-                case .trailing: CGPoint(x: 1, y: 0.5)
-                }
-            layer.position = CGPoint(x: text.position.x, y: text.position.y)
+            // Layout made the line exactly this big; a point's room either side keeps Core Animation from clipping it.
+            layer.bounds = CGRect(
+                x: 0, y: 0, width: ceil(text.size.width.points) + 2, height: ceil(text.size.height.points))
+            layer.position = CGPoint(x: text.center.x, y: text.center.y)
             layer.opacity = Float(text.opacity.value)
             layer.zPosition = CGFloat(depth * 2 + 1)
             layer.isHidden = false
-            texts[text.path] = TextLayer(layer: layer, shown: text)
+            texts[text.identity] = DrawnText(layer: layer, shown: text)
         }
 
         private static func cgColor(_ color: Blink.Color) -> CGColor {

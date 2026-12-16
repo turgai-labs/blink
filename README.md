@@ -5,52 +5,98 @@
 > [!WARNING]
 > Blink is at an early stage. Its API changes without notice between versions.
 
-A Blink scene says what's on screen at each moment: boxes and text whose properties move along tracks, starting from
-named cues. The same scene becomes a video, an SVG drawing that animates itself in a web page with no JavaScript, or a
-live SwiftUI view, frame for frame the same.
+A Blink scene says what's on screen and how it moves: text, boxes and rows, written as SwiftUI views are, whose
+properties move along tracks from named cues. The same scene becomes a video, an SVG drawing that animates itself in a
+web page with no JavaScript, or a live SwiftUI view, frame for frame the same.
 
 ```swift
-let card = Cue("card", at: 3.3)
+struct Chip: Element {
+    let word: String
 
-let scene = Scene(length: 6) {
-    Box("object", size: Track(Size(240, 240)).hold(until: card).slowInOut(to: Size(560, 200), over: 0.8))
-        .at(Point(960, 680))
-        .radius(Track<Distance>(120).hold(until: card).slowInOut(to: 36, over: 0.8))
-        .fill(Color(sRGB: 0x2864e8))
-        .glow(Color(sRGB: 0x79a7ff), radius: 22, opacity: 0.8)
-    Text("title", "Train 17:02", font: Font(size: 44, weight: .semibold))
-        .at(Point(960, 652))
-        .opacity(Track<Opacity>(0).hold(for: 3.8).slowInOut(to: 1, over: 0.6))
+    var body: some Element {
+        Text(word, font: Font(size: 40, weight: .semibold))
+            .padding(Insets(horizontal: 30, vertical: 14))
+            .background(Box().radius(22).fill(Color(sRGB: 0x112530)))
+    }
 }
 
-try await Video.Renderer().render(scene, to: URL(filePath: "card.mp4"), format: .hevcP3)  // BlinkVideo
-let svg = SVG.drawing(of: scene)                                                           // BlinkWeb
+let flies = Cue("flies", at: 1.6)
+
+let scene = Scene(length: 4) {
+    Box(size: Size(240, 240)).radius(120).fill(Color(sRGB: 0x2864e8))
+        .at(Point(960, 680))
+        .named("object")
+    Row(gap: 16) {
+        for word in ["Is", "it", "on", "time?"] {
+            Chip(word: word)
+                .at(Track(Placement.inLayout).hold(until: flies).slowInOut(to: .place(of: "object"), over: 0.8))
+        }
+    }
+    .at(Point(960, 300))
+}
+
+try await Video.Renderer().render(scene, to: URL(filePath: "words.mp4"), format: .hevcP3)  // BlinkVideo
 SceneView(scene)                                                                           // BlinkUI
+let svg = SVG.drawing(of: Composition(scene, measure: .coreText))                          // BlinkWeb
 ```
+
+The words sit in a row, each in its chip, as big as its text; at the cue each leaves its place and flies to the object.
+Nothing in the scene says where a word is or how wide it is: Blink lays the scene out.
 
 ## How it fits together
 
-A scene is values, and a picture is a pure function of a scene and a frame: the same frame gives the same picture,
-anywhere, in any order. Each output reads scenes and nothing else.
+```
+Scene ──layout, once──▶ Composition ──at any moment──▶ Picture ──▶ video, SwiftUI
+ elements, tracks        layers and tracks, in points                   
+                                    └──────────────────────────────────▶ SVG, its curves exact
+```
 
 | Module | What it is | Platforms |
 | --- | --- | --- |
-| `Blink` | Scenes, marks (`Box`, `Text`, `Group`, `Run`), tracks, curves and cues, and a scene's picture at any frame | Any, Linux included |
+| `Blink` | Elements (`Text`, `Box`, `Row`, `Group`, `Run`, and parts you make), tracks, curves and cues, and scenes | Any, Linux included |
+| `BlinkLayout` | A scene laid out once into a `Composition`: where every element is and how big, each value still a track; and its `Picture` at any moment | Any, Linux included |
+| `BlinkCoreText` | Text measured as Core Text lays it out, for the Apple renderers | Apple |
 | `BlinkVideo` | Core Animation drawn offscreen into Metal, encoded with AVFoundation: HEVC or ProRes, sRGB or Display P3 10-bit; stills, contact sheets and wedges | Apple |
-| `BlinkWeb` | SVG that animates itself with SVG's own animation; tracks become splines with the same curves, not samples | Any, Linux included |
+| `BlinkWeb` | SVG that animates itself with SVG's own animation; tracks become splines with the same curves, not samples; typefaces embedded | Any, Linux included |
 | `BlinkUI` | `SceneView`: the scene in SwiftUI, playing or held at a frame | Apple |
 
-Each output re-exports `Blink`, so one import is enough.
-
-- **Marks.** A `Box` is a rounded rectangle, filled or outlined, with an optional glow; a `Text` is a line in the system
-  typeface. A `Group` moves, scales and fades what it holds; a `Run` is a stretch of the scene with its own time, from a
-  start until a cut.
+- **Elements.** `Text` is a line of text, `Box` a rounded rectangle, filled or outlined, with an optional glow. `Row`
+  lines elements up, `Group` moves, scales and fades what it holds, and `Run` is a stretch of the scene with its own
+  time. A part is a struct whose `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes
+  before them, as SwiftUI's do: `.padding`, `.background`, `.at`, `.scale`, `.opacity`.
+- **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
+  scene, another element's place (`.place(of:)`), or a mix of them, so it can move from its place in a row to
+  somewhere else along a track.
 - **Values.** A property is a constant, a `Track`, a function of time (sampled where Swift can't run), or an input given
   with each frame, from a simulation or from events as they happen.
 - **Tracks and cues.** A track is where a value starts, then moves: `hold`, `linear`, `slowIn`, `slowOut`, `slowInOut`,
-  `spring`, or any Bézier. A `Cue` names a moment; moves that start from it move when it moves.
+  `spring`, any Bézier, bent through a point or smooth through stops. A `Cue` names a moment; moves that start from it
+  move when it moves.
 - **Types keep it honest.** Moments and lengths are never negative, opacities stay between 0 and 1, distances never go
   below zero, and only a scene makes its frames.
+
+## Design
+
+Blink is declarative: a scene says what is there and how it moves, and nothing else.
+
+1. **A scene is a value,** made of elements as a SwiftUI view is made of views. Parts are structs with their inputs as
+   stored properties, and modifiers wrap what comes before them.
+2. **Layout first, then time,** as Core Animation and Lottie work. A scene is laid out once into a composition: layers
+   whose values are still tracks, in the scene's points. A picture is the composition at a moment. Layout doesn't
+   change over time, so tracks stay tracks and the web can draw their curves exactly. The price: a box that grows
+   doesn't push its neighbours in a row.
+3. **Core knows nothing about rendering.** No drawing, no measuring, no platform. Renderers are interpreters of the
+   composition, each drawing with its own engine; only the size of text comes from outside layout, from the engine that
+   draws it.
+4. **Layout has one meaning everywhere,** so every renderer puts every element in the same place.
+5. **Identity is structural.** An element is known by its place in the scene, its kind and its place among its siblings
+   (`row-0 › Chip-2`), as a SwiftUI view is known by its place in its view's structure and a Mosaic piece by its kind
+   and place. A name is the exception, given only where something has to point at one element.
+6. **What renderers read is data.** A track is a chain of moves a renderer can inspect and translate exactly, as the
+   web turns moves into SVG curves; a function of time is the escape hatch, and is sampled.
+7. **Illegal states can't be written,** and effects live only in renderers.
+8. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; time is
+   Fran's continuous time (Elliott and Hudak, 1997), with frames only where something is drawn.
 
 ## Try it
 
@@ -58,8 +104,8 @@ Each output re-exports `Blink`, so one import is enough.
 swift run BlinkDemo
 ```
 
-writes into `out/`: the demo as HEVC, HEVC in Display P3 10-bit and ProRes; `demo.html`, the video beside its SVG;
-stills of the same frames from Core Animation and SwiftUI; a contact sheet; and a wedge of three glow sizes.
+writes into `out/`: the demo, in Geist, as HEVC, HEVC in Display P3 10-bit and ProRes; `demo.html`, the video beside
+its SVG; stills of the same frames from Core Animation and SwiftUI; a contact sheet; and a wedge of three glow sizes.
 
 ## The name
 
@@ -78,3 +124,6 @@ animated parts of *Tron*: scripts as programs, named cues, animation control ind
 ## License
 
 Apache License, Version 2.0. See [LICENSE.txt](LICENSE.txt).
+
+The demo's typeface, [Geist](https://github.com/vercel/geist-font) by The Geist Project Authors, is under the SIL Open
+Font License 1.1: see [Fonts/Geist/OFL.txt](Fonts/Geist/OFL.txt).

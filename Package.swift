@@ -6,6 +6,8 @@ let package = Package(
     platforms: [.macOS(.v26), .iOS(.v26), .visionOS(.v26)],
     products: [
         .library(name: "Blink", targets: ["Blink"]),
+        .library(name: "BlinkLayout", targets: ["BlinkLayout"]),
+        .library(name: "BlinkCoreText", targets: ["BlinkCoreText"]),
         .library(name: "BlinkVideo", targets: ["BlinkVideo"]),
         .library(name: "BlinkWeb", targets: ["BlinkWeb"]),
         .library(name: "BlinkUI", targets: ["BlinkUI"]),
@@ -14,21 +16,30 @@ let package = Package(
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0")
     ],
     targets: [
-        // Motion as values: scenes, marks, tracks and cues, and a scene's picture at any frame. Plain Swift, any platform.
+        // Motion as values: scenes, elements, tracks and cues, and a scene's still at any moment. Plain Swift, any
+        // platform; nothing about rendering.
         .target(name: "Blink"),
+        // Where elements go and how big they are, the same for every renderer, given how big its engine makes text.
+        // Plain Swift, any platform.
+        .target(name: "BlinkLayout", dependencies: ["Blink"]),
+        // Text as Core Text draws and measures it, for the renderers on Apple platforms.
+        .target(name: "BlinkCoreText", dependencies: ["BlinkLayout"]),
         // A scene as a video: Core Animation drawn offscreen, encoded with AVFoundation. Apple platforms.
-        .target(name: "BlinkVideo", dependencies: ["Blink"]),
+        .target(name: "BlinkVideo", dependencies: ["BlinkLayout", "BlinkCoreText"]),
         // A scene as SVG that animates itself, no JavaScript, for pages built with Elementary. Any platform.
-        .target(name: "BlinkWeb", dependencies: ["Blink", .product(name: "Elementary", package: "elementary")]),
+        .target(name: "BlinkWeb", dependencies: ["BlinkLayout", .product(name: "Elementary", package: "elementary")]),
         // A scene in SwiftUI, playing or held at a frame. Main actor by default, as SwiftUI is.
-        .target(name: "BlinkUI", dependencies: ["Blink"], swiftSettings: [.defaultIsolation(MainActor.self)]),
+        .target(
+            name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText"],
+            swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The scene that checks all three: `swift run BlinkDemo video|web|compare|sheets|draft`.
         .executableTarget(
             name: "BlinkDemo",
             dependencies: [
-                "Blink", "BlinkVideo", "BlinkWeb", "BlinkUI", .product(name: "Elementary", package: "elementary"),
+                "Blink", "BlinkCoreText", "BlinkVideo", "BlinkWeb", "BlinkUI",
+                .product(name: "Elementary", package: "elementary"),
             ]),
-        .testTarget(name: "BlinkTests", dependencies: ["Blink"]),
+        .testTarget(name: "BlinkTests", dependencies: ["Blink", "BlinkLayout"]),
     ]
 )
 

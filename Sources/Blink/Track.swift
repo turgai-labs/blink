@@ -42,6 +42,19 @@ extension Color: Interpolatable {
     }
 }
 
+extension Placement: Interpolatable {
+    public static func interpolate(_ from: Placement, _ to: Placement, _ progress: Double) -> Placement {
+        Placement(
+            from.weights.mapValues { $0 * (1 - progress) }.merging(
+                to.weights.mapValues { $0 * progress }, uniquingKeysWith: +))
+    }
+}
+extension Extent: Interpolatable {
+    public static func interpolate(_ from: Extent, _ to: Extent, _ progress: Double) -> Extent {
+        Extent(share: .interpolate(from.share, to.share, progress), fixed: .interpolate(from.fixed, to.fixed, progress))
+    }
+}
+
 /// A cubic Bézier from (0, 0) to (1, 1) through two control points, as CSS's `cubic-bezier` and SVG's `keySplines`.
 public struct Bezier: Sendable, Hashable {
     public let x1: Double
@@ -156,7 +169,7 @@ public struct Track<Value: Interpolatable>: Sendable {
     public let moves: [Move]
 
     public init(_ start: Value) { (self.start, self.moves) = (start, []) }
-    private init(start: Value, moves: [Move]) { (self.start, self.moves) = (start, moves) }
+    init(start: Value, moves: [Move]) { (self.start, self.moves) = (start, moves) }
 
     /// The value after the last move.
     public var end: Value { moves.last?.to ?? start }
@@ -243,6 +256,28 @@ extension Track {
         case through(Value)
         /// Part of a spline: shaped by the keyframes either side, so speed carries across the joints.
         case smooth(before: Neighbour, after: Neighbour)
+    }
+}
+
+extension Track {
+    /// The same track with every value it holds transformed: its start, where each move goes, and the values that bend
+    /// or smooth its route; its timing stays. The course between values is the transformed course when the transform
+    /// keeps in-betweens, as scaling and shifting do: what layout's transforms are.
+    public func map<Other>(_ transform: (Value) -> Other) -> Track<Other> {
+        Track<Other>(
+            start: transform(start),
+            moves: moves.map { move in
+                let route: Track<Other>.Route =
+                    switch move.route {
+                    case .straight: .straight
+                    case .through(let control): .through(transform(control))
+                    case .smooth(let before, let after):
+                        .smooth(
+                            before: .init(value: transform(before.value), gap: before.gap),
+                            after: .init(value: transform(after.value), gap: after.gap))
+                    }
+                return .init(to: transform(move.to), length: move.length, curve: move.curve, route: route)
+            })
     }
 }
 
