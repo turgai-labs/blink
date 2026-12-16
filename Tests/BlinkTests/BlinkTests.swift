@@ -110,3 +110,20 @@ struct ColorTests {
         #expect(Color(displayP3: 1, 0, 0).sRGB.red > 1)
     }
 }
+
+struct SeedTests {
+    @Test func aSeedGivesTheSameNumbersEveryTime() {
+        func numbers(_ seed: Seed) -> [Double] {
+            var random = seed.generator
+            return (0..<5).map { _ in Double.random(in: 0...1, using: &random) }
+        }
+        #expect(numbers(Seed(7)) == numbers(Seed(7)))
+        #expect(numbers(Seed(7)) != numbers(Seed(8)))
+    }
+
+    @Test func aSeedStartsWithTheSplitMix64Sequence() {
+        // SplitMix64's published first output for seed 0, so the numbers are the algorithm's, not merely repeatable.
+        var random = Seed(0).generator
+        #expect(random.next() == 0xE220_A839_7B1D_CDAF)
+    }
+}
