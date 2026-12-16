@@ -19,6 +19,8 @@
         case compare
         /// A contact sheet, and a wedge of three glow sizes.
         case sheets
+        /// A quick, rough video to check motion: half size, every other frame.
+        case draft
 
         static let out = URL(filePath: "out", directoryHint: .isDirectory)
         static let checkFrames = [60, 162, 210, 288]
@@ -54,6 +56,11 @@
                 try await Self.swiftUIStills(
                     Demo.scene(label: "SwiftUI"), at: frames, to: Self.out.appending(path: "ui"))
                 print("stills of frames \(Self.checkFrames) in out/video and out/ui; out/demo.html for the web")
+            case .draft:
+                let url = Self.out.appending(path: "demo-draft.mp4")
+                let started = ContinuousClock.now
+                let frames = try await renderer.render(Demo.scene(label: "Draft"), to: url, draft: .quick)
+                print("\(url.lastPathComponent): \(frames) frames in \(ContinuousClock.now - started)")
             case .sheets:
                 let scene = Demo.scene(label: "Core Animation")
                 try await renderer.sheet(

@@ -1,4 +1,4 @@
-// swift run BlinkDemo [video|web|compare|sheets]...: with none, all of them, into out/.
+// swift run BlinkDemo [video|web|compare|sheets|draft]...: with none, all of them, into out/.
 #if os(macOS)
     try await Command.run(Array(CommandLine.arguments.dropFirst()))
 #else

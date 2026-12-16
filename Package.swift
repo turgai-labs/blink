@@ -22,7 +22,7 @@ let package = Package(
         .target(name: "BlinkWeb", dependencies: ["Blink", .product(name: "Elementary", package: "elementary")]),
         // A scene in SwiftUI, playing or held at a frame. Main actor by default, as SwiftUI is.
         .target(name: "BlinkUI", dependencies: ["Blink"], swiftSettings: [.defaultIsolation(MainActor.self)]),
-        // The scene that checks all three: `swift run BlinkDemo video|web|compare|sheets`.
+        // The scene that checks all three: `swift run BlinkDemo video|web|compare|sheets|draft`.
         .executableTarget(
             name: "BlinkDemo",
             dependencies: [
