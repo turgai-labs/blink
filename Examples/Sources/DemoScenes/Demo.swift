@@ -1,15 +1,19 @@
 #if os(macOS)
-    import Blink
-    import Foundation
+    public import Blink
+    public import Foundation
 
     /// The check scene: words of a question pop up in a row, fly into an object, which becomes a card; then the next
     /// scene pushes in. Text, rows, padding, backgrounds, parts, tracks, springs, bent moves, cues, a glow, a typeface of
     /// our own and a transition: what every output has to draw the same. Labelled for the output drawing it, with a
     /// glow of a given size.
-    struct Demo {
-        let label: String
-        let typeface: Typeface
-        var glow: Distance = 22
+    package struct Demo {
+        package let label: String
+        package let typeface: Typeface
+        package var glow: Distance = 22
+
+        package init(label: String, typeface: Typeface, glow: Distance = 22) {
+            (self.label, self.typeface, self.glow) = (label, typeface, glow)
+        }
 
         static var ground: Color { Color(sRGB: 0x09151e) }
         static var surface: Color { Color(sRGB: 0x112530) }
@@ -21,9 +25,12 @@
 
         static let words = ["Is", "it", "on", "time?"]
 
-        /// Geist, from the font file beside the package.
-        static func geist() throws -> Typeface {
-            let file = URL(filePath: "Fonts/Geist/Geist[wght].ttf")
+        /// Geist, from the font file in the package, found from this file wherever it's run from: the command line or
+        /// Xcode's previews.
+        package static func geist() throws -> Typeface {
+            // Examples/Sources/DemoScenes/Demo.swift, four folders down from Blink's package.
+            let blink = (0..<4).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+            let file = blink.appending(path: "Fonts/Geist/Geist[wght].ttf")
             guard let typeface = Typeface(name: "Geist", bytes: [UInt8](try Data(contentsOf: file))) else {
                 throw Failure.notAFont(file)
             }
@@ -58,7 +65,7 @@
         }
 
         /// Both scenes, the second pushing in from the right.
-        var scene: Blink.Scene {
+        package var scene: Blink.Scene {
             SceneGroup(background: Self.ground) {
                 question
                 outputs.transition(.push(from: .trailing), over: 0.6, .slowInOut)

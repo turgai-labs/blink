@@ -108,12 +108,17 @@ Blink is declarative: a scene says what is there and how it moves, and nothing e
 
 ## Try it
 
+The examples are a package of their own, beside Blink's, as the Composable Architecture keeps its examples:
+
 ```sh
+cd Examples
 swift run BlinkDemo
 ```
 
-writes into `out/`: the demo, in Geist, as HEVC, HEVC in Display P3 10-bit and ProRes; `demo.html`, the video beside
-its SVG; stills of the same frames from Core Animation and SwiftUI; a contact sheet; and a wedge of three glow sizes.
+writes into `Examples/out/`: the demo, in Geist, as HEVC, HEVC in Display P3 10-bit and ProRes; `demo.html`, the video
+beside its SVG; stills of the same frames from Core Animation and SwiftUI; a contact sheet; and a wedge of three glow
+sizes. Open `Examples` in Xcode and choose the `DemoScenes` scheme to watch the demo in Xcode's previews, with a
+`ScenePlayer` to play, pause and scrub it.
 
 ## The name
 

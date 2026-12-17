@@ -1,6 +1,7 @@
 #if os(macOS)
     import Blink
     import BlinkCoreText
+    import DemoScenes
     import BlinkLayout
     import BlinkUI
     import BlinkVideo

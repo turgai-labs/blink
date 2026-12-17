@@ -36,15 +36,6 @@ let package = Package(
         .target(
             name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText"],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
-        // The scene that checks all three: `swift run BlinkDemo video|web|compare|sheets|draft`.
-        .executableTarget(
-            name: "BlinkDemo",
-            dependencies: [
-                "Blink", "BlinkCoreText", "BlinkVideo", "BlinkWeb", "BlinkUI",
-                .product(name: "Elementary", package: "elementary"),
-            ],
-            // A Mac tool that draws with SwiftUI: everything on the main actor, where Apple's renderers run.
-            swiftSettings: [.defaultIsolation(MainActor.self)]),
         .testTarget(name: "BlinkTests", dependencies: ["Blink", "BlinkLayout"]),
     ]
 )

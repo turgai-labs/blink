@@ -1,10 +1,12 @@
 #if canImport(SwiftUI)
     @_exported public import Blink
     internal import BlinkCoreText
-    internal import BlinkLayout
+    public import BlinkLayout
     public import SwiftUI
 
-    /// A scene drawn live by SwiftUI, sharp at any size: playing in a loop, or held at one frame.
+    /// A scene drawn live by SwiftUI, sharp at any size: playing in a loop, or held at one frame. It draws a composition
+    /// made once, as SwiftUI's `VideoPlayer` plays a player made once: laying a scene out measures all its text, which
+    /// a view, made again whenever what holds it is, shouldn't do each time.
     public struct SceneView: View {
         private enum Showing {
             case playing
@@ -15,13 +17,21 @@
         private let showing: Showing
         private let inputs: Inputs
 
-        /// Plays the scene, looping.
-        public init(_ scene: Blink.Scene, inputs: Inputs = .none) {
-            (composition, showing, self.inputs) = (Composition(scene, measure: .coreText), .playing, inputs)
+        /// Plays a composition, looping.
+        public init(_ composition: Composition, inputs: Inputs = .none) {
+            (self.composition, showing, self.inputs) = (composition, .playing, inputs)
         }
-        /// Holds the scene at a frame.
+        /// Holds a composition at a frame.
+        public init(_ composition: Composition, at frame: Frame, inputs: Inputs = .none) {
+            (self.composition, showing, self.inputs) = (composition, .held(frame), inputs)
+        }
+        /// Plays a scene, looping, laid out with Core Text each time the view is made: for previews and one-off use.
+        public init(_ scene: Blink.Scene, inputs: Inputs = .none) {
+            self.init(Composition(scene, measure: .coreText), inputs: inputs)
+        }
+        /// Holds a scene at a frame, laid out with Core Text each time the view is made: for previews and one-off use.
         public init(_ scene: Blink.Scene, at frame: Frame, inputs: Inputs = .none) {
-            (composition, showing, self.inputs) = (Composition(scene, measure: .coreText), .held(frame), inputs)
+            self.init(Composition(scene, measure: .coreText), at: frame, inputs: inputs)
         }
 
         private var scene: Blink.Scene { composition.scene }
