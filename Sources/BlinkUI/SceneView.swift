@@ -1,6 +1,7 @@
 #if canImport(SwiftUI)
     @_exported public import Blink
     internal import BlinkCoreText
+    internal import BlinkAVFoundation
     public import BlinkLayout
     public import SwiftUI
     internal import ImageIO
@@ -17,14 +18,32 @@
         private let composition: Composition
         private let showing: Showing
         private let inputs: Inputs
+        @State private var frames: DecodedFrames
 
         /// Plays a composition, looping.
         public init(_ composition: Composition, inputs: Inputs = .none) {
             (self.composition, showing, self.inputs) = (composition, .playing, inputs)
+            _frames = State(initialValue: DecodedFrames())
         }
         /// Holds a composition at a frame.
         public init(_ composition: Composition, at frame: Frame, inputs: Inputs = .none) {
+            self.init(composition, at: frame, inputs: inputs, frames: [:])
+        }
+        private init(_ composition: Composition, at frame: Frame, inputs: Inputs, frames: [Identity: CGImage]) {
             (self.composition, showing, self.inputs) = (composition, .held(frame), inputs)
+            _frames = State(initialValue: DecodedFrames(ready: frames))
+        }
+        /// Holds a composition at a frame, its videos' frames decoded first: a view that's complete the moment it's
+        /// drawn, for a still made with `ImageRenderer`.
+        public static func ready(_ composition: Composition, at frame: Frame, inputs: Inputs = .none) async throws
+            -> SceneView
+        {
+            let decoder = VideoFrames()
+            var frames: [Identity: CGImage] = [:]
+            for case .video(let video) in composition.picture(at: frame, inputs).everyItem {
+                frames[video.identity] = try await decoder.frame(of: video.asset, at: video.moment)
+            }
+            return SceneView(composition, at: frame, inputs: inputs, frames: frames)
         }
         /// Plays a scene, looping, laid out with Core Text each time the view is made: for previews and one-off use.
         public init(_ scene: Blink.Scene, inputs: Inputs = .none) {
@@ -39,7 +58,9 @@
 
         public var body: some View {
             TimelineView(.animation(paused: isHeld)) { timeline in
-                Canvas { context, size in picture(at: timeline.date).draw(in: &context, fitting: size) }
+                Canvas { context, size in
+                    picture(at: timeline.date).draw(in: &context, fitting: size, frames: frames.frame(for:))
+                }
             }
             .aspectRatio(CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
         }
@@ -65,18 +86,22 @@
 
     extension BlinkLayout.Picture {
         /// Draws the picture with SwiftUI, scaled to fit and centred. Text uses the very Core Text font the video draws with.
-        func draw(in context: inout GraphicsContext, fitting space: CGSize) {
+        func draw(
+            in context: inout GraphicsContext, fitting space: CGSize, frames: (BlinkLayout.Picture.Video) -> CGImage?
+        ) {
             let (width, height) = (size.width.points, size.height.points)
             let scale = min(space.width / max(width, 1), space.height / max(height, 1))
             context.translateBy(x: (space.width - width * scale) / 2, y: (space.height - height * scale) / 2)
             context.scaleBy(x: scale, y: scale)
             context.fill(
                 SwiftUI.Path(CGRect(x: 0, y: 0, width: width, height: height)), with: .color(Self.swiftUI(background)))
-            Self.draw(items, in: context)
+            Self.draw(items, in: context, frames: frames)
         }
 
         /// Items in order, those behind first; masked ones only where their mask's items are opaque.
-        private static func draw(_ items: [Item], in context: GraphicsContext) {
+        private static func draw(
+            _ items: [Item], in context: GraphicsContext, frames: (BlinkLayout.Picture.Video) -> CGImage?
+        ) {
             for item in items {
                 switch item {
                 case .box(let box): draw(box, in: context)
@@ -84,12 +109,26 @@
                 case .line(let line): draw(line, in: context)
                 case .shape(let shape): draw(shape, in: context)
                 case .image(let image): draw(image, in: context)
+                case .video(let video):
+                    frames(video).map { draw(video, frame: $0, in: context) }
                 case .masked(let masked):
                     var through = context
-                    through.clipToLayer { mask in draw(masked.mask, in: mask) }
-                    draw(masked.items, in: through)
+                    through.clipToLayer { mask in draw(masked.mask, in: mask, frames: frames) }
+                    draw(masked.items, in: through, frames: frames)
                 }
             }
+        }
+
+        /// A video's frame, turned around its middle.
+        private static func draw(_ video: BlinkLayout.Picture.Video, frame: CGImage, in context: GraphicsContext) {
+            var drawing = context
+            drawing.opacity = video.opacity.value
+            drawing.concatenate(turning(around: video.center, by: video.rotation))
+            drawing.draw(
+                SwiftUI.Image(decorative: frame, scale: 1),
+                in: CGRect(
+                    x: video.center.x - video.size.width.points / 2, y: video.center.y - video.size.height.points / 2,
+                    width: video.size.width.points, height: video.size.height.points))
         }
 
         private static func draw(_ box: BlinkLayout.Picture.Box, in context: GraphicsContext) {

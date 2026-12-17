@@ -27,6 +27,7 @@ let package = Package(
             dependencies: [
                 "DemoScenes", .product(name: "Blink", package: "blink"), .product(name: "BlinkVideo", package: "blink"),
                 .product(name: "BlinkUI", package: "blink"),
+                .product(name: "BlinkLayout", package: "blink"), .product(name: "BlinkCoreText", package: "blink"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]),

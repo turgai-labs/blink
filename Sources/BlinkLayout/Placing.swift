@@ -72,6 +72,7 @@ extension Composition {
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
             case .path(let path): (.shape(Layer.Shape(path)), .constant(path.size))
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
+            case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
             case .text(let text):
                 (.text(lines(text, offered: inner, font: text.font ?? font, measure).text), .constant(start))
             case .camera(_, let nodes):
@@ -183,6 +184,7 @@ extension Composition {
         case .line: return .zero
         case .path(let path): return path.size
         case .image(let image): return image.size
+        case .video(let video): return video.size
         case .camera: return room
         case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
@@ -300,7 +302,7 @@ extension Layer {
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .box, .text, .shape, .image: self.content
+            case .box, .text, .shape, .image, .video: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity),

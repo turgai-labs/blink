@@ -7,7 +7,7 @@ public import Elementary
 /// animation with the same curve, so it plays exactly, not as samples. Springs, bent and smooth moves and functions of
 /// time are sampled; inputs take the values given. Typefaces of our own are embedded, so the page draws what layout
 /// measured.
-public enum SVG {
+public enum SVGRenderer {
     /// How often a spring or a function of time is sampled.
     public struct SamplesPerSecond: Hashable, ExpressibleByIntegerLiteral {
         public let count: Int
@@ -27,6 +27,9 @@ public enum SVG {
         -> String
     {
         let scene = composition.scene
+        precondition(
+            !everyLayer(in: composition.layers).contains { if case .video = $0.content { true } else { false } },
+            "BlinkWeb doesn't draw video yet: how a page holds and times one is being researched")
         // Each picture file embedded once, in the order of its name, and drawn where it's used.
         let assets = images(in: composition.layers).sorted { ($0.name, $0.bytes.count) < ($1.name, $1.bytes.count) }
         let imageIDs = Dictionary(uniqueKeysWithValues: assets.enumerated().map { ($1, "blink-image-\($0)") })
@@ -86,10 +89,10 @@ public struct SceneSVG: HTML {
     public init(_ composition: Composition, inputs: Inputs = .none) {
         (self.composition, self.inputs) = (composition, inputs)
     }
-    public var body: some HTML { HTMLRaw(SVG.drawing(of: composition, inputs: inputs)) }
+    public var body: some HTML { HTMLRaw(SVGRenderer.drawing(of: composition, inputs: inputs)) }
 }
 
-extension SVG {
+extension SVGRenderer {
     /// A value's course over the whole scene: moments from its start to its end, a value at each, and the curve into
     /// each value after the first.
     struct Keys<Value> {
@@ -164,6 +167,7 @@ extension SVG {
             case .box(let box): return self.box(box, identity: layer.identity, size: layer.size, start: start)
             case .text(let text): return self.text(text, start: start)
             case .line(let line): return self.line(line, start: start)
+            case .video: preconditionFailure("BlinkWeb doesn't draw video yet")
             case .shape(let shape): return self.shape(shape, start: start)
             case .image(let image):
                 // The file's picture, a pixel a point, scaled to where it's drawn.

@@ -3,8 +3,8 @@
     public import Foundation
     internal import CoreGraphics
 
-    /// What a video is made as: how it's encoded, and at what quality.
-    public enum Video {
+    /// What a video is made as: how it's encoded, at what quality, and what can go wrong.
+    extension VideoRenderer {
         /// How a video is encoded.
         public struct Format: Hashable {
             public enum Codec: Hashable {

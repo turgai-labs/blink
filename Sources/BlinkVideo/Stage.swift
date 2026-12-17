@@ -22,15 +22,37 @@
         private let content = CALayer()
         private let colorSpace: CGColorSpace
         private let textureCache: CVMetalTextureCache
-        private var boxes: [Identity: DrawnBox] = [:]
-        private var texts: [Identity: DrawnText] = [:]
-        private var lines: [Identity: DrawnLine] = [:]
-        private var shapes: [Identity: CAShapeLayer] = [:]
-        private var images: [Identity: CALayer] = [:]
-        /// For each masked item, a layer holding what it holds, whose mask is a layer holding its mask's items.
-        private var masks: [Identity: (holder: CALayer, mask: CALayer)] = [:]
+        /// What's been drawn for each item, by its identity, kept from picture to picture.
+        private var drawn: [Identity: Drawn] = [:]
+        /// The frames of the videos in the picture being drawn, decoded before it's drawn.
+        private var frames: [Identity: CGImage] = [:]
         /// Each picture file decoded once.
         private var decoded: [ImageAsset: CGImage] = [:]
+
+        /// The layers an item is drawn with.
+        private enum Drawn {
+            case box(DrawnBox)
+            /// A line of text as its glyphs' outlines, and the text they were made from.
+            case text(CAShapeLayer, shown: Picture.Text)
+            case line(DrawnLine)
+            case shape(CAShapeLayer)
+            /// A layer showing a picture: an image's, or a video's frame.
+            case contents(CALayer)
+            /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
+            case masked(holder: CALayer, mask: CALayer)
+
+            /// Its layers in the stage's own tree: hidden together when it isn't in a picture.
+            var layers: [CALayer] {
+                switch self {
+                case .box(let box): [box.shape, box.glow, box.gradient]
+                case .text(let layer, _): [layer]
+                case .line(let line): [line.stroke, line.arrowheads]
+                case .shape(let layer): [layer]
+                case .contents(let layer): [layer]
+                case .masked(let holder, _): [holder]
+                }
+            }
+        }
 
         private struct DrawnBox {
             let shape: CAShapeLayer
@@ -38,17 +60,13 @@
             /// A gradient filling the box, in the box's own space, shown through its shape.
             let gradient: CAGradientLayer
         }
-        private struct DrawnText {
-            let layer: CAShapeLayer
-            let shown: Picture.Text
-        }
         private struct DrawnLine {
             let stroke: CAShapeLayer
             let arrowheads: CAShapeLayer
         }
 
         init(
-            scene: Blink.Scene, scale: Double, depth: Video.Format.Depth, device: any MTLDevice,
+            scene: Blink.Scene, scale: Double, depth: VideoRenderer.Format.Depth, device: any MTLDevice,
             commands: any MTLCommandQueue
         ) throws {
             self.commands = commands
@@ -64,12 +82,12 @@
                 pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
             descriptor.usage = [.renderTarget, .shaderRead]
             descriptor.storageMode = .shared  // CARenderer leaves a private texture unpainted (pink)
-            guard let target = device.makeTexture(descriptor: descriptor) else { throw Video.Failure.noTexture }
+            guard let target = device.makeTexture(descriptor: descriptor) else { throw VideoRenderer.Failure.noTexture }
             self.target = target
 
             var cache: CVMetalTextureCache?
             CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
-            guard let cache else { throw Video.Failure.noTexture }
+            guard let cache else { throw VideoRenderer.Failure.noTexture }
             textureCache = cache
 
             let root = CALayer()
@@ -92,24 +110,15 @@
         }
 
         /// Draws a picture into the target texture, and waits until it's there.
-        func draw(_ picture: Picture) {
+        func draw(_ picture: Picture, frames: [Identity: CGImage] = [:]) {
+            self.frames = frames
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             show(picture.items, in: content)
-            let shown = Self.identities(of: picture.items)
-            for (identity, layers) in boxes where !shown.contains(identity) {
-                layers.shape.isHidden = true
-                layers.glow.isHidden = true
-                layers.gradient.isHidden = true
+            let shown = Set(picture.everyItem.map(\.identity))
+            for (identity, item) in drawn where !shown.contains(identity) {
+                for layer in item.layers { layer.isHidden = true }
             }
-            for (identity, text) in texts where !shown.contains(identity) { text.layer.isHidden = true }
-            for (identity, line) in lines where !shown.contains(identity) {
-                line.stroke.isHidden = true
-                line.arrowheads.isHidden = true
-            }
-            for (identity, shape) in shapes where !shown.contains(identity) { shape.isHidden = true }
-            for (identity, image) in images where !shown.contains(identity) { image.isHidden = true }
-            for (identity, masked) in masks where !shown.contains(identity) { masked.holder.isHidden = true }
             CATransaction.commit()
             CATransaction.flush()
 
@@ -129,7 +138,7 @@
             CVMetalTextureCacheCreateTextureFromImage(
                 nil, textureCache, pixelBuffer, nil, pixelFormat, width, height, 0, &texture)
             guard let texture, let destination = CVMetalTextureGetTexture(texture) else {
-                throw Video.Failure.noTexture
+                throw VideoRenderer.Failure.noTexture
             }
             let buffer = commands.makeCommandBuffer()!
             let blit = buffer.makeBlitCommandEncoder()!
@@ -141,7 +150,7 @@
 
         /// The last drawn frame as an image tagged with its colour space. 8-bit stages only.
         func image() throws -> CGImage {
-            guard pixelFormat == .bgra8Unorm else { throw Video.Failure.image }
+            guard pixelFormat == .bgra8Unorm else { throw VideoRenderer.Failure.image }
             var bytes = [UInt8](repeating: 0, count: width * height * 4)
             target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
             let info = CGBitmapInfo(
@@ -151,7 +160,7 @@
                     width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                     space: colorSpace,
                     bitmapInfo: info, provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-            else { throw Video.Failure.image }
+            else { throw VideoRenderer.Failure.image }
             return image
         }
 
@@ -166,34 +175,24 @@
                 case .line(let line): show(line, depth: depth, in: parent)
                 case .shape(let shape): show(shape, depth: depth, in: parent)
                 case .image(let image): show(image, depth: depth, in: parent)
+                case .video(let video): show(video, depth: depth, in: parent)
                 case .masked(let masked): show(masked, depth: depth, in: parent)
                 }
             }
         }
 
-        /// Every item a picture shows, those in masked ones and their masks too.
-        private static func identities(of items: [Picture.Item]) -> Set<Identity> {
-            items.reduce(into: Set<Identity>()) { shown, item in
-                shown.insert(item.identity)
-                if case .masked(let masked) = item {
-                    shown.formUnion(identities(of: masked.items))
-                    shown.formUnion(identities(of: masked.mask))
-                }
-            }
-        }
-
         private func show(_ masked: Picture.Masked, depth: Int, in parent: CALayer) {
-            let layers =
-                masks[masked.identity]
-                ?? {
-                    let made = (holder: CALayer(), mask: CALayer())
-                    made.holder.frame = parent.bounds
-                    made.mask.frame = parent.bounds
-                    made.holder.mask = made.mask
-                    parent.addSublayer(made.holder)
-                    masks[masked.identity] = made
-                    return made
-                }()
+            let layers: (holder: CALayer, mask: CALayer)
+            if case .masked(let holder, let mask) = drawn[masked.identity] {
+                layers = (holder, mask)
+            } else {
+                layers = (CALayer(), CALayer())
+                layers.holder.frame = parent.bounds
+                layers.mask.frame = parent.bounds
+                layers.holder.mask = layers.mask
+                parent.addSublayer(layers.holder)
+                drawn[masked.identity] = .masked(holder: layers.holder, mask: layers.mask)
+            }
             layers.holder.zPosition = CGFloat(depth * 2 + 1)
             layers.holder.isHidden = false
             show(masked.items, in: layers.holder)
@@ -201,7 +200,12 @@
         }
 
         private func show(_ box: Picture.Box, depth: Int, in parent: CALayer) {
-            let layers = boxes[box.identity] ?? made(for: box.identity, in: parent)
+            let layers: DrawnBox
+            if case .box(let existing) = drawn[box.identity] {
+                layers = existing
+            } else {
+                layers = made(for: box.identity, in: parent)
+            }
             let path = CGPath(
                 roundedRect: CGRect(
                     x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
@@ -263,19 +267,19 @@
             parent.addSublayer(layers.glow)
             parent.addSublayer(layers.shape)
             parent.addSublayer(layers.gradient)
-            boxes[identity] = layers
+            drawn[identity] = .box(layers)
             return layers
         }
 
         private func show(_ text: Picture.Text, depth: Int, in parent: CALayer) {
-            let layer =
-                texts[text.identity]?.layer
-                ?? {
-                    let made = CAShapeLayer()
-                    parent.addSublayer(made)
-                    return made
-                }()
-            let previous = texts[text.identity]?.shown
+            let layer: CAShapeLayer
+            var previous: Picture.Text?
+            if case .text(let existing, let shown) = drawn[text.identity] {
+                (layer, previous) = (existing, shown)
+            } else {
+                layer = CAShapeLayer()
+                parent.addSublayer(layer)
+            }
             if previous?.string != text.string || previous?.font != text.font {
                 layer.path = Self.outlines(of: text.string, in: text.font.coreText)
             }
@@ -286,37 +290,37 @@
             layer.opacity = Float(text.opacity.value)
             layer.zPosition = CGFloat(depth * 2 + 1)
             layer.isHidden = false
-            texts[text.identity] = DrawnText(layer: layer, shown: text)
+            drawn[text.identity] = .text(layer, shown: text)
         }
 
         /// A line: its stroke trimmed as Core Animation trims, with `strokeStart` and `strokeEnd`, and its arrowheads.
         private func show(_ line: Picture.Line, depth: Int, in parent: CALayer) {
-            let drawn =
-                lines[line.identity]
-                ?? {
-                    let made = DrawnLine(stroke: CAShapeLayer(), arrowheads: CAShapeLayer())
-                    made.stroke.fillColor = nil
-                    made.stroke.lineJoin = .round
-                    parent.addSublayer(made.stroke)
-                    parent.addSublayer(made.arrowheads)
-                    lines[line.identity] = made
-                    return made
-                }()
+            let layers: DrawnLine
+            if case .line(let existing) = drawn[line.identity] {
+                layers = existing
+            } else {
+                layers = DrawnLine(stroke: CAShapeLayer(), arrowheads: CAShapeLayer())
+                layers.stroke.fillColor = nil
+                layers.stroke.lineJoin = .round
+                parent.addSublayer(layers.stroke)
+                parent.addSublayer(layers.arrowheads)
+                drawn[line.identity] = .line(layers)
+            }
             let drawing = line.drawing
-            drawn.stroke.path = Self.cgPath(drawing.path)
-            drawn.stroke.strokeStart = drawing.from
-            drawn.stroke.strokeEnd = drawing.to
-            drawn.stroke.strokeColor = Self.cgColor(line.color)
-            drawn.stroke.lineWidth = line.width.points
-            drawn.stroke.lineCap = Self.lineCap(line.cap)
+            layers.stroke.path = Self.cgPath(drawing.path)
+            layers.stroke.strokeStart = drawing.from
+            layers.stroke.strokeEnd = drawing.to
+            layers.stroke.strokeColor = Self.cgColor(line.color)
+            layers.stroke.lineWidth = line.width.points
+            layers.stroke.lineCap = Self.lineCap(line.cap)
             let heads = CGMutablePath()
             for head in drawing.arrowheads {
                 heads.addLines(between: head.map { CGPoint(x: $0.x, y: $0.y) })
                 heads.closeSubpath()
             }
-            drawn.arrowheads.path = heads
-            drawn.arrowheads.fillColor = Self.cgColor(line.color)
-            for layer in [drawn.stroke, drawn.arrowheads] {
+            layers.arrowheads.path = heads
+            layers.arrowheads.fillColor = Self.cgColor(line.color)
+            for layer in [layers.stroke, layers.arrowheads] {
                 layer.opacity = Float(line.opacity.value)
                 layer.zPosition = CGFloat(depth * 2 + 1)
                 layer.isHidden = false
@@ -324,15 +328,15 @@
         }
 
         private func show(_ shape: Picture.Shape, depth: Int, in parent: CALayer) {
-            let layer =
-                shapes[shape.identity]
-                ?? {
-                    let made = CAShapeLayer()
-                    made.lineJoin = .round
-                    parent.addSublayer(made)
-                    shapes[shape.identity] = made
-                    return made
-                }()
+            let layer: CAShapeLayer
+            if case .shape(let existing) = drawn[shape.identity] {
+                layer = existing
+            } else {
+                layer = CAShapeLayer()
+                layer.lineJoin = .round
+                parent.addSublayer(layer)
+                drawn[shape.identity] = .shape(layer)
+            }
             layer.path = Self.cgPath(shape.path)
             switch shape.paint {
             case .fill(let color):
@@ -353,15 +357,7 @@
         }
 
         private func show(_ image: Picture.Image, depth: Int, in parent: CALayer) {
-            let layer =
-                images[image.identity]
-                ?? {
-                    let made = CALayer()
-                    made.contentsGravity = .resize
-                    parent.addSublayer(made)
-                    images[image.identity] = made
-                    return made
-                }()
+            let layer = contentsLayer(for: image.identity, in: parent)
             let picture =
                 decoded[image.asset]
                 ?? {
@@ -404,6 +400,28 @@
                 }
             }
             return path
+        }
+
+        /// The layer showing an image's or a video's picture, made the first time.
+        private func contentsLayer(for identity: Identity, in parent: CALayer) -> CALayer {
+            if case .contents(let layer) = drawn[identity] { return layer }
+            let layer = CALayer()
+            layer.contentsGravity = .resize
+            parent.addSublayer(layer)
+            drawn[identity] = .contents(layer)
+            return layer
+        }
+
+        /// A video's frame, turned around its middle.
+        private func show(_ video: Picture.Video, depth: Int, in parent: CALayer) {
+            let layer = contentsLayer(for: video.identity, in: parent)
+            layer.contents = frames[video.identity]
+            layer.bounds = CGRect(x: 0, y: 0, width: video.size.width.points, height: video.size.height.points)
+            layer.position = CGPoint(x: video.center.x, y: video.center.y)
+            layer.setAffineTransform(CGAffineTransform(rotationAngle: video.rotation.radians))
+            layer.opacity = Float(video.opacity.value)
+            layer.zPosition = CGFloat(depth * 2 + 1)
+            layer.isHidden = false
         }
 
         /// A path as Core Graphics draws it.

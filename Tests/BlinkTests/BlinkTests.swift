@@ -408,6 +408,63 @@ struct ImageTests {
     }
 }
 
+struct VideoTests {
+    static func clip() throws -> VideoAsset? {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Examples/Assets/Clips/demo.mp4")
+        return VideoAsset(name: "demo", bytes: [UInt8](try Data(contentsOf: file)))
+    }
+
+    @Test func aClipKnowsItsSizeLengthAndSoundFromItsHeader() throws {
+        let clip = try #require(try Self.clip())
+        #expect(clip.container == .mp4)
+        #expect(clip.pixels.width == 960 && clip.pixels.height == 540)
+        #expect(abs(clip.length.seconds - 6) < 0.05)
+        #expect(clip.hasSound)
+    }
+
+    @Test func picturesInTheSameBoxesArentVideos() throws {
+        let folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Examples/Assets/Steppe/01.avif")
+        #expect(VideoAsset(name: "steppe", bytes: [UInt8](try Data(contentsOf: folder))) == nil)
+    }
+
+    @Test func aClipPlaysFromItsStartAtItsOwnSpeedAndHoldsItsLastFrame() throws {
+        let video = Video(try #require(try Self.clip()))
+        #expect(video.moment(at: 2).seconds == 2)
+        #expect(abs(video.moment(at: 9).seconds - 6) < 0.05)
+    }
+
+    @Test func aClipCanPlayFasterAndRoundAndRound() throws {
+        let video = Video(try #require(try Self.clip())).playbackRate(2).loop()
+        // Twice as fast, 4 s in is 8 s of a 6 s clip: 2 s into it the second time round.
+        #expect(abs(video.moment(at: 4).seconds - 2) < 0.05)
+    }
+
+    @Test func aTrackCanFreezeAClip() throws {
+        let video = Video(try #require(try Self.clip())).currentTime(Track(0).linear(to: 2, over: 2).hold(for: 1))
+        #expect(video.moment(at: 2.5).seconds == 2)
+    }
+
+    @Test func aVideosSoundFollowsTheRunItsIn() throws {
+        let clip = try #require(try Self.clip())
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 10) {
+            Run(from: 3, end: .after(4)) { Video(clip).volume(0.5) }
+        }
+        let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
+        #expect(sound.playing(at: 2) == nil)
+        #expect(sound.playing(at: 4)?.moment.seconds == 1)
+        #expect(sound.playing(at: 4)?.volume == 0.5)
+        #expect(sound.playing(at: 8) == nil)
+    }
+
+    @Test func aMutedVideoHasNoSound() throws {
+        let clip = try #require(try Self.clip())
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { Video(clip).muted() }
+        #expect(Composition(scene, measure: CompositionTests.measure).sounds.isEmpty)
+    }
+}
+
 struct CameraTests {
     func picture(_ scene: Scene, at moment: Moment = .start) -> [Picture.Item] {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).items

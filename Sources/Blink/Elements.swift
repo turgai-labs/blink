@@ -43,6 +43,7 @@ public struct Node: Element {
         case line(Line)
         case path(Path)
         case image(Image)
+        case video(Video)
         /// Elements seen through a camera on a point.
         case camera(on: Animated<Placement>, [Node])
         /// Elements in a space of their own, moving together.
@@ -97,6 +98,7 @@ public struct Node: Element {
         case .line: "line"
         case .path: "path"
         case .image: "image"
+        case .video: "video"
         case .camera: "camera"
         case .text: "text"
         case .group: "group"

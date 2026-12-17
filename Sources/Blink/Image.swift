@@ -40,6 +40,24 @@ public enum ContentMode: Hashable {
     case fill
 }
 
+extension ContentMode {
+    /// Where a picture of so many pixels is drawn in a size: fitted or filled, in the middle.
+    func place(_ pixels: (width: Int, height: Int), in size: Size) -> (origin: Point, size: Size) {
+        let (width, height) = (Double(pixels.width), Double(pixels.height))
+        let ratios = (size.width.points / width, size.height.points / height)
+        let scale =
+            switch self {
+            case .fit: min(ratios.0, ratios.1)
+            case .fill: max(ratios.0, ratios.1)
+            }
+        let drawn = Size(width: Distance(clamping: width * scale), height: Distance(clamping: height * scale))
+        return (
+            Point(x: (size.width.points - drawn.width.points) / 2, y: (size.height.points - drawn.height.points) / 2),
+            drawn
+        )
+    }
+}
+
 /// A picture, drawn as SwiftUI's `Image` draws one: at a point per pixel, or fitted into a size of its own, in the
 /// middle.
 public struct Image: Element {
@@ -66,18 +84,5 @@ public struct Image: Element {
     }
 
     /// Where its picture is drawn in its frame: the size it takes, fitted or filled, in the middle.
-    public var drawn: (origin: Point, size: Size) {
-        let (width, height) = (Double(asset.pixels.width), Double(asset.pixels.height))
-        let ratios = (size.width.points / width, size.height.points / height)
-        let scale =
-            switch contentMode {
-            case .fit: min(ratios.0, ratios.1)
-            case .fill: max(ratios.0, ratios.1)
-            }
-        let drawn = Size(width: Distance(clamping: width * scale), height: Distance(clamping: height * scale))
-        return (
-            Point(x: (size.width.points - drawn.width.points) / 2, y: (size.height.points - drawn.height.points) / 2),
-            drawn
-        )
-    }
+    public var drawn: (origin: Point, size: Size) { contentMode.place(asset.pixels, in: size) }
 }

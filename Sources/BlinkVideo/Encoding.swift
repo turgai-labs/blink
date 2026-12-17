@@ -6,21 +6,23 @@
 
     /// How a format is told to AVFoundation and CoreVideo: pure, from the format and the frame's size and rate.
     enum Encoding {
-        static func pixelFormat(_ depth: Video.Format.Depth) -> OSType {
+        static func pixelFormat(_ depth: VideoRenderer.Format.Depth) -> OSType {
             switch depth {
             case .sRGB8: kCVPixelFormatType_32BGRA
             case .displayP3TenBit: kCVPixelFormatType_ARGB2101010LEPacked
             }
         }
 
-        static func fileType(_ codec: Video.Format.Codec) -> AVFileType {
+        static func fileType(_ codec: VideoRenderer.Format.Codec) -> AVFileType {
             switch codec {
             case .hevc: .mp4
             case .proRes422, .proRes4444: .mov
             }
         }
 
-        static func settings(_ format: Video.Format, width: Int, height: Int, framesPerSecond: Int) -> [String: Any] {
+        static func settings(_ format: VideoRenderer.Format, width: Int, height: Int, framesPerSecond: Int) -> [String:
+            Any]
+        {
             let primaries =
                 switch format.depth {
                 case .sRGB8: AVVideoColorPrimaries_ITU_R_709_2

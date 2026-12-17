@@ -65,6 +65,39 @@ public struct Composition {
         layers = placed.map { $0.positioned(in: &tree) }
     }
 
+    /// The scene's sounds: each video with sound that isn't muted, through the runs it's in.
+    public var sounds: [Sound] {
+        func found(in layers: [Layer], local: @escaping (Moment) -> Moment?) -> [Sound] {
+            layers.flatMap { layer -> [Sound] in
+                switch layer.content {
+                case .video(let video) where video.video.asset.hasSound && !video.video.isMuted:
+                    return [Sound(identity: layer.identity, video: video.video, local: local)]
+                case .run(let window, let layers):
+                    return found(in: layers) { local($0).flatMap(window.moment) }
+                default: return found(in: layer.sublayers, local: local)
+                }
+            }
+        }
+        return found(in: layers) { $0 }
+    }
+
+    /// A video's sound in a scene: which moment of its clip plays, and how loud, at each moment of the scene it plays.
+    public struct Sound {
+        public let identity: Identity
+        public let video: Blink.Video
+        /// The video's layer's own moment at a moment of the scene, while it's in the scene.
+        let local: (Moment) -> Moment?
+
+        public var asset: VideoAsset { video.asset }
+
+        /// What plays at a moment of the scene; nothing while the video isn't in it.
+        public func playing(at moment: Moment, _ inputs: Inputs = .none) -> (
+            moment: Blink.Video.Moment, volume: Volume
+        )? {
+            local(moment).map { (video.moment(at: $0, inputs), video.volume.value(at: $0, inputs)) }
+        }
+    }
+
     /// The scene at a frame, ready to draw.
     public func picture(at frame: Frame, _ inputs: Inputs = .none) -> Picture {
         picture(at: scene.rate.moment(of: frame), inputs)
@@ -101,6 +134,7 @@ public struct Layer {
         case line(Line)
         case shape(Shape)
         case image(Image)
+        case video(Video)
         case group([Layer])
         /// Layers showing only through others: where the mask's layers are opaque, and as opaque as they are.
         case masked([Layer], mask: [Layer])
@@ -114,7 +148,7 @@ public struct Layer {
         switch content {
         case .group(let layers), .run(_, let layers): layers
         case .masked(let layers, let mask): layers + mask
-        case .box, .text, .line, .shape, .image: []
+        case .box, .text, .line, .shape, .image, .video: []
         }
     }
 
@@ -147,6 +181,16 @@ public struct Layer {
         public let size: Size
 
         init(_ image: Blink.Image) { (asset, origin, size) = (image.asset, image.drawn.origin, image.drawn.size) }
+    }
+
+    /// A video in the frame: where its picture is drawn, and how it plays.
+    public struct Video {
+        public let video: Blink.Video
+        /// Where its picture's top left is in the frame, and how big it's drawn.
+        public let origin: Point
+        public let size: Size
+
+        init(_ video: Blink.Video) { (self.video, origin, size) = (video, video.drawn.origin, video.drawn.size) }
     }
 
     /// A rounded rectangle filling the frame.
@@ -285,6 +329,7 @@ public struct Picture {
         case line(Line)
         case shape(Shape)
         case image(Image)
+        case video(Video)
         /// Items showing only through others.
         case masked(Masked)
 
@@ -295,7 +340,17 @@ public struct Picture {
             case .line(let line): line.identity
             case .shape(let shape): shape.identity
             case .image(let image): image.identity
+            case .video(let video): video.identity
             case .masked(let masked): masked.identity
+            }
+        }
+
+        /// The items it holds, as a layer's `sublayers`: a masked item's, and its mask's. The one place that knows
+        /// which items hold others.
+        public var subitems: [Item] {
+            switch self {
+            case .masked(let masked): masked.items + masked.mask
+            case .box, .text, .line, .shape, .image, .video: []
             }
         }
     }
@@ -335,6 +390,23 @@ public struct Picture {
         public let color: Color
         public let radius: Distance
         public let opacity: Opacity
+    }
+
+    /// A video's picture at a moment, where it's drawn in the scene, and which moment of the clip shows.
+    public struct Video {
+        public let identity: Identity
+        public let asset: VideoAsset
+        public let moment: Blink.Video.Moment
+        public let center: Point
+        public let size: Size
+        public let rotation: Angle
+        public let opacity: Opacity
+    }
+
+    /// Every item it shows, each followed by the items it holds.
+    public var everyItem: [Item] {
+        func every(_ items: [Item]) -> [Item] { items.flatMap { [$0] + every($0.subitems) } }
+        return every(items)
     }
 
     /// Items showing only where the mask's items are opaque, and as opaque as they are.
@@ -516,6 +588,18 @@ public struct Picture {
                                     x: image.origin.x + image.size.width.points / 2,
                                     y: image.origin.y + image.size.height.points / 2)),
                             size: image.size.scaled(scale), rotation: rotation, opacity: opacity))
+                ]
+            case .video(let video):
+                return [
+                    .video(
+                        Video(
+                            identity: layer.identity, asset: video.video.asset,
+                            moment: video.video.moment(at: moment, inputs),
+                            center: inner.point(
+                                Point(
+                                    x: video.origin.x + video.size.width.points / 2,
+                                    y: video.origin.y + video.size.height.points / 2)),
+                            size: video.size.scaled(scale), rotation: rotation, opacity: opacity))
                 ]
             case .group(let layers):
                 return items(layers, at: moment, inputs, in: inner)

@@ -7,7 +7,7 @@
     /// with a scrubber, the moment and the frame. Made for previews: `#Preview { ScenePlayer(scene) }`.
     public struct ScenePlayer: View {
         /// Whether it plays, and from when; or where it's paused.
-        private enum Playback {
+        private enum Playback: Equatable {
             /// Playing, at its start at this date, and looping.
             case playing(since: Date)
             case paused(at: Moment)
@@ -15,6 +15,8 @@
 
         private let composition: Composition
         @State private var playback: Playback = .playing(since: .now)
+        @State private var frames = DecodedFrames()
+        @State private var sound: SoundPlayer?
 
         /// Plays a composition made once.
         public init(_ composition: Composition) { self.composition = composition }
@@ -27,9 +29,11 @@
             TimelineView(.animation(paused: isPaused)) { timeline in
                 let moment = moment(at: timeline.date)
                 VStack(spacing: 12) {
-                    Canvas { context, size in composition.picture(at: moment).draw(in: &context, fitting: size) }
-                        .aspectRatio(
-                            CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
+                    Canvas { context, size in
+                        composition.picture(at: moment).draw(in: &context, fitting: size, frames: frames.frame(for:))
+                    }
+                    .aspectRatio(
+                        CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
                     HStack(spacing: 12) {
                         Button(isPaused ? "Play" : "Pause", systemImage: isPaused ? "play.fill" : "pause.fill") {
                             toggle(at: moment)
@@ -48,7 +52,27 @@
                         .fixedSize()
                     }
                 }
+                // Each time round the loop, the sound starts again from the start.
+                .onChange(of: loop(at: timeline.date)) { if !isPaused { sound?.play(from: .start) } }
             }
+            .task { sound = await SoundPlayer.of(composition) }
+            .onChange(of: playback) { followPlayback() }
+            .onChange(of: sound == nil) { followPlayback() }
+        }
+
+        /// The sound playing from where the scene is, or paused with it.
+        private func followPlayback() {
+            switch playback {
+            case .playing: sound?.play(from: moment(at: .now))
+            case .paused: sound?.pause()
+            }
+        }
+
+        /// How many times it's played round, while it plays.
+        private func loop(at date: Date) -> Int {
+            guard case .playing(let since) = playback else { return 0 }
+            let length = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
+            return Int(date.timeIntervalSince(since) / length)
         }
 
         private var isPaused: Bool {

@@ -1,0 +1,40 @@
+#if canImport(AVFoundation)
+    internal import Blink
+    internal import CryptoKit
+    internal import Foundation
+    internal import Synchronization
+
+    /// Each video's file: AVFoundation reads files, not bytes. Named by what's in it, so a clip has one file however
+    /// many times it's used or run, and nothing piles up. Like `Typefaces`, a piece of shared state behind a mutex.
+    enum Clips {
+        /// What identifies a video, as the cache keeps it: only values that are safe to share.
+        private struct Key: Hashable {
+            let name: String
+            let bytes: [UInt8]
+        }
+
+        private static let written = Mutex<[Key: URL]>([:])
+
+        /// The file a video's bytes are in: written the first time any run asks for it, then found again.
+        static func url(of asset: VideoAsset) throws -> URL {
+            let key = Key(name: asset.name, bytes: asset.bytes)
+            return try written.withLock { files in
+                if let url = files[key] { return url }
+                let folder = FileManager.default.temporaryDirectory.appending(path: "blink-videos")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                let kind =
+                    switch asset.container {
+                    case .mp4: "mp4"
+                    case .quickTime: "mov"
+                    }
+                let digest = SHA256.hash(data: asset.bytes).map { String(format: "%02x", $0) }.joined()
+                let url = folder.appending(path: "\(digest).\(kind)")
+                if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                    try Data(asset.bytes).write(to: url, options: .atomic)
+                }
+                files[key] = url
+                return url
+            }
+        }
+    }
+#endif
