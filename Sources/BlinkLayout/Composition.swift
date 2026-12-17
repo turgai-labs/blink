@@ -629,6 +629,11 @@ extension Composition {
         return every(in: layers)
     }
 
+    /// The picture files the scene draws, each once.
+    public var images: Set<ImageAsset> {
+        Set(everyLayer.compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })
+    }
+
     /// The typefaces of our own the scene's text is in, each once: what an output has to have before it draws.
     public var typefaces: Set<Typeface> {
         Set(

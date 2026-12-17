@@ -361,9 +361,7 @@
             let picture =
                 decoded[image.asset]
                 ?? {
-                    let made = CGImageSourceCreateWithData(Data(image.asset.bytes) as CFData, nil).flatMap {
-                        CGImageSourceCreateImageAtIndex($0, 0, nil)
-                    }
+                    let made = Pictures.decoded(image.asset)
                     decoded[image.asset] = made
                     return made
                 }()

@@ -61,6 +61,13 @@ let file = """
     import BlinkLayout
 
     enum Measured {
+        /// The horizon picture at an address, with what its file says.
+        static func horizon(at url: URL) -> ImageAsset? {
+            ImageAsset(
+                name: "horizon", url: url, format: .\(horizon.format),
+                pixels: (width: \(horizon.pixels.width), height: \(horizon.pixels.height)))
+        }
+
     \(source(of: lineFollowing, named: "lineFollowing"))
 
     \(source(of: showcase, named: "showcase"))

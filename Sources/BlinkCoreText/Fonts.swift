@@ -2,6 +2,7 @@
     @_exported public import BlinkLayout
     public import CoreText
     internal import Foundation
+    internal import OSLog
     internal import Synchronization
 
     extension Measure {
@@ -111,12 +112,20 @@
 
         private static let loaded = Mutex<[Key: CGFont]>([:])
 
-        /// The typeface as Core Text reads it; none when the file begins like a font but isn't one it can read. Core
-        /// Text draws with a file it's given: a typeface known only by its address is a page's to load.
+        /// The typeface as Core Text reads it, from its file or the file at its URL; none when that can't be read
+        /// or begins like a font but isn't one Core Text can read, which is logged.
         static func graphicsFont(_ typeface: Typeface) -> CGFont? {
-            guard case .file(_, let bytes) = typeface.source else {
-                preconditionFailure(
-                    "Core Text draws a typeface from its file: \(typeface.name) has only an address, for a page")
+            let bytes: [UInt8]
+            switch typeface.source {
+            case .file(_, let file): bytes = file
+            case .url(let url):
+                do {
+                    bytes = try Files.bytes(at: url)
+                } catch {
+                    Logger(subsystem: "Blink", category: "typefaces").error(
+                        "\(typeface.name) couldn't be read from \(url.absoluteString): \(error)")
+                    return nil
+                }
             }
             let key = Key(name: typeface.name, bytes: bytes)
             return loaded.withLock { fonts in

@@ -1,6 +1,11 @@
 @_exported public import BlinkLayout
 public import Elementary
 
+// For Foundation's URL, which a typeface or a picture may be given by.
+#if canImport(Foundation)
+    import struct Foundation.URL
+#endif
+
 /// Scenes as SVG drawings that animate themselves with SVG's own animation: no JavaScript, looping.
 ///
 /// A drawing is made from a scene's composition, whose tracks are already in the scene's points: each move becomes a spline
@@ -30,12 +35,12 @@ public enum SVGRenderer {
         precondition(
             !composition.everyLayer.contains { if case .video = $0.content { true } else { false } },
             "BlinkWeb doesn't draw video yet: how a page holds and times one is being researched")
-        // Each picture file embedded once, in the order of its name, and drawn where it's used.
-        let assets = images(in: composition.everyLayer).sorted { ($0.name, $0.bytes.count) < ($1.name, $1.bytes.count) }
+        // Each picture once, embedded or by its address, in the order of its name, and drawn where it's used.
+        let assets = composition.images.sorted { ($0.name, Format.reference($0)) < ($1.name, Format.reference($1)) }
         let imageIDs = Dictionary(uniqueKeysWithValues: assets.enumerated().map { ($1, "blink-image-\($0)") })
         let pictures = assets.map { asset in
             "<image id=\"\(imageIDs[asset]!)\" width=\"\(asset.pixels.width)\" height=\"\(asset.pixels.height)\" "
-                + "preserveAspectRatio=\"none\" href=\"\(Format.dataURL(asset))\"/>"
+                + "preserveAspectRatio=\"none\" href=\"\(Format.reference(asset))\"/>"
         }
         let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs)
         let filters = blurs(in: composition.everyLayer).sorted().map {
@@ -48,11 +53,6 @@ public enum SVGRenderer {
             + "<defs>\(style)\(filters.joined())\(pictures.joined())</defs>"
             + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
             + composition.layers.map { drawing.layer($0, start: .start) }.joined() + "</svg>"
-    }
-
-    /// The picture files a scene draws, each embedded once.
-    static func images(in layers: [Layer]) -> Set<ImageAsset> {
-        Set(layers.compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })
     }
 
     /// The blur radii a scene's glows need, each defined once as a filter.
@@ -632,13 +632,18 @@ extension SVGRenderer {
                 switch face.source {
                 case .file(.trueType, let bytes): "url(data:font/ttf;base64,\(base64(bytes))) format(\"truetype\")"
                 case .file(.openType, let bytes): "url(data:font/otf;base64,\(base64(bytes))) format(\"opentype\")"
-                case .url(let url): "url(\"\(escaped(url))\")"
+                case .url(let url): "url(\"\(escaped(url.absoluteString))\")"
                 }
             return "@font-face{font-family:\"\(face.name)\";font-weight:1 1000;src:\(source)}"
         }
 
-        /// A picture file as a data URL.
-        static func dataURL(_ asset: ImageAsset) -> String {
+        /// What a drawing refers to a picture by: its file as a data URL, or its address.
+        static func reference(_ asset: ImageAsset) -> String {
+            let bytes: [UInt8]
+            switch asset.source {
+            case .file(let file): bytes = file
+            case .url(let url): return escaped(url.absoluteString)
+            }
             let mime =
                 switch asset.format {
                 case .png: "image/png"
@@ -646,7 +651,7 @@ extension SVGRenderer {
                 case .webP: "image/webp"
                 case .avif: "image/avif"
                 }
-            return "data:\(mime);base64,\(base64(asset.bytes))"
+            return "data:\(mime);base64,\(base64(bytes))"
         }
 
         /// Bytes as base64, as a data URL holds them.

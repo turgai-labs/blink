@@ -229,9 +229,7 @@
 
         private static func decoded(_ asset: ImageAsset) -> CGImage? {
             if let picture = pictures[asset] { return picture }
-            let picture = CGImageSourceCreateWithData(Data(asset.bytes) as CFData, nil).flatMap {
-                CGImageSourceCreateImageAtIndex($0, 0, nil)
-            }
+            let picture = Pictures.decoded(asset)
             pictures[asset] = picture
             return picture
         }

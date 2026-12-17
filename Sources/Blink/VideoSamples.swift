@@ -50,10 +50,10 @@ extension VideoAsset {
         /// The samples' places in `samples`, in the order they show.
         private let shown: [Int]
 
-        /// The picture of a video, if its file keeps every sample's place in one table, as MP4 and QuickTime files
+        /// The picture of a video file, if it keeps every sample's place in one table, as MP4 and QuickTime files
         /// do unless they're made of fragments, and its codec is one Blink unpacks.
-        public init?(_ asset: VideoAsset) {
-            guard let read = Self.read(asset.bytes), let first = read.samples.first, first.isSync else { return nil }
+        public init?(_ bytes: [UInt8]) {
+            guard let read = Self.read(bytes), let first = read.samples.first, first.isSync else { return nil }
             (codec, coded, samples) = (read.codec, read.coded, read.samples)
             let samples = read.samples
             shown = samples.indices.sorted { (samples[$0].time, $0) < (samples[$1].time, $1) }

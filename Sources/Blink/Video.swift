@@ -1,6 +1,6 @@
-/// A video file, MP4 or QuickTime, to play in scenes: its bytes, which each output decodes, the name outputs know it
-/// by, how many pixels it shows, how long it lasts and whether it has sound, read from its header. Like an
-/// `ImageAsset`, it's made once, outside any scene, and fails there when its bytes aren't a video.
+/// A video file, MP4 or QuickTime, to play in scenes: the name outputs know it by, how many pixels it shows, how long
+/// it lasts and whether it has sound, and where the file is, which each output decodes. Like an `ImageAsset`, it's
+/// made once, outside any scene, and fails there when it isn't a video.
 public struct VideoAsset: Hashable {
     public enum Container: Hashable {
         case mp4, quickTime
@@ -9,31 +9,36 @@ public struct VideoAsset: Hashable {
     /// Letters, digits, `-` and `_`: what a page can name it by.
     public let name: String
     public let container: Container
-    public let bytes: [UInt8]
     /// How many pixels across and down it shows, turned as it's meant to be seen.
     public let pixels: (width: Int, height: Int)
     public let length: Length
     public let hasSound: Bool
+    public let source: FileSource
 
-    /// A video, if the bytes are an MP4 or QuickTime file with a picture whose size and length its header gives, and
-    /// the name is letters, digits, `-` and `_`.
+    /// A video from its file, if the bytes are an MP4 or QuickTime file with a picture whose size and length its
+    /// header gives, and the name is letters, digits, `-` and `_`.
     public init?(name: String, bytes: [UInt8]) {
-        guard !name.isEmpty,
-            name.unicodeScalars.allSatisfy({
-                $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || $0 == "-" || $0 == "_")
-            }),
-            let header = Self.read(bytes), header.pixels.width > 0, header.pixels.height > 0
+        guard namesAFile(name), let header = Self.read(bytes), header.pixels.width > 0, header.pixels.height > 0
         else { return nil }
-        (self.name, self.bytes, container, pixels, length, hasSound) = (
-            name, bytes, header.container, header.pixels, header.length, header.hasSound
+        (self.name, container, pixels, length, hasSound, source) = (
+            name, header.container, header.pixels, header.length, header.hasSound, .file(bytes: bytes)
         )
     }
 
-    public static func == (a: VideoAsset, b: VideoAsset) -> Bool { a.name == b.name && a.bytes == b.bytes }
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(name)
-        hasher.combine(bytes.count)
+    /// A video a page loads from an address, with what its file's header says written down: layout doesn't wait
+    /// for the file. The size, length and sound are the file's own, read from it where the page is built.
+    public init?(
+        name: String, url: URL, container: Container, pixels: (width: Int, height: Int), length: Length,
+        hasSound: Bool
+    ) {
+        guard namesAFile(name), pixels.width > 0, pixels.height > 0 else { return nil }
+        (self.name, self.container, self.pixels, self.length, self.hasSound, source) = (
+            name, container, pixels, length, hasSound, .url(url)
+        )
     }
+
+    public static func == (a: VideoAsset, b: VideoAsset) -> Bool { a.name == b.name && a.source == b.source }
+    public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 
     /// What an MP4's or QuickTime's boxes say: its movie's length, and of its tracks, the picture's size, turned by
     /// its matrix, and whether one is sound. Still pictures in the same boxes, AVIF and HEIF, aren't videos.

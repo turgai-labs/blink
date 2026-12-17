@@ -15,9 +15,15 @@
 
         private static let written = Mutex<[Key: URL]>([:])
 
-        /// The file a video's bytes are in: written the first time any run asks for it, then found again.
+        /// Where AVFoundation reads a video from: its own URL, a file on disk or one it streams, or the file its
+        /// bytes are in, written the first time any run asks for it, then found again.
         static func url(of asset: VideoAsset) throws -> URL {
-            let key = Key(name: asset.name, bytes: asset.bytes)
+            let bytes: [UInt8]
+            switch asset.source {
+            case .url(let url): return url
+            case .file(let file): bytes = file
+            }
+            let key = Key(name: asset.name, bytes: bytes)
             return try written.withLock { files in
                 if let url = files[key] { return url }
                 let folder = FileManager.default.temporaryDirectory.appending(path: "blink-videos")
@@ -27,10 +33,10 @@
                     case .mp4: "mp4"
                     case .quickTime: "mov"
                     }
-                let digest = SHA256.hash(data: asset.bytes).map { String(format: "%02x", $0) }.joined()
+                let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
                 let url = folder.appending(path: "\(digest).\(kind)")
                 if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-                    try Data(asset.bytes).write(to: url, options: .atomic)
+                    try Data(bytes).write(to: url, options: .atomic)
                 }
                 files[key] = url
                 return url

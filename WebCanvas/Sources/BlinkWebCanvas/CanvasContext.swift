@@ -50,13 +50,6 @@ public import JavaScriptKit
     @JSFunction func addColorStop(_ offset: Double, _ color: String) throws(JSException)
 }
 
-/// A picture the page has decoded, ready to draw: an `ImageBitmap` or an `<img>`.
-@JSClass struct CanvasImage {}
-
-/// The picture the page loaded under an asset's name. The page gives this: it fetches and decodes pictures before a
-/// scene is drawn.
-@JSFunction func loadedImage(_ name: String) throws(JSException) -> CanvasImage
-
 /// A `<canvas>` element: the page's, or one made to draw a layer on before it's shown.
 @JSClass struct CanvasElement {
     @JSFunction func getContext(_ kind: String, _ options: CanvasContextOptions) throws(JSException) -> CanvasContext
@@ -72,12 +65,46 @@ public import JavaScriptKit
 @JSClass struct PageDocument {
     @JSFunction func getElementById(_ id: String) throws(JSException) -> CanvasElement
     @JSFunction func createElement(_ tag: String) throws(JSException) -> CanvasElement
+    /// The typefaces the page has, of its own and registered.
+    @JSGetter var fonts: FontFaceSet
 }
 
 @JSGetter(jsName: "document", from: .global) var pageDocument: PageDocument
 
-@JSFunction(from: .snippet("/JavaScript/Typefaces.js"))
-func registerTypefaceFile(_ name: String, _ bytes: [UInt8]) throws(JSException)
+/// A typeface under a name, from an address written as CSS does: `url("…")`.
+@JSClass(from: .global) struct FontFace {
+    @JSFunction init(_ family: String, _ source: String, _ descriptors: FontFaceDescriptors) throws(JSException)
+    /// Starts loading it; the page's `fonts` say when it's done.
+    @JSFunction func load() throws(JSException)
+}
 
-@JSFunction(from: .snippet("/JavaScript/Typefaces.js"))
-func registerTypefaceURL(_ name: String, _ url: String) throws(JSException)
+@JS struct FontFaceDescriptors {
+    /// The weights the file has, as CSS writes a range.
+    var weight: String
+}
+
+@JSClass struct FontFaceSet {
+    @JSFunction func add(_ face: FontFace) throws(JSException)
+    /// `loading` while any typeface is, `loaded` otherwise.
+    @JSGetter var status: String
+}
+
+/// A picture the page loads: an `<img>` that's in no page. One that hasn't loaded yet draws nothing.
+@JSClass(jsName: "Image", from: .global) struct CanvasImage {
+    @JSFunction init() throws(JSException)
+    @JSSetter func setSrc(_ value: String) throws(JSException)
+    @JSGetter var complete: Bool
+}
+
+/// A file's bytes as the page holds them, and the address the page gives them, to load them as it loads any file.
+@JSClass(from: .global) struct Blob {
+    @JSFunction init(_ parts: [JSTypedArray<UInt8>], _ options: BlobOptions) throws(JSException)
+}
+
+@JS struct BlobOptions {
+    var type: String
+}
+
+@JSClass(jsName: "URL", from: .global) struct PageURL {
+    @JSFunction static func createObjectURL(_ blob: Blob) throws(JSException) -> String
+}

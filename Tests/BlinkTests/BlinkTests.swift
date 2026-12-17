@@ -481,7 +481,8 @@ struct VideoSamplesTests {
     /// The example clip: H.264 with frames stored out of the order they show in, as ffprobe reads it.
     static func picture() throws -> VideoAsset.Samples {
         let clip = try #require(try VideoTests.clip())
-        return try #require(VideoAsset.Samples(clip))
+        guard case .file(let bytes) = clip.source else { throw CancellationError() }
+        return try #require(VideoAsset.Samples(bytes))
     }
 
     @Test func aClipUnpacksIntoItsSamples() throws {
@@ -509,18 +510,30 @@ struct VideoSamplesTests {
 }
 
 struct TypefaceTests {
-    @Test func aTypefaceIsItsFileOrItsAddress() {
+    @Test func aTypefaceIsItsFileOrItsAddress() throws {
         let file = Typeface(name: "Mine", bytes: [0x00, 0x01, 0x00, 0x00, 0x00])
         #expect(file?.source == .file(.trueType, bytes: [0x00, 0x01, 0x00, 0x00, 0x00]))
-        #expect(Typeface(name: "Mine", url: "/fonts/mine.woff2?v=2")?.source == .url("/fonts/mine.woff2?v=2"))
-        // An address a page couldn't write isn't one.
-        #expect(Typeface(name: "Mine", url: "") == nil)
-        #expect(Typeface(name: "Mine", url: "/fonts/my font.ttf") == nil)
-        #expect(Typeface(name: "Mine", url: "x\")") == nil)
+        let url = try #require(URL(string: "/fonts/mine.woff2?v=2"))
+        #expect(Typeface(name: "Mine", url: url)?.source == .url(url))
+    }
+
+    @Test func anAssetByAddressCarriesWhatItsFileSays() throws {
+        let file = try #require(try VideoTests.clip())
+        let (clips, sky) = (try #require(URL(string: "/clips/demo.mp4")), try #require(URL(string: "sky.avif")))
+        let clip = try #require(
+            VideoAsset(
+                name: "demo", url: clips, container: file.container, pixels: file.pixels, length: file.length,
+                hasSound: file.hasSound))
+        #expect(clip.pixels == file.pixels && clip.length == file.length && clip.source == .url(clips))
+        let picture = try #require(ImageAsset(name: "sky", url: sky, format: .avif, pixels: (1280, 720)))
+        let scene = Scene(size: Size(width: 400, height: 200), length: 1) { Image(picture) }
+        #expect(Composition(scene, measure: CompositionTests.measure).images == [picture])
+        #expect(ImageAsset(name: "sky", url: sky, format: .avif, pixels: (0, 720)) == nil)
     }
 
     @Test func aCompositionKnowsItsTypefaces() throws {
-        let mine = try #require(Typeface(name: "Mine", url: "/fonts/mine.woff2"))
+        let url = try #require(URL(string: "/fonts/mine.woff2"))
+        let mine = try #require(Typeface(name: "Mine", url: url))
         let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
             Stack(.vertical) {
                 Text("a").font(.custom(mine, size: 20))

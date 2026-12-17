@@ -69,8 +69,8 @@ public struct Typeface: Hashable {
     public enum Source: Hashable {
         /// The file itself.
         case file(Format, bytes: [UInt8])
-        /// The file's address, as a page would write it: only outputs shown in a browser can draw with it.
-        case url(String)
+        /// The file's address: only outputs shown in a browser can draw with it.
+        case url(URL)
     }
 
     /// The name renderers know it by, such as `Geist`.
@@ -90,11 +90,9 @@ public struct Typeface: Hashable {
         (self.name, source) = (name, .file(format, bytes: bytes))
     }
 
-    /// A typeface a page loads from an address, if the name can name a font family and the address can be written
-    /// in a page: no spaces, quotes, backslashes or angle brackets.
-    public init?(name: String, url: String) {
-        guard Self.names(name), !url.isEmpty, !url.contains(where: { $0.isWhitespace || "\"'\\<>".contains($0) })
-        else { return nil }
+    /// A typeface a page loads from an address, if the name can name a font family.
+    public init?(name: String, url: URL) {
+        guard Self.names(name) else { return nil }
         (self.name, source) = (name, .url(url))
     }
 

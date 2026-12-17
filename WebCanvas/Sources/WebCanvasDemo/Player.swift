@@ -10,25 +10,32 @@ import WebCanvasScenes
     private let composition: Composition
     private let renderer: CanvasRenderer
 
-    /// A player drawing a scene on the page's canvas of this id. The showcase is given its picture's file, and its
-    /// typeface either way a typeface can be given: the file's bytes, or when there are none, the file's address.
-    @JS init(canvas: String, scene: String, fontURL: String, fontBytes: [UInt8], horizon: [UInt8])
-        throws(JSException)
-    {
+    /// A player drawing a scene on the page's canvas of this id. The showcase's typeface and picture are given by
+    /// their addresses, and with bytes for either, by its file instead.
+    @JS init(
+        canvas: String, scene: String, fontURL: String, fontBytes: [UInt8], horizonURL: String, horizonBytes: [UInt8]
+    ) throws(JSException) {
         if scene == "showcase" {
             let font =
-                fontBytes.isEmpty ? Typeface(name: "Geist", url: fontURL) : Typeface(name: "Geist", bytes: fontBytes)
-            guard let font, let picture = ImageAsset(name: "horizon", bytes: horizon) else {
-                preconditionFailure("the showcase's font or picture couldn't be read")
-            }
+                fontBytes.isEmpty
+                ? URL(string: fontURL).flatMap { Typeface(name: "Geist", url: $0) }
+                : Typeface(name: "Geist", bytes: fontBytes)
+            let picture =
+                horizonBytes.isEmpty
+                ? URL(string: horizonURL).flatMap { Measured.horizon(at: $0) }
+                : ImageAsset(name: "horizon", bytes: horizonBytes)
+            guard let font, let picture else { preconditionFailure("the showcase's font or picture couldn't be read") }
             composition = Composition(
                 Showcase(typeface: font, horizon: picture).scene, measure: .replaying(Measured.showcase))
         } else {
             composition = Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
         }
         renderer = try CanvasRenderer(canvas: canvas)
-        try renderer.register(composition.typefaces)
+        try renderer.load(composition)
     }
+
+    /// Whether the scene's files have loaded.
+    @JS func isReady() throws(JSException) -> Bool { try renderer.isReady }
 
     /// How long the scene lasts, in seconds.
     @JS var length: Double { composition.scene.length.seconds }

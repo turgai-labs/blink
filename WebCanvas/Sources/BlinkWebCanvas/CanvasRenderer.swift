@@ -11,22 +11,61 @@ public final class CanvasRenderer {
     /// Canvases to draw layers on before they're shown, two for each depth of masking, made when first needed.
     private var layers: [(canvas: CanvasElement, context: CanvasContext)] = []
     private var size = Size.zero
+    /// The scene's pictures as the page loads them, by their names.
+    private var images: [String: CanvasImage] = [:]
 
     /// A renderer for the page's canvas of this id, keeping colours in Display P3 as Blink's are.
     public init(canvas id: String) throws(JSException) {
         context = try pageDocument.getElementById(id).getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))
     }
 
-    /// Registers typefaces with the page under their names, from their files or their addresses, and starts loading
-    /// them: text drawn before the page's `document.fonts.ready` is in another typeface. A typeface the page already
-    /// has under the same name stays as it is.
-    public func register(_ typefaces: Set<Typeface>) throws(JSException) {
-        for typeface in typefaces {
-            switch typeface.source {
-            case .file(_, let bytes): try registerTypefaceFile(typeface.name, bytes)
-            case .url(let url): try registerTypefaceURL(typeface.name, url)
-            }
+    /// Starts loading what a scene draws with, in the page: its typefaces, registered under their names with every
+    /// weight a variable file has, and its pictures, each from its file or its address. What the browser already
+    /// has comes from its cache. Until `isReady`, text is in another typeface and pictures are missing.
+    public func load(_ composition: Composition) throws(JSException) {
+        for typeface in composition.typefaces {
+            let address =
+                switch typeface.source {
+                case .file(.trueType, let bytes): try Self.address(of: bytes, type: "font/ttf")
+                case .file(.openType, let bytes): try Self.address(of: bytes, type: "font/otf")
+                case .url(let url): url.absoluteString
+                }
+            let face = try FontFace(typeface.name, "url(\"\(address)\")", FontFaceDescriptors(weight: "1 1000"))
+            try pageDocument.fonts.add(face)
+            try face.load()
         }
+        for asset in composition.images where images[asset.name] == nil {
+            let address: String
+            switch asset.source {
+            case .file(let bytes):
+                let type =
+                    switch asset.format {
+                    case .png: "image/png"
+                    case .jpeg: "image/jpeg"
+                    case .webP: "image/webp"
+                    case .avif: "image/avif"
+                    }
+                address = try Self.address(of: bytes, type: type)
+            case .url(let url): address = url.absoluteString
+            }
+            let image = try CanvasImage()
+            try image.setSrc(address)
+            images[asset.name] = image
+        }
+    }
+
+    /// Whether everything loading has loaded, so a picture drawn now is the scene's own: what a still waits for.
+    public var isReady: Bool {
+        get throws(JSException) {
+            guard try pageDocument.fonts.status == "loaded" else { return false }
+            for image in images.values where !(try image.complete) { return false }
+            return true
+        }
+    }
+
+    /// An address the page gives a file's bytes, so it loads them as it loads any file.
+    private static func address(of bytes: [UInt8], type: String) throws(JSException) -> String {
+        try PageURL.createObjectURL(Blob([JSTypedArray<UInt8>(bytes)], BlobOptions(type: type)))
     }
 
     /// Draws a picture over the whole canvas, in the scene's points.
@@ -130,7 +169,8 @@ public final class CanvasRenderer {
     private func draw(_ image: Picture.Image, on context: CanvasContext) throws(JSException) {
         try around(image.center, turned: image.rotation, opacity: image.opacity, on: context)
         let (width, height) = (image.size.width.points, image.size.height.points)
-        try context.drawImage(try loadedImage(image.asset.name), -width / 2, -height / 2, width, height)
+        guard let picture = images[image.asset.name] else { return }
+        try context.drawImage(picture, -width / 2, -height / 2, width, height)
     }
 
     /// A line: its path stroked as far as it's drawn on, with the canvas's own dash, and its arrowheads.

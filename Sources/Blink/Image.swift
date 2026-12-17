@@ -1,6 +1,6 @@
-/// A picture file, PNG, JPEG, WebP or AVIF, to draw in scenes: its bytes, which every output embeds or decodes, and the
-/// name outputs know it by, as Rive's runtime and Lottie keep images as assets. Like a `Typeface`, it's made once,
-/// outside any scene, and fails there when its bytes aren't a picture.
+/// A picture file, PNG, JPEG, WebP or AVIF, to draw in scenes: the name outputs know it by, its format and size, and
+/// where the file is, as Rive's runtime and Lottie keep images as assets. Like a `Typeface`, it's made once, outside
+/// any scene, and fails there when it isn't a picture.
 public struct ImageAsset: Hashable {
     public enum Format: Hashable {
         case png, jpeg, webP, avif
@@ -9,27 +9,29 @@ public struct ImageAsset: Hashable {
     /// Letters, digits, `-` and `_`: what a page can name it by.
     public let name: String
     public let format: Format
-    public let bytes: [UInt8]
-    /// How many pixels across and down it is, from its header.
+    /// How many pixels across and down it is.
     public let pixels: (width: Int, height: Int)
+    public let source: FileSource
 
-    /// An image, if the bytes are a picture in one of the formats whose size its header gives, and the name is
-    /// letters, digits, `-` and `_`.
+    /// An image from its file, if the bytes are a picture in one of the formats whose size its header gives, and
+    /// the name is letters, digits, `-` and `_`.
     public init?(name: String, bytes: [UInt8]) {
-        guard !name.isEmpty,
-            name.unicodeScalars.allSatisfy({
-                $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || $0 == "-" || $0 == "_")
-            }),
-            let (format, pixels) = Format.read(bytes), pixels.width > 0, pixels.height > 0
-        else { return nil }
-        (self.name, self.bytes, self.format, self.pixels) = (name, bytes, format, pixels)
+        guard namesAFile(name), let (format, pixels) = Format.read(bytes), pixels.width > 0, pixels.height > 0 else {
+            return nil
+        }
+        (self.name, self.format, self.pixels, source) = (name, format, pixels, .file(bytes: bytes))
     }
 
-    public static func == (a: ImageAsset, b: ImageAsset) -> Bool { a.name == b.name && a.bytes == b.bytes }
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(name)
-        hasher.combine(bytes.count)
+    /// An image a page loads from an address, with what its file's header says written down, as Lottie's assets
+    /// carry their width and height: layout doesn't wait for the file. The format and size are the file's own,
+    /// read from it where the page is built.
+    public init?(name: String, url: URL, format: Format, pixels: (width: Int, height: Int)) {
+        guard namesAFile(name), pixels.width > 0, pixels.height > 0 else { return nil }
+        (self.name, self.format, self.pixels, source) = (name, format, pixels, .url(url))
     }
+
+    public static func == (a: ImageAsset, b: ImageAsset) -> Bool { a.name == b.name && a.source == b.source }
+    public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
 /// How a picture is fitted into a size of another shape, as SwiftUI's `ContentMode`.

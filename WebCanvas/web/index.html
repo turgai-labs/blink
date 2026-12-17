@@ -15,7 +15,7 @@
 </head>
 <body>
 <h1>Blink on a canvas</h1>
-<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its typeface by address</a> · <a href="?scene=showcase&font=data">by its bytes</a></p>
+<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its files by address</a> · <a href="?scene=showcase&files=data">by their bytes</a></p>
 <canvas id="scene"></canvas>
 <div class="controls"><button id="toggle">Pause</button><input id="scrub" type="range" min="0" max="1" step="0.001" value="0"><span id="time"></span></div>
 <script type="module">
@@ -28,23 +28,19 @@ const wasi = {
   initialize(made) { instance = made; made.exports._initialize?.(); },
   setInstance(made) { instance = made; },
 };
-// The files scenes draw with, from Blink's repository. A picture is decoded here and given to the renderer by name. A
-// typeface is the player's to register, from its address or, with ?font=data, from its bytes.
+// The files scenes draw with, from Blink's repository. The player loads them itself from their addresses, or with
+// ?files=data, from their bytes.
 const query = new URLSearchParams(location.search);
 const scene = query.get("scene") ?? "line-following";
-const bytes = async (path) => new Uint8Array(await (await fetch(new URL(path, import.meta.url))).arrayBuffer());
 const fontURL = new URL("../../Fonts/Geist/Geist%5Bwght%5D.ttf", import.meta.url).href;
-const fontBytes = query.get("font") === "data" ? Array.from(await bytes(fontURL)) : [];
-const horizon = await bytes("../../Examples/Assets/horizon.png");
-const images = { horizon: await createImageBitmap(new Blob([horizon], { type: "image/png" })) };
+const horizonURL = new URL("../../Examples/Assets/horizon.png", import.meta.url).href;
+const bytes = async (url) => (query.get("files") === "data" ? Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer())) : []);
 const { exports } = await instantiate({
   module: fetch(new URL("../.build/plugins/PackageToJS/outputs/Package/WebCanvasDemo.wasm", import.meta.url)), wasi,
-  getImports() { return { loadedImage: (name) => images[name] }; },
+  getImports() { return {}; },
 });
 
-const player = new exports.Player("scene", scene, fontURL, fontBytes, Array.from(horizon));
-// The typefaces the player registered are loaded before anything is drawn.
-await document.fonts.ready;
+const player = new exports.Player("scene", scene, fontURL, await bytes(fontURL), horizonURL, await bytes(horizonURL));
 const canvas = document.getElementById("scene"), scrub = document.getElementById("scrub");
 canvas.width = player.width; canvas.height = player.height;
 scrub.max = player.length;
@@ -54,13 +50,18 @@ const show = (seconds) => {
   document.getElementById("time").textContent = seconds.toFixed(2) + " s";
 };
 window.drawAt = show;
-const tick = () => { if (playing) show(((performance.now() - since) / 1000) % player.length); requestAnimationFrame(tick); };
+// Drawn every frame while playing; once the scene's files have loaded, the page says so and what's showing is drawn again.
+let ready = false;
+const tick = () => {
+  if (playing) show(((performance.now() - since) / 1000) % player.length);
+  if (!ready && player.isReady()) { ready = true; show(Number(scrub.value)); document.body.dataset.ready = "yes"; }
+  requestAnimationFrame(tick);
+};
 document.getElementById("toggle").addEventListener("click", (event) => {
   playing = !playing; event.target.textContent = playing ? "Pause" : "Play";
   if (playing) since = performance.now() - Number(scrub.value) * 1000;
 });
 scrub.addEventListener("input", () => { playing = false; document.getElementById("toggle").textContent = "Play"; show(Number(scrub.value)); });
-document.body.dataset.ready = "yes";
 tick();
 </script>
 </body>

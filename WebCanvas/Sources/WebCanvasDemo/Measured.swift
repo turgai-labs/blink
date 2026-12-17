@@ -3,6 +3,13 @@ import Blink
 import BlinkLayout
 
 enum Measured {
+    /// The horizon picture at an address, with what its file says.
+    static func horizon(at url: URL) -> ImageAsset? {
+        ImageAsset(
+            name: "horizon", url: url, format: .png,
+            pixels: (width: 600, height: 400))
+    }
+
     /// lineFollowing's text, as Core Text measured it.
     static var lineFollowing: [Measure.Answer] {
         [
