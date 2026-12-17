@@ -4,29 +4,40 @@
 /// While those layers hold still a point is one point and a placement's track stays a track, exact; when one moves, the
 /// point is followed moment by moment.
 struct LayerTree {
+    /// What a layer is anchored by, as After Effects' Anchor Point: a point of its own that it's placed by, scaled and
+    /// turned around. Elements give a point of their frame, a fraction of it; a camera gives a placement layout works
+    /// out, which can be inside what it holds and can move.
+    enum Anchoring {
+        case frame(Anchor)
+        case on(Animated<Placement>)
+    }
+
     private var parents: [Identity: Identity] = [:]
     private var slots: [Identity: Point] = [:]
     private var placements: [Identity: Animated<Placement>] = [:]
-    private var anchors: [Identity: Anchor] = [:]
+    private var anchorings: [Identity: Anchoring] = [:]
     private var sizes: [Identity: Animated<Size>] = [:]
     private var scales: [Identity: Animated<Scale>] = [:]
     private var rotations: [Identity: Animated<Angle>] = [:]
     /// When each layer's time starts, in scene time: After Effects' Start Time, set by the runs it's in.
     private var startTimes: [Identity: Moment] = [:]
     private var names: [String: Identity] = [:]
+    /// Where each character of a text is, in the space of the layer that draws it.
+    private var characters: [Identity: [Rect]] = [:]
     private var positions: [Identity: Animated<Point>] = [:]
+    private var anchors: [Identity: Animated<Point>] = [:]
     private var resolving: Set<Identity> = []
 
     /// A layer: in a parent's space, or the scene's; its slot's point at its anchor; and its placement.
     mutating func add(
-        _ identity: Identity, in parent: Identity?, slot: Point, placement: Animated<Placement>, anchor: Anchor,
+        _ identity: Identity, in parent: Identity?, slot: Point, placement: Animated<Placement>, anchor: Anchoring,
         size: Animated<Size>, scale: Animated<Scale>, rotation: Animated<Angle>, startTime: Moment,
         named name: String?
     ) {
         parents[identity] = parent
         slots[identity] = slot
         placements[identity] = placement
-        anchors[identity] = anchor
+        anchorings[identity] = anchor
         sizes[identity] = size
         scales[identity] = scale
         rotations[identity] = rotation
@@ -36,6 +47,9 @@ struct LayerTree {
         names[name] = identity
     }
 
+    /// Where each character a layer draws is, in its own space.
+    mutating func add(characters: [Rect], of identity: Identity) { self.characters[identity] = characters }
+
     /// Where a layer's anchor is in its parent's space, over its own time.
     mutating func position(of identity: Identity) -> Animated<Point> {
         if let known = positions[identity] { return known }
@@ -43,35 +57,61 @@ struct LayerTree {
         else { preconditionFailure("\(identity) wasn't placed") }
         precondition(resolving.insert(identity).inserted, "\(identity) is placed relative to where it is itself")
         defer { resolving.remove(identity) }
-
-        let parent = parents[identity]
-        let references = Set(placement.values.flatMap(\.weights.keys))
-        let points = Dictionary(uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: parent)) })
-        let still = points.compactMapValues(\.constant)
-        let position: Animated<Point> =
-            if still.count == points.count {
-                placement.map { Self.sum($0, still) }
-            } else {
-                .function { moment in
-                    Self.sum(
-                        placement.value(at: moment, .none),
-                        points.mapValues { $0.value(at: moment + startTime.sinceStart, .none) })
-                }
-            }
+        let position = Self.course(placement, of: references(placement, slot: slot, in: parents[identity]), startTime)
         positions[identity] = position
         return position
+    }
+
+    /// Where a layer's anchor is in its own space, over its own time: a point of its frame, or the point it's on.
+    mutating func anchor(of identity: Identity) -> Animated<Point> {
+        if let known = anchors[identity] { return known }
+        guard let anchoring = anchorings[identity], let size = sizes[identity], let startTime = startTimes[identity]
+        else { preconditionFailure("\(identity) wasn't placed") }
+        let anchor: Animated<Point>
+        switch anchoring {
+        case .frame(let fraction):
+            anchor = size.map { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) }
+        case .on(let placement):
+            precondition(resolving.insert(identity).inserted, "\(identity) is anchored on where it is itself")
+            defer { resolving.remove(identity) }
+            // In its own space: its slot is its middle.
+            let middle = size.value(at: .start, .none)
+            anchor = Self.course(
+                placement,
+                of: references(
+                    placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: identity),
+                startTime)
+        }
+        anchors[identity] = anchor
+        return anchor
     }
 
     /// A placement worked out in the space of what holds a layer, over the layer's own time: what a line's points are.
     mutating func resolve(_ placement: Placement, for identity: Identity) -> Animated<Point> {
         guard let startTime = startTimes[identity] else { preconditionFailure("\(identity) wasn't placed") }
-        let parent = parents[identity]
-        let points = Dictionary(
-            uniqueKeysWithValues: placement.weights.keys.map { ($0, point(of: $0, slot: .zero, in: parent)) })
+        return Self.course(
+            .constant(placement), of: references(.constant(placement), slot: .zero, in: parents[identity]), startTime)
+    }
+
+    /// The points a placement over time refers to, in a space, over scene time.
+    private mutating func references(_ placement: Animated<Placement>, slot: Point, in space: Identity?)
+        -> [Placement.Reference: Animated<Point>]
+    {
+        let references = Set(placement.values.flatMap(\.weights.keys))
+        return Dictionary(uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: space)) })
+    }
+
+    /// A placement's course over a layer's own time, from the points it refers to: a track stays a track while they
+    /// all hold still.
+    private static func course(
+        _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ startTime: Moment
+    ) -> Animated<Point> {
         let still = points.compactMapValues(\.constant)
-        if still.count == points.count { return .constant(Self.sum(placement, still)) }
+        if still.count == points.count { return placement.map { sum($0, still) } }
         return .function { moment in
-            Self.sum(placement, points.mapValues { $0.value(at: moment + startTime.sinceStart, .none) })
+            sum(
+                placement.value(at: moment, .none),
+                points.mapValues { $0.value(at: moment + startTime.sinceStart, .none) })
         }
     }
 
@@ -82,61 +122,47 @@ struct LayerTree {
         }
     }
 
-    /// A point a placement refers to, in its parent's space, over scene time.
-    private mutating func point(of reference: Placement.Reference, slot: Point, in parent: Identity?) -> Animated<Point>
+    /// A point a placement refers to, in a space, over scene time.
+    private mutating func point(of reference: Placement.Reference, slot: Point, in space: Identity?) -> Animated<Point>
     {
         switch reference {
         case .slot: return .constant(slot)
         case .point(let point): return .constant(point)
-        case .scene(let point): return convert(.constant(point), from: nil, to: parent)
+        case .scene(let point): return convert(.constant(point), from: nil, to: space)
         case .place(let name, let at):
-            guard let other = names[name], let startTime = startTimes[other], let anchor = anchors[other],
-                let size = sizes[other]?.onSceneTime(from: startTime),
-                let scale = scales[other]?.onSceneTime(from: startTime),
-                let rotation = rotations[other]?.onSceneTime(from: startTime)
-            else { preconditionFailure("no element is named \"\(name)\"") }
-            let position = position(of: other).onSceneTime(from: startTime)
-            // Its position is its own anchor's point; another point of its frame is found from its frame.
-            let point: Animated<Point>
-            if let at {
-                point = Self.framePoint(
-                    at, position: position, anchor: anchor, size: size, scale: scale, rotation: rotation)
-            } else {
-                point = position
+            guard let other = names[name] else { preconditionFailure("no element is named \"\(name)\"") }
+            // Its position is its own anchor's point, in its parent's space; another point of its frame is in its own.
+            guard let at else {
+                return convert(
+                    position(of: other).onSceneTime(from: startTimes[other]!), from: parents[other], to: space)
             }
-            return convert(point, from: parents[other], to: parent)
+            return convert(
+                sizes[other]!.onSceneTime(from: startTimes[other]!).map {
+                    Point(x: at.x * $0.width.points, y: at.y * $0.height.points)
+                }, from: other, to: space)
+        case .character(let index, let name, let at):
+            guard let other = names[name] else { preconditionFailure("no element is named \"\(name)\"") }
+            // The text is drawn by the element's layer, or, with padding or a background, by the layer inside it.
+            guard let text = [other, other.appending(.content)].first(where: { characters[$0] != nil }),
+                let rects = characters[text], rects.indices.contains(index)
+            else { preconditionFailure("\"\(name)\" has no character \(index)") }
+            return convert(.constant(rects[index].point(at: at)), from: text, to: space)
         }
     }
 
-    /// A point of a frame, from where its anchor is, how big it is, how much it's scaled and turned.
-    private static func framePoint(
-        _ point: Anchor, position: Animated<Point>, anchor: Anchor, size: Animated<Size>, scale: Animated<Scale>,
-        rotation: Animated<Angle>
-    ) -> Animated<Point> {
-        func at(_ position: Point, _ size: Size, _ scale: Scale, _ rotation: Angle) -> Point {
-            Transform(position: position, anchor: anchor, size: size, scale: scale, rotation: rotation)
-                .apply(to: Point(x: point.x * size.width.points, y: point.y * size.height.points))
-        }
-        if let position = position.constant, let size = size.constant, let scale = scale.constant,
-            let rotation = rotation.constant
-        {
-            return .constant(at(position, size, scale, rotation))
-        }
-        return .function { moment in
-            at(
-                position.value(at: moment, .none), size.value(at: moment, .none), scale.value(at: moment, .none),
-                rotation.value(at: moment, .none))
-        }
-    }
-
-    /// A point over scene time in one layer's space as a point in another's; none is the scene's.
+    /// A point over scene time in one layer's space as a point in another's; none is the scene's. It goes out through
+    /// the layers holding it only as far as one that holds both, as Core Animation's `convert(_:from:)` does, so a
+    /// layer can be anchored on a point inside itself.
     private mutating func convert(_ point: Animated<Point>, from source: Identity?, to destination: Identity?)
         -> Animated<Point>
     {
-        let inScene = ancestors(of: source).reduce(point) { point, layer in
+        let (out, into) = (ancestors(of: source), ancestors(of: destination))
+        let shared = Set(into)
+        let common = out.first { shared.contains($0) }
+        let outwards = out.prefix { $0 != common }.reduce(point) { point, layer in
             through(layer, point) { transform, point in transform.apply(to: point) }
         }
-        return ancestors(of: destination).reversed().reduce(inScene) { point, layer in
+        return into.prefix { $0 != common }.reversed().reduce(outwards) { point, layer in
             through(layer, point) { transform, point in transform.inverse(of: point) }
         }
     }
@@ -156,22 +182,20 @@ struct LayerTree {
     private mutating func through(
         _ layer: Identity, _ point: Animated<Point>, _ carry: @escaping (Transform, Point) -> Point
     ) -> Animated<Point> {
-        guard let anchor = anchors[layer], let startTime = startTimes[layer],
-            let size = sizes[layer]?.onSceneTime(from: startTime),
-            let scale = scales[layer]?.onSceneTime(from: startTime),
+        guard let startTime = startTimes[layer], let scale = scales[layer]?.onSceneTime(from: startTime),
             let rotation = rotations[layer]?.onSceneTime(from: startTime)
         else { preconditionFailure("\(layer) wasn't placed") }
         let position = position(of: layer).onSceneTime(from: startTime)
-        if let point = point.constant, let at = position.constant, let size = size.constant, let scale = scale.constant,
-            let rotation = rotation.constant
+        let anchor = anchor(of: layer).onSceneTime(from: startTime)
+        if let point = point.constant, let at = position.constant, let anchor = anchor.constant,
+            let scale = scale.constant, let rotation = rotation.constant
         {
-            return .constant(
-                carry(Transform(position: at, anchor: anchor, size: size, scale: scale, rotation: rotation), point))
+            return .constant(carry(Transform(position: at, anchor: anchor, scale: scale, rotation: rotation), point))
         }
         return .function { moment in
             carry(
                 Transform(
-                    position: position.value(at: moment, .none), anchor: anchor, size: size.value(at: moment, .none),
+                    position: position.value(at: moment, .none), anchor: anchor.value(at: moment, .none),
                     scale: scale.value(at: moment, .none), rotation: rotation.value(at: moment, .none)),
                 point.value(at: moment, .none))
         }
@@ -179,8 +203,8 @@ struct LayerTree {
 }
 
 /// Where a layer's space sits in its parent's: its anchor's place there, and how much it's scaled and turned around
-/// it. What Core Animation keeps as a layer's position, anchor point, bounds and transform, for the transforms layout
-/// has: a scale and a turn.
+/// it. What Core Animation keeps as a layer's position, anchor point and transform, for the transforms layout has: a
+/// scale and a turn.
 struct Transform {
     let position: Point
     /// The anchor, in the layer's own space.
@@ -189,10 +213,8 @@ struct Transform {
     let cos: Double
     let sin: Double
 
-    init(position: Point, anchor: Anchor, size: Size, scale: Scale, rotation: Angle) {
-        self.position = position
-        self.anchor = Point(x: anchor.x * size.width.points, y: anchor.y * size.height.points)
-        self.scale = scale.factor
+    init(position: Point, anchor: Point, scale: Scale, rotation: Angle) {
+        (self.position, self.anchor, self.scale) = (position, anchor, scale.factor)
         (cos, sin) = (rotation.cosine, rotation.sine)
     }
 

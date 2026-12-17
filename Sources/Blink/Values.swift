@@ -213,6 +213,9 @@ public struct Placement: Hashable {
         case scene(Point)
         /// Where the element of that name is, or a point of its frame: one of its sides, corners or its middle.
         case place(of: String, at: Anchor?)
+        /// A point of one character of the text of that name, as the renderer's engine set it: a side, a corner or its
+        /// middle. Characters count from 0, line after line, without the spaces lines broke at.
+        case character(Int, of: String, at: Anchor)
     }
 
     /// How much of each point, summed.
@@ -231,6 +234,10 @@ public struct Placement: Hashable {
     /// A point of the frame of the element of that name: a side, a corner, its middle.
     public static func place(of name: String, at anchor: Anchor) -> Placement {
         Placement([.place(of: name, at: anchor): 1])
+    }
+    /// A point of one character of the text of that name: its middle unless said.
+    public static func place(of name: String, character: Int, at anchor: Anchor = .center) -> Placement {
+        Placement([.character(character, of: name, at: anchor): 1])
     }
     /// A shift, to add to a placement.
     public static func offset(x: Double = 0, y: Double = 0) -> Placement { .point(x: x, y: y) }

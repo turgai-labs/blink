@@ -37,6 +37,9 @@ enum Site {
             Entry(
                 page: "gallery", title: "What Blink draws",
                 scene: Gallery(typeface: typeface, horizon: try Gallery.horizon()).scene),
+            Entry(
+                page: "intro", title: "Turgai, filled with the steppe",
+                scene: Intro(typeface: typeface, pictures: try Intro.steppe()).scene),
         ]
         for entry in entries {
             try write(ScenePage(entry: entry), as: "\(entry.page).html")

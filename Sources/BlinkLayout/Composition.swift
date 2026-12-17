@@ -86,8 +86,9 @@ public struct Layer {
     public let content: Content
     /// Where its anchor is, in the space of what holds it: a group's, from its frame's top left, or the scene's.
     public let position: Animated<Point>
-    /// Which point of its frame its position is, and what it scales around.
-    public let anchor: Anchor
+    /// The point of its own its position is, and that it scales and turns around, as After Effects' Anchor Point: a
+    /// point of its frame, or for a camera, the point it's on.
+    public let anchor: Animated<Point>
     public let size: Animated<Size>
     public let scale: Animated<Scale>
     /// How far it's turned around its anchor.
@@ -187,6 +188,20 @@ public struct Layer {
             public let center: Point
             public let size: Size
             public let baseline: Distance
+        }
+
+        /// Where each of its characters is in its frame, line after line, without the spaces lines broke at.
+        public var characters: [Rect] {
+            lines.flatMap { line in
+                let (left, top) = (
+                    line.center.x - line.size.width.points / 2, line.center.y - line.size.height.points / 2
+                )
+                return zip(line.offsets, line.offsets.dropFirst()).map { start, end in
+                    Rect(
+                        origin: Point(x: left + start, y: top),
+                        size: Size(width: Distance(clamping: end - start), height: line.size.height))
+                }
+            }
         }
 
         /// The pieces it's drawn in: its lines, or their words or characters when it's revealed by them. Spaces aren't
@@ -415,7 +430,7 @@ public struct Picture {
             let size = value(layer.size)
             let inner = space.inside(
                 at: value(layer.position),
-                anchor: Point(x: layer.anchor.x * size.width.points, y: layer.anchor.y * size.height.points),
+                anchor: value(layer.anchor),
                 scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
             let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
             let center = inner.point(Point(x: size.width.points / 2, y: size.height.points / 2))

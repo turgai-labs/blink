@@ -74,6 +74,15 @@ extension Composition {
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .text(let text):
                 (.text(lines(text, offered: inner, font: text.font ?? font, measure).text), .constant(start))
+            case .camera(_, let nodes):
+                // Filling the room it's offered, its elements in the middle.
+                (
+                    .group(
+                        stacked(
+                            nodes, in: inner, under: identity, in: inside, startTime: startTime, font: font, measure,
+                            &tree)),
+                    .constant(inner)
+                )
             case .group(let nodes), .part(_, let nodes):
                 (
                     .group(
@@ -108,17 +117,21 @@ extension Composition {
                     .constant(start)
                 )
             }
+        if case .text(let text) = content { tree.add(characters: text.characters, of: inside) }
+        let anchoring: LayerTree.Anchoring =
+            if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
         let frame = wrapped ? natural.map { $0.padded(padding) } : natural
         // A line takes no room: its own space is its parent's, from its origin, unless it's moved.
         let isLine = if case .line = node.content { true } else { false }
         tree.add(
             identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: node.placement,
-            anchor: node.anchor,
+            anchor: anchoring,
             size: frame, scale: node.scale, rotation: node.rotation, startTime: startTime, named: node.name)
         guard wrapped else {
             return Layer(
-                identity: identity, content: content, position: .constant(.zero), anchor: node.anchor, size: natural,
+                identity: identity, content: content, position: .constant(.zero), anchor: .constant(.zero),
+                size: natural,
                 scale: node.scale, rotation: node.rotation, opacity: node.opacity)
         }
 
@@ -126,10 +139,12 @@ extension Composition {
             Point(x: padding.leading.points + $0.width.points / 2, y: padding.top.points + $0.height.points / 2)
         }
         tree.add(
-            inside, in: identity, slot: .zero, placement: middle.map { Placement($0) }, anchor: .center, size: natural,
+            inside, in: identity, slot: .zero, placement: middle.map { Placement($0) }, anchor: .frame(.center),
+            size: natural,
             scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
         let held = Layer(
-            identity: inside, content: content, position: .constant(.zero), anchor: .center, size: natural, scale: 1,
+            identity: inside, content: content, position: .constant(.zero), anchor: .constant(.zero), size: natural,
+            scale: 1,
             rotation: .constant(.zero), opacity: 1)
         let background = node.background.map { box in
             let behind = identity.appending(.background)
@@ -137,10 +152,10 @@ extension Composition {
             tree.add(
                 behind, in: identity, slot: .zero,
                 placement: frame.map { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
-                anchor: .center,
+                anchor: .frame(.center),
                 size: size, scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
             return Layer(
-                identity: behind, content: .box(Layer.Box(box)), position: .constant(.zero), anchor: .center,
+                identity: behind, content: .box(Layer.Box(box)), position: .constant(.zero), anchor: .constant(.zero),
                 size: size, scale: 1, rotation: .constant(.zero), opacity: 1)
         }
         let layers = (background.map { [$0] } ?? []) + [held]
@@ -156,7 +171,7 @@ extension Composition {
             case .none: .group(layers)
             }
         return Layer(
-            identity: identity, content: masked, position: .constant(.zero), anchor: node.anchor, size: frame,
+            identity: identity, content: masked, position: .constant(.zero), anchor: .constant(.zero), size: frame,
             scale: node.scale, rotation: node.rotation, opacity: node.opacity)
     }
 
@@ -168,6 +183,7 @@ extension Composition {
         case .line: return .zero
         case .path(let path): return path.size
         case .image(let image): return image.size
+        case .camera: return room
         case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
@@ -287,7 +303,9 @@ extension Layer {
             case .box, .text, .shape, .image: self.content
             }
         return Layer(
-            identity: identity, content: content, position: tree.position(of: identity), anchor: anchor, size: size,
+            identity: identity, content: content, position: tree.position(of: identity),
+            anchor: tree.anchor(of: identity),
+            size: size,
             scale: scale, rotation: rotation, opacity: opacity)
     }
 }

@@ -39,7 +39,7 @@
             let gradient: CAGradientLayer
         }
         private struct DrawnText {
-            let layer: CATextLayer
+            let layer: CAShapeLayer
             let shown: Picture.Text
         }
         private struct DrawnLine {
@@ -271,23 +271,16 @@
             let layer =
                 texts[text.identity]?.layer
                 ?? {
-                    let made = CATextLayer()
-                    made.contentsScale = 1
+                    let made = CAShapeLayer()
                     parent.addSublayer(made)
                     return made
                 }()
             let previous = texts[text.identity]?.shown
-            if previous?.string != text.string || previous?.font != text.font || previous?.color != text.color {
-                layer.string = CFAttributedStringCreate(
-                    nil, text.string as CFString,
-                    [
-                        kCTFontAttributeName: text.font.coreText,
-                        kCTForegroundColorAttributeName: Self.cgColor(text.color),
-                    ] as CFDictionary)
+            if previous?.string != text.string || previous?.font != text.font {
+                layer.path = Self.outlines(of: text.string, in: text.font.coreText)
             }
-            // Layout made the line exactly this big; a point's room either side keeps Core Animation from clipping it.
-            layer.bounds = CGRect(
-                x: 0, y: 0, width: ceil(text.size.width.points) + 2, height: ceil(text.size.height.points))
+            layer.fillColor = Self.cgColor(text.color)
+            layer.bounds = CGRect(x: 0, y: 0, width: text.size.width.points, height: text.size.height.points)
             layer.position = CGPoint(x: text.center.x, y: text.center.y)
             layer.setAffineTransform(CGAffineTransform(rotationAngle: text.rotation.radians))
             layer.opacity = Float(text.opacity.value)
@@ -385,6 +378,32 @@
             layer.opacity = Float(image.opacity.value)
             layer.zPosition = CGFloat(depth * 2 + 1)
             layer.isHidden = false
+        }
+
+        /// A line of text as the outlines of its glyphs, where Core Text sets them: the glyphs, kerning and ligatures
+        /// layout measured, from the line's top left, its baseline the font's ascent down. Outlines stay sharp at any
+        /// size, where a text layer's bitmap can't grow past what Core Animation can make.
+        private static func outlines(of string: String, in font: CTFont) -> CGPath {
+            let line = CTLineCreateWithAttributedString(
+                CFAttributedStringCreate(nil, string as CFString, [kCTFontAttributeName: font] as CFDictionary))
+            let path = CGMutablePath()
+            let baseline = CTFontGetAscent(font)
+            for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+                let count = CTRunGetGlyphCount(run)
+                var glyphs = [CGGlyph](repeating: 0, count: count)
+                var positions = [CGPoint](repeating: .zero, count: count)
+                CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
+                CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                let runFont = attributes[kCTFontAttributeName] as! CTFont
+                for (glyph, position) in zip(glyphs, positions) {
+                    // Glyphs are drawn upwards from their baseline; the stage counts down from the top.
+                    var place = CGAffineTransform(translationX: position.x, y: baseline - position.y).scaledBy(
+                        x: 1, y: -1)
+                    if let outline = CTFontCreatePathForGlyph(runFont, glyph, &place) { path.addPath(outline) }
+                }
+            }
+            return path
         }
 
         /// A path as Core Graphics draws it.

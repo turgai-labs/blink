@@ -1,5 +1,6 @@
 import Blink
 import BlinkLayout
+import Foundation
 import Testing
 
 struct TrackTests {
@@ -339,6 +340,54 @@ struct ImageTests {
         #expect(asset?.pixels.width == 400 && asset?.pixels.height == 200)
     }
 
+    @Test func webPsKnowTheirSizeInEachOfTheirKinds() {
+        func riff(_ chunk: String, _ data: [UInt8]) -> [UInt8] {
+            Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WEBP".utf8) + Array(chunk.utf8) + [0, 0, 0, 0] + data
+        }
+        // Lossy: a frame tag, the start code, then 14 bits each, little-endian.
+        let lossy = riff("VP8 ", [0, 0, 0, 0x9D, 0x01, 0x2A, 0x80, 0x02, 0x68, 0x01])
+        // Lossless: a signature, then width and height less one, 14 bits each, packed.
+        let packed = (640 - 1) | ((360 - 1) << 14)
+        let lossless = riff("VP8L", [0x2F] + [0, 8, 16, 24].map { UInt8((packed >> $0) & 0xFF) })
+        // Extended: flags, then the canvas less one, 24 bits each.
+        let extended = riff("VP8X", [0, 0, 0, 0, 0x7F, 0x02, 0x00, 0x67, 0x01, 0x00])
+        for bytes in [lossy, lossless, extended] {
+            let asset = ImageAsset(name: "steppe", bytes: bytes)
+            #expect(asset?.format == .webP)
+            #expect(asset?.pixels.width == 640 && asset?.pixels.height == 360)
+        }
+    }
+
+    @Test func anAVIFKnowsItsSizeFromItsPrimaryItemsExtent() {
+        func box(_ type: String, _ content: [UInt8]) -> [UInt8] {
+            let size = 8 + content.count
+            return [24, 16, 8, 0].map { UInt8((size >> $0) & 0xFF) } + Array(type.utf8) + content
+        }
+        func word(_ value: Int) -> [UInt8] { [24, 16, 8, 0].map { UInt8((value >> $0) & 0xFF) } }
+        let full: [UInt8] = [0, 0, 0, 0]
+        // Two extents: a thumbnail's first, then the primary item's, which is item 2.
+        let ipco = box("ipco", box("ispe", full + word(64) + word(36)) + box("ispe", full + word(640) + word(360)))
+        let ipma = box("ipma", full + word(2) + [0, 1, 1, 0x81] + [0, 2, 1, 0x82])
+        let meta = box("meta", full + box("pitm", full + [0, 2]) + box("iprp", ipco + ipma))
+        let bytes = box("ftyp", Array("avif".utf8) + [0, 0, 0, 0] + Array("mif1avif".utf8)) + meta
+        let asset = ImageAsset(name: "steppe", bytes: bytes)
+        #expect(asset?.format == .avif)
+        #expect(asset?.pixels.width == 640 && asset?.pixels.height == 360)
+    }
+
+    @Test func realAVIFsReadTheirSize() throws {
+        // The examples' own steppe pictures, from Unsplash's AVIF encoder.
+        let folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "Examples/Assets/Steppe")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "avif" }
+        #expect(files.count == 16)
+        for file in files {
+            let asset = ImageAsset(name: "steppe", bytes: [UInt8](try Data(contentsOf: file)))
+            #expect(asset?.format == .avif && asset?.pixels.width == 1280 && asset?.pixels.height == 720)
+        }
+    }
+
     @Test func bytesThatArentAPictureOrANameAPageCantUseMakeNoAsset() {
         #expect(ImageAsset(name: "photo", bytes: [1, 2, 3]) == nil)
         #expect(ImageAsset(name: "a photo", bytes: Self.png(width: 1, height: 1)) == nil)
@@ -356,6 +405,60 @@ struct ImageTests {
             image(Image(asset).size(Size(width: 100, height: 100), contentMode: .fill))?.size
                 == Size(width: 200, height: 100))
         #expect(image(Image(asset).size(Size(width: 100, height: 100)))?.center == Point(x: 500, y: 250))
+    }
+}
+
+struct CameraTests {
+    func picture(_ scene: Scene, at moment: Moment = .start) -> [Picture.Item] {
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
+    }
+    func boxes(_ items: [Picture.Item]) -> [Picture.Box] {
+        items.flatMap { item -> [Picture.Box] in
+            switch item {
+            case .box(let box): [box]
+            case .masked(let masked): boxes(masked.items)
+            default: []
+            }
+        }
+    }
+
+    @Test func aCharacterIsAPlace() {
+        // "abc" is 30 wide around 500: its second character spans 495...505, its line 240...260.
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Text("abc").at(Point(x: 500, y: 250)).named("word")
+            Box(size: Size(width: 2, height: 2)).at(.place(of: "word", character: 1, at: .top))
+        }
+        #expect(boxes(picture(scene)).first?.center == Point(x: 500, y: 240))
+    }
+
+    @Test func aCameraPutsItsPointInTheMiddleAndScalesAroundIt() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Camera(zoom: Scale(2), on: .place(of: "seen")) {
+                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("seen")
+                Box(size: Size(width: 10, height: 10)).at(Point(x: 110, y: 100))
+            }
+        }
+        let seen = boxes(picture(scene))
+        #expect(seen.map(\.center) == [Point(x: 500, y: 250), Point(x: 520, y: 250)])
+        #expect(seen.first?.size == Size(width: 20, height: 20))
+    }
+
+    @Test func aCameraOnItsMiddleAtAZoomOfOneShowsWhatItHoldsAsLaidOut() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Camera(zoom: Scale(1), on: .inLayout) { Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)) }
+        }
+        #expect(boxes(picture(scene)).first?.center == Point(x: 100, y: 100))
+    }
+
+    @Test func aCameraGlidesFromOnePlaceToAnother() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+            Camera(zoom: Scale(1), on: Track(Placement.place(of: "a")).linear(to: .place(of: "b"), over: 2)) {
+                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("a")
+                Box(size: Size(width: 10, height: 10)).at(Point(x: 300, y: 100)).named("b")
+            }
+        }
+        // Halfway, it's on the point between them: 200, 100 comes to the middle.
+        #expect(boxes(picture(scene, at: Moment(seconds: 1)!)).first?.center == Point(x: 400, y: 250))
     }
 }
 

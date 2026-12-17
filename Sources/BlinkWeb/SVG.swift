@@ -132,17 +132,13 @@ extension SVG {
         /// A layer, whose time begins at `start` in the scene: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
         func layer(_ layer: Layer, start: Moment) -> String {
-            let anchor = layer.anchor
             let parts = [
                 ("translate", keys(layer.position, start: start).map(Format.point), "0,0"),
                 ("rotate", keys(layer.rotation, start: start).map { Format.number($0.degrees, decimals: 3) }, "0"),
                 ("scale", keys(layer.scale, start: start).map { Format.number($0.factor) }, "1"),
                 (
                     "translate",
-                    keys(
-                        layer.size.map { Point(x: -anchor.x * $0.width.points, y: -anchor.y * $0.height.points) },
-                        start: start
-                    ).map(Format.point), "0,0"
+                    keys(layer.anchor.map { Point(x: -$0.x, y: -$0.y) }, start: start).map(Format.point), "0,0"
                 ),
             ]
             .map { (type: $0.0, keys: collapsed($0.1), none: $0.2) }
@@ -267,17 +263,18 @@ extension SVG {
                 case .typeface(let face): face.name
                 }
             let look: [Attribute] = [
-                .plain("text-anchor=\"middle\""),
                 .plain(
                     "font-family=\"\(family)\" font-size=\"\(Format.number(text.font.size.points))\" "
                         + "font-weight=\"\(Format.number(text.font.weight.value))\""),
                 attribute("fill", keys(text.color, start: start).map(Format.color)),
             ]
-            // Each piece on the baseline the renderer's engine measured, so no browser has to guess where its middle is,
+            // Each piece from its left and on its baseline, both as the renderer's engine measured them, so no browser guesses,
             // and, while the text is revealed, as opaque as its share of the fraction shown.
             let pieces = text.pieces
             let spans = pieces.map { piece in
                 let baseline = piece.center.y - piece.size.height.points / 2 + piece.baseline.points
+                // From its left, where the renderer's engine starts it: a page centring it would centre its own measure.
+                let left = piece.center.x - piece.size.width.points / 2
                 // Each piece's opacity bends where its share of the fraction begins and ends, which a track's own
                 // keys can't hold: followed moment by moment, sampled.
                 let shown = text.reveal.map { reveal in
@@ -293,7 +290,7 @@ extension SVG {
                 }
                 return element(
                     "tspan",
-                    [.plain("x=\"\(Format.number(piece.center.x))\" y=\"\(Format.number(baseline))\"")]
+                    [.plain("x=\"\(Format.number(left))\" y=\"\(Format.number(baseline))\"")]
                         + (shown.map { [$0] } ?? []), holding: Format.escaped(piece.string))
             }
             return element("text", look, holding: spans.joined())
@@ -654,6 +651,8 @@ extension SVG {
                 switch asset.format {
                 case .png: "image/png"
                 case .jpeg: "image/jpeg"
+                case .webP: "image/webp"
+                case .avif: "image/avif"
                 }
             return "data:\(mime);base64,\(base64(asset.bytes))"
         }

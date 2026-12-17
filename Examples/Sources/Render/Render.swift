@@ -31,10 +31,13 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
     case sheets
     /// A quick, rough video to check motion: half size, every other frame.
     case draft
+    /// The intro, Turgai filled with the steppe, as a video, and chosen frames from Core Animation and SwiftUI.
+    case intro
 
     static let out = URL(filePath: "out", directoryHint: .isDirectory)
     static let checkFrames = [60, 162, 210, 288, 342, 400, 450]
     static let galleryFrames = [30, 90, 120, 150, 210]
+    static let introFrames = [0, 45, 90, 135, 180, 225, 270, 315, 360, 400]
 
     /// Renders each output in turn, on the main actor, where Apple's renderers run and SwiftUI draws.
     @MainActor
@@ -69,6 +72,16 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
             print(
                 "stills of the demo's frames \(Self.checkFrames) and the gallery's \(Self.galleryFrames) in out/video and out/ui"
             )
+        case .intro:
+            let scene = Intro(typeface: typeface, pictures: try Intro.steppe()).scene
+            let url = Self.out.appending(path: "intro.mp4")
+            let started = ContinuousClock.now
+            let count = try await renderer.render(scene, to: url, format: .hevc)
+            print("\(url.lastPathComponent): \(count) frames in \(ContinuousClock.now - started)")
+            let frames = Self.introFrames.map { scene.frames[$0] }
+            try renderer.stills(scene, at: frames, to: Self.out.appending(path: "video/intro"))
+            try Self.swiftUIStills(scene, at: frames, to: Self.out.appending(path: "ui/intro"))
+            print("stills of the intro's frames \(Self.introFrames) in out/video/intro and out/ui/intro")
         case .draft:
             let url = Self.out.appending(path: "demo-draft.mp4")
             let started = ContinuousClock.now
