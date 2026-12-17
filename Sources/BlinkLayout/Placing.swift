@@ -190,20 +190,20 @@ extension Composition {
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             return Size(
-                width: Distance(clamping: frames.map(\.width.points).max() ?? 0),
-                height: Distance(clamping: frames.map(\.height.points).max() ?? 0))
+                width: Distance(clamping: frames.map({ $0.width.points }).max() ?? 0),
+                height: Distance(clamping: frames.map({ $0.height.points }).max() ?? 0))
         case .frame(let width, let height, _, let nodes):
             // A frame offers what it holds its own width and height, where it has them.
             let frames = nodes.map {
                 frame($0, offered: Size(width: width ?? .zero, height: height ?? .zero), font: font, measure)
             }
             return Size(
-                width: width ?? Distance(clamping: frames.map(\.width.points).max() ?? 0),
-                height: height ?? Distance(clamping: frames.map(\.height.points).max() ?? 0))
+                width: width ?? Distance(clamping: frames.map({ $0.width.points }).max() ?? 0),
+                height: height ?? Distance(clamping: frames.map({ $0.height.points }).max() ?? 0))
         case .stack(let direction, let spacing, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             let spaces = spacing.points * Double(max(0, frames.count - 1))
-            let (widths, heights) = (frames.map(\.width.points), frames.map(\.height.points))
+            let (widths, heights) = (frames.map({ $0.width.points }), frames.map({ $0.height.points }))
             switch direction {
             case .layered:
                 return Size(
@@ -228,7 +228,7 @@ extension Composition {
         text: Layer.Text, size: Size
     ) {
         let measured = measure.lines(text.string, font, room.width > .zero ? room.width : nil)
-        let width = measured.map(\.size.width.points).max() ?? 0
+        let width = measured.map({ $0.size.width.points }).max() ?? 0
         var top = 0.0
         let lines = measured.map { line in
             let (lineWidth, height) = (line.size.width.points, line.size.height.points)

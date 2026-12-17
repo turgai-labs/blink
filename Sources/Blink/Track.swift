@@ -191,8 +191,8 @@ public struct Track<Value: Interpolatable> {
     }
     /// Moves smoothly through each stop in turn: a spline, so speed carries across each stop instead of jumping.
     public func smooth(through stops: [Stop]) -> Track {
-        let values = [end] + stops.map(\.value)
-        let lengths = stops.map(\.after)
+        let values = [end] + stops.map({ $0.value })
+        let lengths = stops.map({ $0.after })
         return stops.indices.reduce(self) { track, index in
             let before =
                 index > 0

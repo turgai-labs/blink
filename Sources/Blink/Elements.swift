@@ -10,7 +10,7 @@ public protocol Element {
 }
 
 extension Element {
-    public var _nodes: [Node] { [Node(.part(String(describing: Self.self), body._nodes))] }
+    public var _nodes: [Node] { [Node(.part(ObjectIdentifier(Self.self), body._nodes))] }
 }
 
 /// Elements one after another, back to front: what a body or a container holds.
@@ -53,7 +53,7 @@ public struct Node: Element {
         /// Elements showing for a stretch of time, on their own time.
         case run(Run.Window, [Node])
         /// A part made of elements, under its type's name.
-        case part(String, [Node])
+        case part(ObjectIdentifier, [Node])
         /// Nodes in a frame of a size of its own, either side left to them, placed in it by an alignment.
         case frame(width: Distance?, height: Distance?, alignment: Anchor, [Node])
     }
@@ -104,14 +104,16 @@ public struct Node: Element {
         case .group: "group"
         case .stack: "stack"
         case .run: "run"
-        case .part(let type, _): type
+        case .part: "part"
         case .frame: "frame"
         }
     }
 
     /// How the node is known among its siblings: its name if it has one, else its kind and place.
     public func step(at place: Int) -> Identity.Step {
-        name.map(Identity.Step.named) ?? .placed(kind: kind, place: place)
+        if let name { return .named(name) }
+        if case .part(let type, _) = content { return .part(type, place: place) }
+        return .placed(kind: kind, place: place)
     }
 
     func changed(_ change: (inout Node) -> Void) -> Node {

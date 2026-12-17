@@ -97,7 +97,7 @@ struct LayerTree {
     private mutating func references(_ placement: Animated<Placement>, slot: Point, in space: Identity?)
         -> [Placement.Reference: Animated<Point>]
     {
-        let references = Set(placement.values.flatMap(\.weights.keys))
+        let references = Set(placement.values.flatMap({ $0.weights.keys }))
         return Dictionary(uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: space)) })
     }
 
@@ -106,7 +106,7 @@ struct LayerTree {
     private static func course(
         _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ startTime: Moment
     ) -> Animated<Point> {
-        let still = points.compactMapValues(\.constant)
+        let still = points.compactMapValues({ $0.constant })
         if still.count == points.count { return placement.map { sum($0, still) } }
         return .function { moment in
             sum(

@@ -309,8 +309,20 @@ struct CompositionTests {
         // Padding makes the text a group: what it is sits inside it, and each line inside that.
         #expect(
             texts(scene).map(\.identity.description) == [
-                "Chip-0 › text-0 › content › line-0", "Chip-1 › text-0 › content › line-0",
+                "part-0 › text-0 › content › line-0", "part-1 › text-0 › content › line-0",
             ])
+    }
+
+    struct Badge: Element {
+        var body: some Element { Text("b").padding(5) }
+    }
+
+    @Test func partsOfDifferentTypesInTheSamePlaceAreDifferentParts() {
+        let chip = texts(Scene(length: 1) { Chip(word: "b") }).first?.identity
+        let badge = texts(Scene(length: 1) { Badge() }).first?.identity
+        #expect(chip?.description == badge?.description)
+        #expect(chip != badge)
+        #expect(chip == texts(Scene(length: 1) { Chip(word: "c") }).first?.identity)
     }
 
     @Test func aRadiusNeverPassesHalfTheShorterSide() {

@@ -35,6 +35,9 @@ public struct Scene {
 public struct Identity: Hashable, CustomStringConvertible {
     public enum Step: Hashable, CustomStringConvertible {
         case placed(kind: String, place: Int)
+        /// A part, by its type and its place, as SwiftUI's structural identity is: the same type at the same place is
+        /// the same part. Its type is known by its identifier, which needs no reflection.
+        case part(ObjectIdentifier, place: Int)
         case named(String)
         /// What's drawn behind an element.
         case background
@@ -46,6 +49,7 @@ public struct Identity: Hashable, CustomStringConvertible {
         public var description: String {
             switch self {
             case .placed(let kind, let place): "\(kind)-\(place)"
+            case .part(_, let place): "part-\(place)"
             case .named(let name): name
             case .background: "background"
             case .content: "content"
@@ -59,5 +63,5 @@ public struct Identity: Hashable, CustomStringConvertible {
     public static var scene: Self { Identity(steps: []) }
 
     public func appending(_ step: Step) -> Identity { Identity(steps: steps + [step]) }
-    public var description: String { steps.map(\.description).joined(separator: " › ") }
+    public var description: String { steps.map({ $0.description }).joined(separator: " › ") }
 }

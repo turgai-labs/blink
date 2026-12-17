@@ -69,8 +69,8 @@ public struct SceneGroup {
         .changed {
             // In its place in the middle, shifted while it comes in or goes out.
             $0.placement = shifted.map { .inLayout + .offset(x: $0.x, y: $0.y) }
-            $0.scale = course(Scale.none, insertion: \.insertionScale, removal: \.removalScale)
-            $0.opacity = course(Opacity.solid, insertion: \.insertionOpacity, removal: \.removalOpacity)
+            $0.scale = course(Scale.none, insertion: { $0.insertionScale }, removal: { $0.removalScale })
+            $0.opacity = course(Opacity.solid, insertion: { $0.insertionOpacity }, removal: { $0.removalOpacity })
         }
         return Node(.run(Run.Window(start: start, end: .after(scene.length)), [group]))
     }
