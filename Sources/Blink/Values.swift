@@ -1,14 +1,14 @@
 /// A position, in the scene's points, from its top left.
-public struct Point: Sendable, Hashable {
+public struct Point: Hashable {
     public let x: Double
     public let y: Double
 
     public init(_ x: Double, _ y: Double) { (self.x, self.y) = (x, y) }
-    public static let zero = Point(0, 0)
+    public static var zero: Self { Point(0, 0) }
 }
 
 /// A distance in the scene's points: a radius, a line's width, a font's size. Never negative.
-public struct Distance: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+public struct Distance: Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
     public let points: Double
 
     /// A distance, if `points` is finite and not negative.
@@ -24,25 +24,25 @@ public struct Distance: Sendable, Hashable, Comparable, ExpressibleByFloatLitera
     }
     public init(integerLiteral points: Int) { self.init(floatLiteral: Double(points)) }
 
-    public static let zero = Distance(clamping: 0)
+    public static var zero: Self { Distance(clamping: 0) }
     public static func < (a: Distance, b: Distance) -> Bool { a.points < b.points }
     public func scaled(_ scale: Scale) -> Distance { Distance(clamping: points * scale.factor) }
 }
 
 /// A width and a height.
-public struct Size: Sendable, Hashable {
+public struct Size: Hashable {
     public let width: Distance
     public let height: Distance
 
     public init(_ width: Distance, _ height: Distance) { (self.width, self.height) = (width, height) }
-    public static let zero = Size(.zero, .zero)
+    public static var zero: Self { Size(.zero, .zero) }
     /// The full HD frame, 1920 × 1080.
-    public static let hd1080 = Size(1920, 1080)
+    public static var hd1080: Self { Size(1920, 1080) }
     public func scaled(_ scale: Scale) -> Size { Size(width.scaled(scale), height.scaled(scale)) }
 }
 
 /// How much a group enlarges what it holds: 1 keeps it, 0 shrinks it to nothing. Never negative.
-public struct Scale: Sendable, Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+public struct Scale: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
     public let factor: Double
 
     public init(clamping factor: Double) { self.factor = factor.isFinite ? max(0, factor) : 0 }
@@ -52,12 +52,12 @@ public struct Scale: Sendable, Hashable, ExpressibleByFloatLiteral, ExpressibleB
     }
     public init(integerLiteral factor: Int) { self.init(floatLiteral: Double(factor)) }
 
-    public static let none = Scale(clamping: 1)
+    public static var none: Self { Scale(clamping: 1) }
     public static func * (a: Scale, b: Scale) -> Scale { Scale(clamping: a.factor * b.factor) }
 }
 
 /// How opaque something is, from 0 (unseen) to 1 (solid).
-public struct Opacity: Sendable, Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+public struct Opacity: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
     public let value: Double
 
     /// An opacity, with anything outside 0...1 brought to its nearest end.
@@ -68,13 +68,13 @@ public struct Opacity: Sendable, Hashable, ExpressibleByFloatLiteral, Expressibl
     }
     public init(integerLiteral value: Int) { self.init(floatLiteral: Double(value)) }
 
-    public static let solid = Opacity(clamping: 1)
-    public static let unseen = Opacity(clamping: 0)
+    public static var solid: Self { Opacity(clamping: 1) }
+    public static var unseen: Self { Opacity(clamping: 0) }
     public static func * (a: Opacity, b: Opacity) -> Opacity { Opacity(clamping: a.value * b.value) }
 }
 
 /// A colour in Display P3, which holds more vivid colours than sRGB. Components are gamma-encoded and inside P3.
-public struct Color: Sendable, Hashable {
+public struct Color: Hashable {
     public let red: Double
     public let green: Double
     public let blue: Double
@@ -107,13 +107,13 @@ public struct Color: Sendable, Hashable {
 
     public func with(alpha: Opacity) -> Color { Color(displayP3: red, green, blue, alpha: alpha) }
 
-    public static let white = Color(displayP3: 1, 1, 1)
-    public static let black = Color(displayP3: 0, 0, 0)
+    public static var white: Self { Color(displayP3: 1, 1, 1) }
+    public static var black: Self { Color(displayP3: 0, 0, 0) }
 }
 
 /// sRGB and Display P3 share a transfer curve and a white point; only their primaries differ.
 public enum ColorSpace {
-    public struct Components: Sendable, Hashable {
+    public struct Components: Hashable {
         public let red: Double
         public let green: Double
         public let blue: Double
@@ -142,7 +142,7 @@ public enum ColorSpace {
 }
 
 /// Which point of an element's frame sits at its position: a fraction across and down it, 0...1 each way.
-public struct Anchor: Sendable, Hashable {
+public struct Anchor: Hashable {
     public let x: Double
     public let y: Double
 
@@ -151,16 +151,16 @@ public struct Anchor: Sendable, Hashable {
         (self.x, self.y) = (fraction(x), fraction(y))
     }
 
-    public static let center = Anchor(x: 0.5, y: 0.5)
-    public static let leading = Anchor(x: 0, y: 0.5)
-    public static let trailing = Anchor(x: 1, y: 0.5)
-    public static let top = Anchor(x: 0.5, y: 0)
-    public static let bottom = Anchor(x: 0.5, y: 1)
-    public static let topLeading = Anchor(x: 0, y: 0)
+    public static var center: Self { Anchor(x: 0.5, y: 0.5) }
+    public static var leading: Self { Anchor(x: 0, y: 0.5) }
+    public static var trailing: Self { Anchor(x: 1, y: 0.5) }
+    public static var top: Self { Anchor(x: 0.5, y: 0) }
+    public static var bottom: Self { Anchor(x: 0.5, y: 1) }
+    public static var topLeading: Self { Anchor(x: 0, y: 0) }
 }
 
 /// Room around an element, inside its frame: what its background covers beyond it.
-public struct Insets: Sendable, Hashable {
+public struct Insets: Hashable {
     public let top: Distance
     public let leading: Distance
     public let bottom: Distance
@@ -174,7 +174,7 @@ public struct Insets: Sendable, Hashable {
         self.init(top: vertical, leading: horizontal, bottom: vertical, trailing: horizontal)
     }
 
-    public static let zero = Insets(.zero)
+    public static var zero: Self { Insets(.zero) }
     public var width: Distance { Distance(clamping: leading.points + trailing.points) }
     public var height: Distance { Distance(clamping: top.points + bottom.points) }
 }
@@ -183,9 +183,9 @@ public struct Insets: Sendable, Hashable {
 /// point in the scene, or where another element is; layout works each out. `.inLayout` is its place, `.point` a point,
 /// and a sum moves from one to another, or between them: `.between(.inLayout, .place(of: "object")) + .offset(y: -240)`
 /// is halfway from its place to the object's, lifted.
-public struct Placement: Sendable, Hashable {
+public struct Placement: Hashable {
     /// A point layout works out.
-    public enum Reference: Sendable, Hashable {
+    public enum Reference: Hashable {
         /// Its place in layout.
         case slot
         /// A point in the space of what holds it.
@@ -203,7 +203,7 @@ public struct Placement: Sendable, Hashable {
     /// Exactly at a point in what holds it.
     public init(_ point: Point) { self.init([.point(point): 1]) }
 
-    public static let inLayout = Placement([.slot: 1])
+    public static var inLayout: Self { Placement([.slot: 1]) }
     public static func point(_ x: Double, _ y: Double) -> Placement { Placement(Point(x, y)) }
     /// A point in the scene, whatever holds the element.
     public static func scene(_ x: Double, _ y: Double) -> Placement { Placement([.scene(Point(x, y)): 1]) }
@@ -223,7 +223,7 @@ public struct Placement: Sendable, Hashable {
 
 /// How big a box is: a share of the frame it fills, plus a fixed size. A background fills the frame of the element it's
 /// behind; a box on its own fills the frame its starting size gives it. `.natural` fills it, a size is just that size.
-public struct Extent: Sendable, Hashable {
+public struct Extent: Hashable {
     /// How much of the frame the box fills, 1 all of it.
     public let share: Double
     public let fixed: Size
@@ -232,7 +232,7 @@ public struct Extent: Sendable, Hashable {
     /// Exactly a size.
     public init(_ size: Size) { self.init(share: 0, fixed: size) }
 
-    public static let natural = Extent(share: 1, fixed: .zero)
+    public static var natural: Self { Extent(share: 1, fixed: .zero) }
 
     /// The size this is, filling a frame of the given size.
     public func size(filling frame: Size) -> Size {

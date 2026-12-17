@@ -11,13 +11,13 @@
         let typeface: Typeface
         var glow: Distance = 22
 
-        static let ground = Color(sRGB: 0x09151e)
-        static let surface = Color(sRGB: 0x112530)
-        static let ink = Color(sRGB: 0xeef4f3)
-        static let muted = Color(sRGB: 0xa0b7bf)
-        static let blue = Color(sRGB: 0x2864e8)
-        static let light = Color(sRGB: 0x79a7ff)
-        static let yellow = Color(sRGB: 0xf7d66b)
+        static var ground: Color { Color(sRGB: 0x09151e) }
+        static var surface: Color { Color(sRGB: 0x112530) }
+        static var ink: Color { Color(sRGB: 0xeef4f3) }
+        static var muted: Color { Color(sRGB: 0xa0b7bf) }
+        static var blue: Color { Color(sRGB: 0x2864e8) }
+        static var light: Color { Color(sRGB: 0x79a7ff) }
+        static var yellow: Color { Color(sRGB: 0xf7d66b) }
 
         static let words = ["Is", "it", "on", "time?"]
 
@@ -35,12 +35,11 @@
         /// A word in a chip: it shows, then flies off as its chip shrinks to a dot.
         struct Chip: Element {
             let word: String
-            let font: Font
             let shows: Cue
             let flies: Cue
 
             var body: some Element {
-                Text(word, font: font)
+                Text(word)
                     .color(ink)
                     .opacity(
                         Track<Opacity>(0).hold(until: shows).linear(to: 1, over: 0.25).hold(until: flies).linear(
@@ -87,15 +86,14 @@
                     .at(Point(960, 680))
                     .named("object")
 
-                Row(gap: 16) {
+                Stack(.horizontal, spacing: 16) {
                     for (index, word) in Self.words.enumerated() {
                         let pops = Cue("\(word) pops", at: Moment(seconds: 0.1 + 0.12 * Double(index)) ?? .start)
                         let flies = Cue("\(word) flies", at: Moment(seconds: 1.6 + 0.25 * Double(index)) ?? .start)
                         Chip(
-                            word: word, font: Font(typeface, size: 40, weight: .semibold),
-                            shows: Cue("\(word) shows", after: pops, by: 0.15), flies: flies
+                            word: word, shows: Cue("\(word) shows", after: pops, by: 0.15), flies: flies
                         )
-                        // From its place in the row to the object, side by side, along an arc: the curve bends
+                        // From its place in the stack to the object, side by side, along an arc: the curve bends
                         // towards a point halfway there and 240 up, so it lifts 120.
                         .at(
                             Track(Placement.inLayout).hold(until: flies).move(
@@ -106,21 +104,22 @@
                         .opacity(Track<Opacity>(1).hold(until: tidy).linear(to: 0, over: 0.4))
                     }
                 }
+                .font(.custom(typeface, size: 40).weight(.semibold))
                 .at(Point(960, 300))
 
-                Text("Train 17:02", font: Font(typeface, size: 44, weight: .semibold))
+                Text("Train 17:02").font(.custom(typeface, size: 44).weight(.semibold))
                     .color(Self.ink)
                     .opacity(Track<Opacity>(0).hold(for: 3.8).slowInOut(to: 1, over: 0.6))
                     .at(Point(960, 652))
-                Text("12 min late", font: Font(typeface, size: 34, weight: .medium))
+                Text("12 min late").font(.custom(typeface, size: 34).weight(.medium))
                     .color(Self.yellow)
                     .opacity(Track<Opacity>(0).hold(for: 3.9).slowInOut(to: 1, over: 0.6))
                     .at(Point(960, 716))
-                Text("Tokens go in. An object comes out.", font: Font(typeface, size: 42, weight: .medium))
+                Text("Tokens go in. An object comes out.").font(.custom(typeface, size: 42).weight(.medium))
                     .color(Self.ink)
                     .opacity(Track<Opacity>(0).hold(for: 0.2).slowInOut(to: 1, over: 0.4))
                     .at(Point(960, 960))
-                Text("Demo · \(label)", font: Font(typeface, size: 28, weight: .semibold))
+                Text("Demo · \(label)").font(.custom(typeface, size: 28).weight(.semibold))
                     .color(Self.muted)
                     .at(Point(80, 80), anchor: .leading)
             }
@@ -129,19 +128,28 @@
         /// The same scene, every output.
         var outputs: Blink.Scene {
             Blink.Scene(length: 3, background: Self.ground) {
-                Text("One scene, every output.", font: Font(typeface, size: 56, weight: .semibold))
+                Text("One scene, every output.").font(.custom(typeface, size: 56).weight(.semibold))
                     .color(Self.ink)
                     .at(Point(960, 440))
-                Row(gap: 24) {
+                Stack(.horizontal, spacing: 24) {
                     for name in ["Video", "Web", "SwiftUI"] {
-                        Text(name, font: Font(typeface, size: 40, weight: .semibold))
+                        Text(name)
                             .color(Self.ink)
                             .padding(Insets(horizontal: 30, vertical: 14))
                             .background(Box().radius(22).fill(Self.blue))
                     }
                 }
+                .font(.custom(typeface, size: 40).weight(.semibold))
                 .at(Point(960, 600))
-                Text("Demo · \(label)", font: Font(typeface, size: 28, weight: .semibold))
+                Text(
+                    "Written once in Swift and laid out once, then drawn the same as a video, on the web and in SwiftUI."
+                ).font(.custom(typeface, size: 34).weight(.medium))
+                    .color(Self.muted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(6)
+                    .frame(width: 760)
+                    .at(Point(960, 780))
+                Text("Demo · \(label)").font(.custom(typeface, size: 28).weight(.semibold))
                     .color(Self.muted)
                     .at(Point(80, 80), anchor: .leading)
             }

@@ -1,7 +1,7 @@
-/// Anything in a scene, as an element is in a shot: a text, a box, a row, a run, or a part you make of elements. A part
+/// Anything in a scene, as an element is in a shot: a text, a box, a stack, a run, or a part you make of elements. A part
 /// is a struct whose `body` says what it's made of, as a SwiftUI view's does; its inputs are its stored properties.
 /// Laid out, an element becomes a layer: what renderers read.
-public protocol Element: Sendable {
+public protocol Element {
     associatedtype Body: Element
     @ElementBuilder var body: Body { get }
     /// The element as data, which layout reads: a part you make is one node holding its body's; Blink's own elements
@@ -37,13 +37,13 @@ public enum ElementBuilder {
 /// layout reads, and turns into nodes.
 public struct Node: Element {
     /// What a node holds.
-    public enum Content: Sendable {
+    public enum Content {
         case box(Box)
         case text(Text)
         /// Elements in a space of their own, moving together.
         case group([Node])
-        /// Elements side by side.
-        case row(Row.Arrangement, [Node])
+        /// Elements one after another, one under another or side by side.
+        case stack(Stack.Direction, spacing: Distance, [Node])
         /// Elements showing for a stretch of time, on their own time.
         case run(Run.Window, [Node])
         /// A part made of elements, under its type's name.
@@ -62,6 +62,10 @@ public struct Node: Element {
     public internal(set) var padding: Insets = .zero
     /// What's drawn behind it, filling its frame; none when nothing is.
     public internal(set) var background: Box?
+    /// The font for the text in it that has none of its own; none when it takes the one around it.
+    public internal(set) var font: Font?
+    /// The weight for that font; none when it keeps the font's own.
+    public internal(set) var fontWeight: Font.Weight?
     /// The modifiers given so far, to know when another one has to wrap the node first.
     var given: Set<Modifier> = []
 
@@ -84,7 +88,7 @@ public struct Node: Element {
         case .box: "box"
         case .text: "text"
         case .group: "group"
-        case .row: "row"
+        case .stack: "stack"
         case .run: "run"
         case .part(let type, _): type
         case .frame: "frame"
@@ -114,17 +118,15 @@ public struct Node: Element {
     }
 }
 
-/// What every element can be given, after what's its own.
+/// What every element can be given, after what's its own. Each applies to every node the element is: one for most
+/// elements, each of a group's, as SwiftUI's modifiers on a group apply to each view in it.
 extension Element {
-    /// The element as one node, to give it something: several are grouped first.
-    var unit: Node {
-        let nodes = _nodes
-        return nodes.count == 1 ? nodes[0] : Node(.group(nodes))
-    }
+    /// The element with something given to each of its nodes.
+    func eachNode(_ give: (Node) -> Node) -> Elements { Elements(_nodes.map(give)) }
 
     /// Where the element is: by default, the place layout gives it.
     public func at(_ placement: some AnimatedConvertible<Placement>, anchor: Anchor = .center) -> some Element {
-        unit.modified(.placement) { ($0.placement, $0.anchor) = (placement.animated, anchor) }
+        eachNode { $0.modified(.placement) { ($0.placement, $0.anchor) = (placement.animated, anchor) } }
     }
     public func at(_ placement: Placement, anchor: Anchor = .center) -> some Element {
         at(Animated.constant(placement), anchor: anchor)
@@ -134,24 +136,41 @@ extension Element {
         at(point.animated.map(Placement.init), anchor: anchor)
     }
     public func at(_ point: Point, anchor: Anchor = .center) -> some Element { at(Placement(point), anchor: anchor) }
-    public func scale(_ scale: Animated<Scale>) -> some Element { unit.modified(.scale) { $0.scale = scale } }
+    public func scale(_ scale: Animated<Scale>) -> some Element {
+        eachNode { $0.modified(.scale) { $0.scale = scale } }
+    }
     public func scale(_ scale: some AnimatedConvertible<Scale>) -> some Element { self.scale(scale.animated) }
     public func opacity(_ opacity: Animated<Opacity>) -> some Element {
-        unit.modified(.opacity) { $0.opacity = opacity }
+        eachNode { $0.modified(.opacity) { $0.opacity = opacity } }
     }
     public func opacity(_ opacity: some AnimatedConvertible<Opacity>) -> some Element { self.opacity(opacity.animated) }
     /// Room around the element, inside its frame.
-    public func padding(_ insets: Insets) -> some Element { unit.modified(.padding) { $0.padding = insets } }
+    public func padding(_ insets: Insets) -> some Element {
+        eachNode { $0.modified(.padding) { $0.padding = insets } }
+    }
     public func padding(_ all: Distance) -> some Element { padding(Insets(all)) }
     /// A frame of its own size, either side left to what it holds, as SwiftUI's frame: what it holds sits in it by the
     /// alignment, a box in it fills it, and nothing is clipped.
     public func frame(width: Distance? = nil, height: Distance? = nil, alignment: Anchor = .center) -> some Element {
-        Node(.frame(width: width, height: height, alignment: alignment, _nodes))
+        eachNode { Node(.frame(width: width, height: height, alignment: alignment, [$0])) }
     }
     /// A box drawn behind the element, filling its frame unless its size says otherwise.
-    public func background(_ box: Box) -> some Element { unit.modified(.background) { $0.background = box } }
+    public func background(_ box: Box) -> some Element {
+        eachNode { $0.modified(.background) { $0.background = box } }
+    }
+    /// The font for every text in the element that has none of its own, as SwiftUI's `.font` sets its environment: a
+    /// font closer to a text wins.
+    public func font(_ font: Font) -> some Element {
+        eachNode { node in (node.font == nil ? node : Node(.group([node]))).changed { $0.font = font } }
+    }
+    /// The weight of the font around every text in the element that has none of its own, as SwiftUI's `.fontWeight`.
+    public func fontWeight(_ weight: Font.Weight) -> some Element {
+        eachNode { node in
+            (node.fontWeight == nil ? node : Node(.group([node]))).changed { $0.fontWeight = weight }
+        }
+    }
     /// Names the element: only where structure can't tell it apart, or something has to point at it.
-    public func named(_ name: String) -> some Element { unit.changed { $0.name = name } }
+    public func named(_ name: String) -> some Element { eachNode { $0.changed { $0.name = name } } }
 }
 
 /// A rounded rectangle; a circle is one whose radius is half its side.
@@ -163,14 +182,14 @@ public struct Box: Element {
     public private(set) var glow: Glow?
 
     /// A soft light around a box: its shape blurred, in a colour, behind it.
-    public struct Glow: Sendable {
+    public struct Glow {
         public let color: Animated<Color>
         public let radius: Distance
         public let opacity: Animated<Opacity>
     }
 
     /// How a box is painted: filled, or outlined.
-    public enum Paint: Sendable {
+    public enum Paint {
         case fill(Animated<Color>)
         case stroke(Animated<Color>, width: Animated<Distance>)
     }
@@ -212,13 +231,19 @@ public struct Box: Element {
     }
 }
 
-/// A line of text. Its frame is as big as a renderer's text engine lays the line out, plus any padding.
+/// Text: one line, or more where it breaks at `\n` or wraps to the width it's offered, as SwiftUI's does. Its frame is
+/// as big as a renderer's text engine lays its lines out, plus any padding.
 public struct Text: Element {
     public let string: String
-    public let font: Font
+    /// Its own font; none when it takes the one around it, as SwiftUI's text takes its environment's.
+    public private(set) var font: Font?
     public private(set) var color: Animated<Color> = .constant(.white)
+    /// How its lines line up, when it has more than one: along their leading edges, unless said, as SwiftUI's do.
+    public private(set) var alignment: HorizontalAlignment = .leading
+    /// Room between its lines.
+    public private(set) var lineSpacing: Distance = .zero
 
-    public init(_ string: String, font: Font) { (self.string, self.font) = (string, font) }
+    public init(_ string: String) { self.string = string }
 
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.text(self))] }
@@ -229,44 +254,85 @@ public struct Text: Element {
         return text
     }
     public func color(_ color: Color) -> Text { self.color(Animated.constant(color)) }
+    /// Its own font, whatever font is around it.
+    public func font(_ font: Font) -> Text {
+        var text = self
+        text.font = font
+        return text
+    }
+    public func multilineTextAlignment(_ alignment: HorizontalAlignment) -> Text {
+        var text = self
+        text.alignment = alignment
+        return text
+    }
+    public func lineSpacing(_ spacing: Distance) -> Text {
+        var text = self
+        text.lineSpacing = spacing
+        return text
+    }
 }
 
-/// Elements in a space of their own, moving, scaling and fading together. Their frame is what they cover.
+/// Elements grouped, with no layout of their own, as SwiftUI's group: they're laid out by what holds the group, as if
+/// it weren't there, and what the group is given applies to each of them. To move, scale or fade elements as one, stack
+/// them: `Stack(.layered)`.
 public struct Group: Element {
     let nodes: [Node]
 
     public init(@ElementBuilder _ elements: () -> Elements) { nodes = elements().nodes }
 
     public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.group(nodes))] }
+    public var _nodes: [Node] { nodes }
 }
 
-/// Elements side by side, in order, a gap apart, lined up across. Each gets its place from the row.
-public struct Row: Element {
-    /// How a row places its elements.
-    public struct Arrangement: Sendable, Hashable {
-        public let gap: Distance
-        public let alignment: Alignment
-    }
-    /// Where elements of different heights line up.
-    public enum Alignment: Sendable, Hashable { case top, center, bottom }
+/// Elements one after another, side by side, one under another or on top of each other, `spacing` points apart along
+/// the way they stack, as Mosaic's and SwiftUI's stacks are. Each gets its place from the stack.
+public struct Stack: Element {
+    /// Which way it stacks, and how its elements line up across it.
+    public enum Direction: Hashable {
+        /// One under another, lined up across by their leading edges, centres or trailing edges.
+        case vertical(alignment: HorizontalAlignment)
+        /// Side by side, lined up down by their tops, centres or bottoms.
+        case horizontal(alignment: VerticalAlignment)
+        /// On top of each other in a space of their own, later ones in front, each placed by an alignment: in its
+        /// middle, at its top leading corner. Its spacing is their distance in depth, which without a camera only
+        /// orders them.
+        case layered(alignment: Anchor)
 
-    let arrangement: Arrangement
+        /// One under another, centred.
+        public static var vertical: Direction { .vertical(alignment: .center) }
+        /// Side by side, centred.
+        public static var horizontal: Direction { .horizontal(alignment: .center) }
+        /// On top of each other, centred.
+        public static var layered: Direction { .layered(alignment: .center) }
+    }
+
+    let direction: Direction
+    let spacing: Distance
     let nodes: [Node]
 
-    public init(gap: Distance = 0, alignment: Alignment = .center, @ElementBuilder _ elements: () -> Elements) {
-        (arrangement, self.nodes) = (Arrangement(gap: gap, alignment: alignment), elements().nodes)
+    public init(_ direction: Direction, spacing: Distance = 0, @ElementBuilder _ elements: () -> Elements) {
+        (self.direction, self.spacing, nodes) = (direction, spacing, elements().nodes)
     }
 
     public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.row(arrangement, nodes))] }
+    public var _nodes: [Node] { [Node(.stack(direction, spacing: spacing, nodes))] }
+}
+
+/// How elements one under another line up, across: along their leading edges, centres or trailing edges.
+public enum HorizontalAlignment: Hashable {
+    case leading, center, trailing
+}
+
+/// How elements side by side line up, down: along their tops, centres or bottoms.
+public enum VerticalAlignment: Hashable {
+    case top, center, bottom
 }
 
 /// A stretch of a scene with its own time: its elements show from its start until its end, and the moments inside it are
 /// measured from its start. ASAS (1982) called this an animate block, and a "run" what plays from a start to a set stop.
 public struct Run: Element {
     /// When a run shows.
-    public struct Window: Sendable, Hashable {
+    public struct Window: Hashable {
         public let start: Moment
         public let end: End
 
@@ -280,7 +346,7 @@ public struct Run: Element {
         }
     }
     /// When a run stops showing.
-    public enum End: Sendable, Hashable {
+    public enum End: Hashable {
         /// It shows until what holds it ends.
         case withHolder
         /// It's cut this long after it starts.

@@ -106,7 +106,7 @@ struct LayerTree {
 
     /// A point over scene time carried across a layer's transform: one point while both hold still.
     private mutating func through(
-        _ layer: Identity, _ point: Animated<Point>, _ carry: @escaping @Sendable (Transform, Point) -> Point
+        _ layer: Identity, _ point: Animated<Point>, _ carry: @escaping (Transform, Point) -> Point
     ) -> Animated<Point> {
         guard let anchor = anchors[layer], let startTime = startTimes[layer],
             let size = sizes[layer]?.onSceneTime(from: startTime),
@@ -129,7 +129,7 @@ struct LayerTree {
 
 /// Where a layer's space sits in its parent's: its frame's top left, and how much it's scaled. What Core Animation
 /// keeps as a layer's position, anchor point, bounds and transform, for the one transform layout has: a scale.
-struct Transform: Sendable {
+struct Transform {
     let corner: Point
     let scale: Double
 

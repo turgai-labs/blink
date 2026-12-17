@@ -1,5 +1,5 @@
 /// A moment, in seconds from the start of a scene or of what holds an element. Never before the start.
-public struct Moment: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
+public struct Moment: Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     CustomStringConvertible
 {
     public let seconds: Double
@@ -16,7 +16,7 @@ public struct Moment: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral,
     }
     public init(integerLiteral seconds: Int) { self.init(floatLiteral: Double(seconds)) }
 
-    public static let start = Moment(clamping: 0)
+    public static var start: Self { Moment(clamping: 0) }
 
     public static func + (moment: Moment, length: Length) -> Moment {
         Moment(clamping: moment.seconds + length.seconds)
@@ -30,7 +30,7 @@ public struct Moment: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral,
 }
 
 /// How long something takes, in seconds. Never negative.
-public struct Length: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
+public struct Length: Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral,
     CustomStringConvertible
 {
     public let seconds: Double
@@ -47,7 +47,7 @@ public struct Length: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral,
     }
     public init(integerLiteral seconds: Int) { self.init(floatLiteral: Double(seconds)) }
 
-    public static let zero = Length(clamping: 0)
+    public static var zero: Self { Length(clamping: 0) }
 
     public static func + (a: Length, b: Length) -> Length { Length(clamping: a.seconds + b.seconds) }
     public static func < (a: Length, b: Length) -> Bool { a.seconds < b.seconds }
@@ -58,7 +58,7 @@ public struct Length: Sendable, Hashable, Comparable, ExpressibleByFloatLiteral,
 
 /// A named moment moves can start from: moving the cue moves everything that starts there. ASAS (1982) named cues so
 /// that "it can be quite easy to move cues around".
-public struct Cue: Sendable, Hashable, CustomStringConvertible {
+public struct Cue: Hashable, CustomStringConvertible {
     public let name: String
     public let moment: Moment
 
@@ -70,7 +70,7 @@ public struct Cue: Sendable, Hashable, CustomStringConvertible {
 }
 
 /// How many frames make a second.
-public struct FrameRate: Sendable, Hashable {
+public struct FrameRate: Hashable {
     public let perSecond: Int
 
     /// A frame rate, if it shows at least one frame a second.
@@ -80,17 +80,17 @@ public struct FrameRate: Sendable, Hashable {
     }
     private init(always perSecond: Int) { self.perSecond = perSecond }
 
-    public static let fps24 = FrameRate(always: 24)
-    public static let fps30 = FrameRate(always: 30)
-    public static let fps60 = FrameRate(always: 60)
-    public static let fps120 = FrameRate(always: 120)
+    public static var fps24: Self { FrameRate(always: 24) }
+    public static var fps30: Self { FrameRate(always: 30) }
+    public static var fps60: Self { FrameRate(always: 60) }
+    public static var fps120: Self { FrameRate(always: 120) }
 
     /// The moment a frame shows.
     public func moment(of frame: Frame) -> Moment { Moment(clamping: Double(frame.index) / Double(perSecond)) }
 }
 
 /// One picture of a scene. Only a scene makes its frames, so a frame is always one the scene has.
-public struct Frame: Sendable, Hashable, Comparable, CustomStringConvertible {
+public struct Frame: Hashable, Comparable, CustomStringConvertible {
     public let index: Int
 
     init(index: Int) { self.index = index }

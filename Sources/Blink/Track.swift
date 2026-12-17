@@ -1,5 +1,5 @@
 /// A value that has an in-between, so a move can carry it from one value to another.
-public protocol Interpolatable: Sendable {
+public protocol Interpolatable {
     /// The value a fraction of the way between two: 0 is `from`, 1 is `to`; a spring may go past either end.
     static func interpolate(_ from: Self, _ to: Self, _ progress: Double) -> Self
 }
@@ -56,7 +56,7 @@ extension Extent: Interpolatable {
 }
 
 /// A cubic Bézier from (0, 0) to (1, 1) through two control points, as CSS's `cubic-bezier` and SVG's `keySplines`.
-public struct Bezier: Sendable, Hashable {
+public struct Bezier: Hashable {
     public let x1: Double
     public let y1: Double
     public let x2: Double
@@ -71,10 +71,10 @@ public struct Bezier: Sendable, Hashable {
         (self.x1, self.y1, self.x2, self.y2) = (x1, y1, x2, y2)
     }
 
-    public static let linear = Bezier(always: 0, 0, 1, 1)
-    public static let slowIn = Bezier(always: 0.42, 0, 1, 1)
-    public static let slowOut = Bezier(always: 0, 0, 0.58, 1)
-    public static let slowInOut = Bezier(always: 0.42, 0, 0.58, 1)
+    public static var linear: Self { Bezier(always: 0, 0, 1, 1) }
+    public static var slowIn: Self { Bezier(always: 0.42, 0, 1, 1) }
+    public static var slowOut: Self { Bezier(always: 0, 0, 0.58, 1) }
+    public static var slowInOut: Self { Bezier(always: 0.42, 0, 0.58, 1) }
 
     /// The curve's height at the point it reaches `x`.
     func y(atX x: Double) -> Double {
@@ -103,7 +103,7 @@ public struct Bezier: Sendable, Hashable {
 }
 
 /// How much a spring overshoots before it settles: 0 not at all, up to 0.95 a lot.
-public struct Bounce: Sendable, Hashable, ExpressibleByFloatLiteral {
+public struct Bounce: Hashable, ExpressibleByFloatLiteral {
     public let amount: Double
 
     public init(clamping amount: Double) { self.amount = amount.isFinite ? min(0.95, max(0, amount)) : 0 }
@@ -115,7 +115,7 @@ public struct Bounce: Sendable, Hashable, ExpressibleByFloatLiteral {
 
 /// How a move goes from one value to the next. The names are the animators': ASAS (1982) used hold, linear, slowin,
 /// slowout and slowio.
-public enum Curve: Sendable, Hashable {
+public enum Curve: Hashable {
     /// Keeps the value it starts with, and arrives at the next only as the move ends.
     case hold
     /// Along a Bézier: `.linear`, `.slowIn` (starts at rest), `.slowOut` (comes to rest), `.slowInOut`, or any other.
@@ -123,10 +123,10 @@ public enum Curve: Sendable, Hashable {
     /// Overshoots and settles by the end of the move.
     case spring(Bounce)
 
-    public static let linear = Curve.bezier(.linear)
-    public static let slowIn = Curve.bezier(.slowIn)
-    public static let slowOut = Curve.bezier(.slowOut)
-    public static let slowInOut = Curve.bezier(.slowInOut)
+    public static var linear: Self { Curve.bezier(.linear) }
+    public static var slowIn: Self { Curve.bezier(.slowIn) }
+    public static var slowOut: Self { Curve.bezier(.slowOut) }
+    public static var slowInOut: Self { Curve.bezier(.slowInOut) }
 
     /// How far along the move is, 0 at its start and 1 at its end, at a fraction of its time.
     public func progress(_ fraction: Double) -> Double {
@@ -154,9 +154,9 @@ public enum Curve: Sendable, Hashable {
 
 /// A value over time: where it starts, then a chain of moves. ASAS's "newton": an animated number that holds its future
 /// as a chain of curves. Time starts at the start of what holds the track; after its last move it keeps its last value.
-public struct Track<Value: Interpolatable>: Sendable {
+public struct Track<Value: Interpolatable> {
     /// One move: to a value, over a length of time, along a curve.
-    public struct Move: Sendable {
+    public struct Move {
         public let to: Value
         public let length: Length
         /// How the move's time is shaped: slow in, slow out, a spring.
@@ -235,7 +235,7 @@ public struct Track<Value: Interpolatable>: Sendable {
 
 extension Track {
     /// A keyframe a smooth course passes through: a value, reached this long after the one before.
-    public struct Stop: Sendable {
+    public struct Stop {
         public let value: Value
         public let after: Length
 
@@ -243,13 +243,13 @@ extension Track {
     }
 
     /// The keyframe beyond one end of a smooth move, and how far in time it lies from that end.
-    public struct Neighbour: Sendable {
+    public struct Neighbour {
         public let value: Value
         public let gap: Length
     }
 
     /// The way a move goes from one value to the next.
-    public enum Route: Sendable {
+    public enum Route {
         /// Straight.
         case straight
         /// Bent towards a control value: a quadratic Bézier.

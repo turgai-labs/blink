@@ -9,7 +9,7 @@ public import Elementary
 /// measured.
 public enum SVG {
     /// How often a spring or a function of time is sampled.
-    public struct SamplesPerSecond: Sendable, Hashable, ExpressibleByIntegerLiteral {
+    public struct SamplesPerSecond: Hashable, ExpressibleByIntegerLiteral {
         public let count: Int
 
         public init?(_ count: Int) {
@@ -110,7 +110,7 @@ extension SVG {
         let sampling: SamplesPerSecond
         let inputs: Inputs
         /// A step too short to see, to put two values at one moment: a jump.
-        static let instant: Length = 0.0001
+        static var instant: Length { 0.0001 }
 
         /// A layer, whose time begins at `start` in the scene: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
@@ -148,7 +148,7 @@ extension SVG {
         private func content(_ layer: Layer, start: Moment) -> String {
             switch layer.content {
             case .box(let box): return self.box(box, size: layer.size, start: start)
-            case .text(let text): return self.text(text, size: layer.size, start: start)
+            case .text(let text): return self.text(text, start: start)
             case .group(let layers): return layers.map { self.layer($0, start: start) }.joined()
             case .run(let window, let layers):
                 let runStart = start + window.start.sinceStart
@@ -192,24 +192,26 @@ extension SVG {
             return (glow ?? "") + element("rect", shape + paint)
         }
 
-        /// A line of text in the middle of its frame.
-        private func text(_ text: Layer.Text, size animated: Animated<Size>, start: Moment) -> String {
-            let size = keys(animated, start: start)
+        /// Text in its frame: each line where layout put it, as a span of its own, so the page draws the lines the
+        /// renderer's engine broke, not lines of its own.
+        private func text(_ text: Layer.Text, start: Moment) -> String {
             let family =
                 switch text.font.face {
                 case .system: "system-ui, -apple-system, sans-serif"
                 case .typeface(let face): face.name
                 }
             let look: [Attribute] = [
-                attribute("x", size.map { Format.number($0.width.points / 2) }),
-                attribute("y", size.map { Format.number($0.height.points / 2) }),
                 .plain("text-anchor=\"middle\" dominant-baseline=\"central\""),
                 .plain(
                     "font-family=\"\(family)\" font-size=\"\(Format.number(text.font.size.points))\" "
                         + "font-weight=\"\(Format.number(text.font.weight.value))\""),
                 attribute("fill", keys(text.color, start: start).map(Format.color)),
             ]
-            return element("text", look, holding: Format.escaped(text.string))
+            let lines = text.lines.map { line in
+                "<tspan x=\"\(Format.number(line.center.x))\" y=\"\(Format.number(line.center.y))\">"
+                    + Format.escaped(line.string) + "</tspan>"
+            }
+            return element("text", look, holding: lines.joined())
         }
 
         // MARK: Attributes

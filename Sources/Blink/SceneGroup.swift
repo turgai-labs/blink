@@ -2,7 +2,7 @@
 /// transition it comes in with, as Remotion's `TransitionSeries` overlaps its sequences. Each scene keeps its own time,
 /// background and coordinates; one smaller or bigger than the group sits in its middle, as a precomp of another size
 /// sits in an After Effects composition.
-public struct SceneGroup: Sendable {
+public struct SceneGroup {
     /// The whole group as one scene: what renderers take.
     public let scene: Scene
 
@@ -80,7 +80,7 @@ public struct SceneGroup: Sendable {
 /// transition says how a scene looks off stage, faded, scaled or past an edge: on insertion the scene coming in comes
 /// from that look, on removal the scene going out goes to it. It's given to the scene coming in, as SwiftUI gives one to
 /// a view that appears.
-public struct Transition: Sendable, Hashable {
+public struct Transition: Hashable {
     let insertionOpacity: Opacity
     let insertionScale: Scale
     let insertionEdge: Edge?
@@ -99,9 +99,9 @@ public struct Transition: Sendable, Hashable {
     }
 
     /// No change: a cut.
-    public static let identity = Transition()
+    public static var identity: Self { Transition() }
     /// A cross dissolve: the scene coming in fades in over the one going out.
-    public static let opacity = Transition(insertionOpacity: .unseen)
+    public static var opacity: Self { Transition(insertionOpacity: .unseen) }
     /// The scene coming in slides in from an edge, over the one going out.
     public static func move(edge: Edge) -> Transition { Transition(insertionEdge: edge) }
     /// The scene coming in slides in from an edge and pushes the one going out off the opposite edge.
@@ -131,7 +131,7 @@ public struct Transition: Sendable, Hashable {
 }
 
 /// A side of a scene.
-public enum Edge: Sendable, Hashable {
+public enum Edge: Hashable {
     case top, leading, bottom, trailing
 
     public var opposite: Edge {
@@ -146,7 +146,7 @@ public enum Edge: Sendable, Hashable {
 
 extension Scene {
     /// A transition as a scene in a group comes in with it: what, for how long, along which curve.
-    struct Transitioned: Sendable {
+    struct Transitioned {
         let transition: Transition
         let length: Length
         let curve: Curve

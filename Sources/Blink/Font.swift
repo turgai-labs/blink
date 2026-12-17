@@ -1,7 +1,7 @@
 /// A typeface at a size and weight. Renderers draw text, and measure it, with their own engines.
-public struct Font: Sendable, Hashable {
+public struct Font: Hashable {
     /// Which typeface a font is in.
-    public enum Face: Sendable, Hashable {
+    public enum Face: Hashable {
         /// The platform's own, whichever platform a renderer draws on.
         case system
         /// A font file of our own, drawn the same by every output.
@@ -10,7 +10,7 @@ public struct Font: Sendable, Hashable {
 
     /// How heavy the strokes are, from 1 (thinnest) to 1000; 400 is regular, 700 bold. A variable typeface draws any
     /// weight between; one that isn't draws the weight it has.
-    public struct Weight: Sendable, Hashable, Comparable, ExpressibleByIntegerLiteral {
+    public struct Weight: Hashable, Comparable, ExpressibleByIntegerLiteral {
         public let value: Double
 
         /// A weight, with anything outside 1...1000 brought to its nearest end.
@@ -20,14 +20,14 @@ public struct Font: Sendable, Hashable {
             self.value = Double(value)
         }
 
-        public static let thin = Weight(clamping: 100)
-        public static let light = Weight(clamping: 300)
-        public static let regular = Weight(clamping: 400)
-        public static let medium = Weight(clamping: 500)
-        public static let semibold = Weight(clamping: 600)
-        public static let bold = Weight(clamping: 700)
-        public static let heavy = Weight(clamping: 800)
-        public static let black = Weight(clamping: 900)
+        public static var thin: Self { Weight(clamping: 100) }
+        public static var light: Self { Weight(clamping: 300) }
+        public static var regular: Self { Weight(clamping: 400) }
+        public static var medium: Self { Weight(clamping: 500) }
+        public static var semibold: Self { Weight(clamping: 600) }
+        public static var bold: Self { Weight(clamping: 700) }
+        public static var heavy: Self { Weight(clamping: 800) }
+        public static var black: Self { Weight(clamping: 900) }
 
         public static func < (a: Weight, b: Weight) -> Bool { a.value < b.value }
     }
@@ -36,23 +36,28 @@ public struct Font: Sendable, Hashable {
     public let size: Distance
     public let weight: Weight
 
-    /// The platform's own typeface.
-    public init(size: Distance, weight: Weight = .regular) { (face, self.size, self.weight) = (.system, size, weight) }
-    /// A typeface of our own.
-    public init(_ typeface: Typeface, size: Distance, weight: Weight = .regular) {
-        (face, self.size, self.weight) = (.typeface(typeface), size, weight)
-    }
     private init(face: Face, size: Distance, weight: Weight) {
         (self.face, self.size, self.weight) = (face, size, weight)
     }
+
+    /// The platform's own typeface, as SwiftUI's `Font.system(size:weight:)`.
+    public static func system(size: Distance, weight: Weight = .regular) -> Font {
+        Font(face: .system, size: size, weight: weight)
+    }
+    /// A typeface of our own, regular unless a weight is given, as SwiftUI's `Font.custom(_:size:)`.
+    public static func custom(_ typeface: Typeface, size: Distance) -> Font {
+        Font(face: .typeface(typeface), size: size, weight: .regular)
+    }
+    /// The same font at another weight, as SwiftUI's `Font.weight(_:)`.
+    public func weight(_ weight: Weight) -> Font { Font(face: face, size: size, weight: weight) }
 
     public func scaled(_ scale: Scale) -> Font { Font(face: face, size: size.scaled(scale), weight: weight) }
 }
 
 /// A font file of our own, under a name we give it. Renderers draw with the file itself; nothing else reads inside it.
-public struct Typeface: Sendable, Hashable {
+public struct Typeface: Hashable {
     /// How the file's outlines are stored.
-    public enum Format: Sendable, Hashable {
+    public enum Format: Hashable {
         /// TrueType outlines: a `.ttf`.
         case trueType
         /// PostScript (CFF) outlines: an `.otf`.

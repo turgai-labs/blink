@@ -1,6 +1,6 @@
 /// Motion, written once: elements whose properties change over time, at a size and a frame rate, for a length of time.
 /// Layout places its elements once; renderers draw them, each with its own engine.
-public struct Scene: Sendable {
+public struct Scene {
     public let size: Size
     public let rate: FrameRate
     public let length: Length
@@ -32,8 +32,8 @@ public struct Scene: Sendable {
 
 /// Which element an element is: the path to it through the scene, each step its kind and place among its siblings, or
 /// the name it was given.
-public struct Identity: Sendable, Hashable, CustomStringConvertible {
-    public enum Step: Sendable, Hashable, CustomStringConvertible {
+public struct Identity: Hashable, CustomStringConvertible {
+    public enum Step: Hashable, CustomStringConvertible {
         case placed(kind: String, place: Int)
         case named(String)
         /// What's drawn behind an element.
@@ -53,7 +53,7 @@ public struct Identity: Sendable, Hashable, CustomStringConvertible {
 
     public let steps: [Step]
 
-    public static let scene = Identity(steps: [])
+    public static var scene: Self { Identity(steps: []) }
 
     public func appending(_ step: Step) -> Identity { Identity(steps: steps + [step]) }
     public var description: String { steps.map(\.description).joined(separator: " › ") }

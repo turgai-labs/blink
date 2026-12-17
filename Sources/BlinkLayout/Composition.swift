@@ -1,15 +1,26 @@
 @_exported public import Blink
 
-/// How big a line of text is, as a renderer's text engine lays it out. A renderer gives it to layout, since only the
-/// engine that draws text knows how big it is.
-public struct Measure: Sendable {
-    let size: @Sendable (Text) -> Size
+/// How a renderer's text engine lays text in a font out: the lines it breaks it into, at each `\n` and, given a width, wherever a
+/// line would be wider, each as big as the engine draws it. Only the engine that draws text knows, so a renderer gives
+/// it to layout.
+public struct Measure {
+    let lines: (_ string: String, _ font: Font, _ width: Distance?) -> [Line]
 
-    public init(_ size: @escaping @Sendable (Text) -> Size) { self.size = size }
+    /// A line as the engine draws it: its text, without the spaces it broke at, and how big it is.
+    public struct Line: Hashable {
+        public let string: String
+        public let size: Size
+
+        public init(_ string: String, size: Size) { (self.string, self.size) = (string, size) }
+    }
+
+    public init(_ lines: @escaping (_ string: String, _ font: Font, _ width: Distance?) -> [Line]) {
+        self.lines = lines
+    }
 }
 
 /// A rectangle in a scene's points: its top left corner, and how big it is.
-public struct Rect: Sendable, Hashable {
+public struct Rect: Hashable {
     public let origin: Point
     public let size: Size
 
@@ -26,20 +37,22 @@ public struct Rect: Sendable, Hashable {
 /// Laid out once, before time, as Core Animation lays out once and then animates: how big an element naturally is and
 /// the place it's given don't change over time, so the tracks stay tracks, and their curves stay exact.
 ///
-/// Elements stack in the middle of what holds them: the scene, a group, a run, a part. A row lines them up side by
-/// side, a gap apart. An element's frame is its own size plus its padding; a box fills the room it's offered, the
+/// Elements stack in the middle of what holds them: the scene, a group, a run, a part. A stack lines them up one
+/// under another or side by side. An element's frame is its own size plus its padding; a box fills the room it's offered, the
 /// scene's or what holds it, unless its size is fixed; a background fills the frame of what it's behind.
-public struct Composition: Sendable {
+public struct Composition {
     public let scene: Scene
     /// The scene's layers, back to front.
     public let layers: [Layer]
 
-    /// Lays a scene out, with text as big as a renderer's engine makes it.
+    /// Lays a scene out, with text as big as a renderer's engine makes it. Text with no font of its own or around it is
+    /// in the system's at 17 points, SwiftUI's body size.
     public init(_ scene: Scene, measure: Measure) {
         self.scene = scene
         var tree = LayerTree()
         let placed = Self.stacked(
-            scene.nodes, in: scene.size, under: .scene, in: nil, startTime: .start, measure, &tree)
+            scene.nodes, in: scene.size, under: .scene, in: nil, startTime: .start, font: .system(size: 17), measure,
+            &tree)
         layers = placed.map { $0.positioned { tree.position(of: $0) } }
     }
 
@@ -59,7 +72,7 @@ public struct Composition: Sendable {
 /// An element laid out: where its anchor is and how big its frame is, how scaled and how opaque, over time. What
 /// renderers read: a box fills its frame, a line of text sits in the middle of it, and a group's layers are placed
 /// in it, from its top left.
-public struct Layer: Sendable {
+public struct Layer {
     public let identity: Identity
     public let content: Content
     /// Where its anchor is, in the space of what holds it: a group's, from its frame's top left, or the scene's.
@@ -70,7 +83,7 @@ public struct Layer: Sendable {
     public let scale: Animated<Scale>
     public let opacity: Animated<Opacity>
 
-    public enum Content: Sendable {
+    public enum Content {
         case box(Box)
         case text(Text)
         case group([Layer])
@@ -79,18 +92,26 @@ public struct Layer: Sendable {
     }
 
     /// A rounded rectangle filling the frame.
-    public struct Box: Sendable {
+    public struct Box {
         /// Drawn never past half the shorter side.
         public let radius: Animated<Distance>
         public let paint: Blink.Box.Paint
         public let glow: Blink.Box.Glow?
     }
 
-    /// A line of text in the middle of the frame, which is as big as the line.
-    public struct Text: Sendable {
+    /// Text in its frame, which is as big as its lines: each line where layout put it.
+    public struct Text {
         public let string: String
         public let font: Font
         public let color: Animated<Color>
+        public let lines: [Line]
+
+        /// A line of the text: its middle, in the text's frame, and how big it is.
+        public struct Line: Hashable {
+            public let string: String
+            public let center: Point
+            public let size: Size
+        }
     }
 }
 
@@ -99,6 +120,13 @@ extension Layer.Box {
 }
 
 extension Size {
+    /// The room left inside some insets; none when they take all of it.
+    func inset(_ insets: Insets) -> Size {
+        Size(
+            Distance(clamping: width.points - insets.width.points),
+            Distance(clamping: height.points - insets.height.points))
+    }
+
     func padded(_ insets: Insets) -> Size {
         Size(
             Distance(clamping: width.points + insets.width.points),
@@ -109,12 +137,12 @@ extension Size {
 // MARK: Pictures
 
 /// A scene at one moment: boxes and lines of text where they are in the scene, back to front, ready to draw.
-public struct Picture: Sendable {
+public struct Picture {
     public let size: Size
     public let background: Color
     public let items: [Item]
 
-    public enum Item: Sendable, Hashable {
+    public enum Item: Hashable {
         case box(Box)
         case text(Text)
 
@@ -126,7 +154,7 @@ public struct Picture: Sendable {
         }
     }
 
-    public struct Box: Sendable, Hashable {
+    public struct Box: Hashable {
         public let identity: Identity
         public let center: Point
         public let size: Size
@@ -136,19 +164,20 @@ public struct Picture: Sendable {
         public let glow: Glow?
     }
 
-    public enum Paint: Sendable, Hashable {
+    public enum Paint: Hashable {
         case fill(Color)
         case stroke(Color, width: Distance)
     }
 
     /// A soft light around a box, as big as it's drawn.
-    public struct Glow: Sendable, Hashable {
+    public struct Glow: Hashable {
         public let color: Color
         public let radius: Distance
         public let opacity: Opacity
     }
 
-    public struct Text: Sendable, Hashable {
+    /// A line of text.
+    public struct Text: Hashable {
         public let identity: Identity
         public let string: String
         public let font: Font
@@ -165,7 +194,7 @@ public struct Picture: Sendable {
         let scale: Scale
         let opacity: Opacity
 
-        static let scene = Space(origin: .zero, scale: .none, opacity: .solid)
+        static var scene: Self { Space(origin: .zero, scale: .none, opacity: .solid) }
 
         func point(_ local: Point) -> Point {
             Point(origin.x + scale.factor * local.x, origin.y + scale.factor * local.y)
@@ -204,12 +233,17 @@ public struct Picture: Sendable {
                             }))
                 ]
             case .text(let text):
-                return [
+                // Each line on its own, known by its place among the text's lines.
+                let (font, color) = (text.font.scaled(scale), value(text.color))
+                return text.lines.enumerated().map { place, line in
                     .text(
                         Text(
-                            identity: layer.identity, string: text.string, font: text.font.scaled(scale),
-                            color: value(text.color), center: center, size: size.scaled(scale), opacity: opacity))
-                ]
+                            identity: layer.identity.appending(.placed(kind: "line", place: place)),
+                            string: line.string, font: font, color: color,
+                            center: Point(
+                                corner.x + scale.factor * line.center.x, corner.y + scale.factor * line.center.y),
+                            size: line.size.scaled(scale), opacity: opacity))
+                }
             case .group(let layers):
                 return items(layers, at: moment, inputs, in: Space(origin: corner, scale: scale, opacity: opacity))
             case .run(let window, let layers):

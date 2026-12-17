@@ -5,19 +5,47 @@
     internal import Synchronization
 
     extension Measure {
-        /// Text as Core Text lays it out to draw it: the width of its line, kerning and ligatures included, and the
-        /// height of a line, ascent, descent and leading.
-        public static let coreText = Measure { text in
-            let font = text.font.coreText
-            let attributed = CFAttributedStringCreate(
-                nil, text.string as CFString, [kCTFontAttributeName: font] as CFDictionary)
-            let width =
-                attributed.map {
-                    CTLineGetTypographicBounds(CTLineCreateWithAttributedString($0), nil, nil, nil)
-                } ?? 0
-            return Size(
-                Distance(clamping: width),
-                Distance(clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)))
+        /// Text as Core Text lays it out to draw it: broken at each `\n`, and wrapped where Core Text's typesetter
+        /// breaks a line that would be wider than the width given. Each line is as wide as Core Text draws it, kerning
+        /// and ligatures included, without the spaces it broke at, and as high as a line of the font: ascent, descent
+        /// and leading.
+        public static var coreText: Measure {
+            Measure { string, font, width in
+                let font = font.coreText
+                let height = Distance(
+                    clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
+                return string.split(separator: "\n", omittingEmptySubsequences: false).flatMap { paragraph in
+                    lines(of: String(paragraph), in: font, width: width).map {
+                        Line($0.string, size: Size(Distance(clamping: $0.width), height))
+                    }
+                }
+            }
+        }
+
+        /// A paragraph's lines, as Core Text's typesetter breaks them to fit a width; one line when there's none.
+        private static func lines(of paragraph: String, in font: CTFont, width: Distance?) -> [(
+            string: String, width: Double
+        )] {
+            let units = Array(paragraph.utf16)
+            guard !units.isEmpty,
+                let attributed = CFAttributedStringCreate(
+                    nil, paragraph as CFString, [kCTFontAttributeName: font] as CFDictionary)
+            else { return [("", 0)] }
+            let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+            var lines: [(string: String, width: Double)] = []
+            var start = 0
+            while start < units.count {
+                let suggested = width.map { CTTypesetterSuggestLineBreak(typesetter, start, $0.points) } ?? units.count
+                // A word wider than the width still takes a line of its own.
+                let count = min(max(1, suggested), units.count - start)
+                let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
+                var string = String(decoding: units[start..<start + count], as: UTF16.self)
+                while string.last?.isWhitespace == true { string.removeLast() }
+                lines.append(
+                    (string, CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
+                start += count
+            }
+            return lines
         }
     }
 
@@ -36,7 +64,7 @@
             case .typeface(let typeface):
                 // A file Core Text can't read draws in the system typeface rather than not at all.
                 guard let graphics = Typefaces.graphicsFont(typeface) else {
-                    return Font(size: size, weight: weight).coreText
+                    return Font.system(size: size, weight: weight).coreText
                 }
                 let base = CTFontCreateWithGraphicsFont(graphics, size.points, nil, nil)
                 // A variable typeface draws the weight asked for; one that isn't keeps its own.
@@ -61,19 +89,26 @@
         }
     }
 
-    /// Core Text's own reading of each typeface's file, made once: SwiftUI asks for its font every frame. A shared box,
-    /// because the platform's font objects are what it holds.
+    /// Core Text's own reading of each typeface's file, made once for the whole process: SwiftUI asks for its font every
+    /// frame, and every renderer and layout draws with the same ones. Blink's one piece of shared state, behind a mutex.
     enum Typefaces {
-        private static let loaded = Mutex<[Typeface: CGFont]>([:])
+        /// What identifies a typeface, as the cache keeps it: only values that are safe to share.
+        private struct Key: Hashable {
+            let name: String
+            let bytes: [UInt8]
+        }
+
+        private static let loaded = Mutex<[Key: CGFont]>([:])
 
         /// The typeface as Core Text reads it; none when the file begins like a font but isn't one it can read.
         static func graphicsFont(_ typeface: Typeface) -> CGFont? {
-            loaded.withLock { fonts in
-                if let font = fonts[typeface] { return font }
-                guard let font = CGDataProvider(data: Data(typeface.bytes) as CFData).flatMap(CGFont.init) else {
+            let key = Key(name: typeface.name, bytes: typeface.bytes)
+            return loaded.withLock { fonts in
+                if let font = fonts[key] { return font }
+                guard let font = CGDataProvider(data: Data(key.bytes) as CFData).flatMap(CGFont.init) else {
                     return nil
                 }
-                fonts[typeface] = font
+                fonts[key] = font
                 return font
             }
         }

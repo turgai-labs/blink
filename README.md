@@ -5,7 +5,7 @@
 > [!WARNING]
 > Blink is at an early stage. Its API changes without notice between versions.
 
-A Blink scene says what's on screen and how it moves: text, boxes and rows, written as SwiftUI views are, whose
+A Blink scene says what's on screen and how it moves: text, boxes and stacks, written as SwiftUI views are, whose
 properties move along tracks from named cues. The same scene becomes a video, an SVG drawing that animates itself in a
 web page with no JavaScript, or a live SwiftUI view, frame for frame the same.
 
@@ -14,7 +14,7 @@ struct Chip: Element {
     let word: String
 
     var body: some Element {
-        Text(word, font: Font(size: 40, weight: .semibold))
+        Text(word).font(.system(size: 40, weight: .semibold))
             .padding(Insets(horizontal: 30, vertical: 14))
             .background(Box().radius(22).fill(Color(sRGB: 0x112530)))
     }
@@ -26,7 +26,7 @@ let scene = Scene(length: 4) {
     Box(size: Size(240, 240)).radius(120).fill(Color(sRGB: 0x2864e8))
         .at(Point(960, 680))
         .named("object")
-    Row(gap: 16) {
+    Stack(.horizontal, spacing: 16) {
         for word in ["Is", "it", "on", "time?"] {
             Chip(word: word)
                 .at(Track(Placement.inLayout).hold(until: flies).slowInOut(to: .place(of: "object"), over: 0.8))
@@ -53,19 +53,21 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 
 | Module | What it is | Platforms |
 | --- | --- | --- |
-| `Blink` | Elements (`Text`, `Box`, `Row`, `Group`, `Run`, and parts you make), tracks, curves and cues, scenes and scene groups | Any, Linux included |
+| `Blink` | Elements (`Text`, `Box`, `Stack`, `Group`, `Run`, and parts you make), tracks, curves and cues, scenes and scene groups | Any, Linux included |
 | `BlinkLayout` | A scene laid out once into a `Composition`: where every element is and how big, each value still a track; and its `Picture` at any moment | Any, Linux included |
 | `BlinkCoreText` | Text measured as Core Text lays it out, for the Apple renderers | Apple |
 | `BlinkVideo` | Core Animation drawn offscreen into Metal, encoded with AVFoundation: HEVC or ProRes, sRGB or Display P3 10-bit; stills, contact sheets and wedges | Apple |
 | `BlinkWeb` | SVG that animates itself with SVG's own animation; tracks become splines with the same curves, not samples; typefaces embedded | Any, Linux included |
 | `BlinkUI` | `SceneView`: the scene in SwiftUI, playing or held at a frame | Apple |
 
-- **Elements.** `Text` is a line of text, `Box` a rounded rectangle, filled or outlined, with an optional glow. `Row`
-  lines elements up, `Group` moves, scales and fades what it holds, and `Run` is a stretch of the scene with its own
-  time. A part is a struct whose `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes
-  before them, as SwiftUI's do: `.padding`, `.background`, `.at`, `.scale`, `.opacity`.
+- **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Box` is a rounded
+  rectangle, filled or outlined, with an optional glow. `Stack` lines elements up side by side, one under another, or
+  layered on top of each other, moving as one. `Group` groups elements with no layout of its own and gives each of
+  them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time. A part is a struct whose
+  `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes before them, as SwiftUI's do:
+  `.padding`, `.frame`, `.background`, `.font`, `.at`, `.scale`, `.opacity`.
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
-  scene, another element's place (`.place(of:)`), or a mix of them, so it can move from its place in a row to
+  scene, another element's place (`.place(of:)`), or a mix of them, so it can move from its place in a stack to
   somewhere else along a track.
 - **Values.** A property is a constant, a `Track`, a function of time (sampled where Swift can't run), or an input given
   with each frame, from a simulation or from events as they happen.
@@ -86,13 +88,13 @@ Blink is declarative: a scene says what is there and how it moves, and nothing e
 2. **Layout first, then time,** as Core Animation and Lottie work. A scene is laid out once into a composition: layers
    whose values are still tracks, in the scene's points. A picture is the composition at a moment. Layout doesn't
    change over time, so tracks stay tracks and the web can draw their curves exactly. The price: a box that grows
-   doesn't push its neighbours in a row.
+   doesn't push its neighbours in a stack.
 3. **Core knows nothing about rendering.** No drawing, no measuring, no platform. Renderers are interpreters of the
    composition, each drawing with its own engine; only the size of text comes from outside layout, from the engine that
    draws it.
 4. **Layout has one meaning everywhere,** so every renderer puts every element in the same place.
 5. **Identity is structural.** An element is known by its place in the scene, its kind and its place among its siblings
-   (`row-0 › Chip-2`), as a SwiftUI view is known by its place in its view's structure and a Mosaic piece by its kind
+   (`stack-0 › Chip-2`), as a SwiftUI view is known by its place in its view's structure and a Mosaic piece by its kind
    and place. A name is the exception, given only where something has to point at one element.
 6. **What renderers read is data.** A track is a chain of moves a renderer can inspect and translate exactly, as the
    web turns moves into SVG curves; a function of time is the escape hatch, and is sampled.

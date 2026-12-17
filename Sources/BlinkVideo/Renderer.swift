@@ -10,11 +10,10 @@
     internal import UniformTypeIdentifiers
 
     extension Video {
-        /// Makes videos and pictures of scenes: the imperative shell, where the GPU and files are. An actor on its own serial
-        /// queue, so the Core Animation, Metal and encoder objects it owns stay on one thread.
-        public actor Renderer {
-            private let queue = DispatchSerialQueue(label: "blink.video")
-            public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+        /// Makes videos and pictures of scenes: the imperative shell, where the GPU and files are. Nonisolated: it renders
+        /// in the isolation of whoever calls it, the main actor on Apple platforms unless a caller says otherwise, so a
+        /// scene never has to cross from one isolation to another to be rendered.
+        public struct Renderer {
             private let device: any MTLDevice
             private let commands: any MTLCommandQueue
 
@@ -30,7 +29,7 @@
             @discardableResult
             public func render(
                 _ scene: Blink.Scene, to url: URL, format: Format = .hevc, draft: Draft = .full,
-                inputs: @Sendable (Frame) -> Inputs = { _ in .none }
+                inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
             ) async throws -> Int {
                 let stage = try Stage(
                     scene: scene, scale: draft.scale, depth: format.depth, device: device, commands: commands)
@@ -79,7 +78,7 @@
             @discardableResult
             public func stills(
                 _ scene: Blink.Scene, at frames: [Frame], to directory: URL,
-                inputs: @Sendable (Frame) -> Inputs = { _ in .none }
+                inputs: (Frame) -> Inputs = { _ in .none }
             ) throws -> [URL] {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let stage = try Stage(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands)

@@ -1,6 +1,6 @@
 /// Where a run of random numbers starts. The same seed gives the same numbers every time, on every platform, so a
 /// scene with scattered things in it renders the same twice.
-public struct Seed: Sendable, Hashable {
+public struct Seed: Hashable {
     public let value: UInt64
 
     public init(_ value: UInt64) { self.value = value }
@@ -10,7 +10,7 @@ public struct Seed: Sendable, Hashable {
 }
 
 /// Random numbers from a seed, by SplitMix64: small, fast, and well studied.
-public struct SeededGenerator: RandomNumberGenerator, Sendable {
+public struct SeededGenerator: RandomNumberGenerator {
     private var state: UInt64
 
     init(state: UInt64) { self.state = state }

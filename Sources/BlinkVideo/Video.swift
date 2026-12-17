@@ -6,15 +6,15 @@
     /// What a video is made as: how it's encoded, and at what quality.
     public enum Video {
         /// How a video is encoded.
-        public struct Format: Sendable, Hashable {
-            public enum Codec: Sendable, Hashable {
+        public struct Format: Hashable {
+            public enum Codec: Hashable {
                 case hevc
                 /// ProRes, for editing; not on visionOS, which can't encode it.
                 @available(visionOS, unavailable) case proRes422
                 @available(visionOS, unavailable) case proRes4444
             }
 
-            public enum Depth: Sendable, Hashable {
+            public enum Depth: Hashable {
                 /// 8 bits a channel, sRGB: plays the same everywhere.
                 case sRGB8
                 /// 10 bits a channel, Display P3: more vivid colour and smoother gradients where the screen shows it.
@@ -26,16 +26,16 @@
 
             public init(_ codec: Codec, _ depth: Depth) { (self.codec, self.depth) = (codec, depth) }
 
-            public static let hevc = Format(.hevc, .sRGB8)
-            public static let hevcP3 = Format(.hevc, .displayP3TenBit)
-            @available(visionOS, unavailable) public static let proRes = Format(.proRes422, .displayP3TenBit)
+            public static var hevc: Self { Format(.hevc, .sRGB8) }
+            public static var hevcP3: Self { Format(.hevc, .displayP3TenBit) }
+            @available(visionOS, unavailable) public static var proRes: Self { Format(.proRes422, .displayP3TenBit) }
 
             /// The file a video in this format is written as.
             public var fileExtension: String { codec == .hevc ? "mp4" : "mov" }
         }
 
         /// A quicker, rougher render to check motion: smaller, and skipping frames.
-        public struct Draft: Sendable, Hashable {
+        public struct Draft: Hashable {
             public let scale: Double
             public let everyNthFrame: Int
 
@@ -48,8 +48,8 @@
                 (self.scale, self.everyNthFrame) = (scale, everyNthFrame)
             }
 
-            public static let full = Draft(always: 1, 1)
-            public static let quick = Draft(always: 0.5, 2)
+            public static var full: Self { Draft(always: 1, 1) }
+            public static var quick: Self { Draft(always: 0.5, 2) }
         }
 
         /// What went wrong making a video or a picture.

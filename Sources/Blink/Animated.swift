@@ -1,10 +1,10 @@
 /// What a property of an element is: a fixed value, a track, a function of time, or an input given with each frame.
-public enum Animated<Value: Interpolatable>: Sendable {
+public enum Animated<Value: Interpolatable> {
     case constant(Value)
     case track(Track<Value>)
     /// Any value at all for a moment measured from the start of what holds the element. Renderers that can't run Swift,
     /// such as the web, sample it.
-    case function(@Sendable (Moment) -> Value)
+    case function((Moment) -> Value)
     /// A value given with each frame: from a simulation, or from events as they happen.
     case input(InputKey<Value>)
 
@@ -18,7 +18,7 @@ public enum Animated<Value: Interpolatable>: Sendable {
     }
 
     /// The same course with every value transformed, as `Track.map` transforms a track's.
-    public func map<Other>(_ transform: @escaping @Sendable (Value) -> Other) -> Animated<Other> {
+    public func map<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
         switch self {
         case .constant(let value): .constant(transform(value))
         case .track(let track): .track(track.map(transform))
@@ -53,22 +53,22 @@ extension Placement: AnimatedConvertible { public var animated: Animated<Placeme
 extension Extent: AnimatedConvertible { public var animated: Animated<Extent> { .constant(self) } }
 
 /// The name of a value given with each frame, and what it is when none is given.
-public struct InputKey<Value: Interpolatable>: Sendable, Hashable {
+public struct InputKey<Value: Interpolatable>: Hashable {
     public let name: String
     public let fallback: Value
     /// How the value is read from what's given: as given, or transformed after.
-    private let read: @Sendable (Inputs) -> Value
+    private let read: (Inputs) -> Value
 
     public init(_ name: String, fallback: Value) {
         (self.name, self.fallback) = (name, fallback)
         read = { inputs in inputs.values[name] as? Value ?? fallback }
     }
-    private init(name: String, fallback: Value, read: @escaping @Sendable (Inputs) -> Value) {
+    private init(name: String, fallback: Value, read: @escaping (Inputs) -> Value) {
         (self.name, self.fallback, self.read) = (name, fallback, read)
     }
 
     /// The same input, its value transformed as it's read.
-    func map<Other>(_ transform: @escaping @Sendable (Value) -> Other) -> InputKey<Other> {
+    func map<Other>(_ transform: @escaping (Value) -> Other) -> InputKey<Other> {
         let read = read
         return InputKey<Other>(name: name, fallback: transform(fallback), read: { transform(read($0)) })
     }
@@ -78,10 +78,10 @@ public struct InputKey<Value: Interpolatable>: Sendable, Hashable {
 }
 
 /// The values given for one frame, each under its key.
-public struct Inputs: Sendable {
-    fileprivate let values: [String: any Sendable]
+public struct Inputs {
+    fileprivate let values: [String: Any]
 
-    public static let none = Inputs(values: [:])
+    public static var none: Inputs { Inputs(values: [:]) }
 
     public subscript<Value>(key: InputKey<Value>) -> Value { key.value(in: self) }
     /// These inputs with one value given.

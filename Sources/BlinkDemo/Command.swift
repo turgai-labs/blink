@@ -25,7 +25,7 @@
         case draft
 
         static let out = URL(filePath: "out", directoryHint: .isDirectory)
-        static let checkFrames = [60, 162, 210, 288, 342]
+        static let checkFrames = [60, 162, 210, 288, 342, 450]
 
         static func run(_ arguments: [String]) async throws {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
@@ -58,8 +58,8 @@
             case .compare:
                 let scene = Demo(label: "Core Animation", typeface: typeface).scene
                 let frames = Self.checkFrames.map { scene.frames[$0] }
-                try await renderer.stills(scene, at: frames, to: Self.out.appending(path: "video"))
-                try await Self.swiftUIStills(
+                try renderer.stills(scene, at: frames, to: Self.out.appending(path: "video"))
+                try Self.swiftUIStills(
                     Demo(label: "SwiftUI", typeface: typeface).scene, at: frames, to: Self.out.appending(path: "ui"))
                 print("stills of frames \(Self.checkFrames) in out/video and out/ui; out/demo.html for the web")
             case .draft:
@@ -70,10 +70,10 @@
                 print("\(url.lastPathComponent): \(frames) frames in \(ContinuousClock.now - started)")
             case .sheets:
                 let scene = Demo(label: "Core Animation", typeface: typeface).scene
-                try await renderer.sheet(
+                try renderer.sheet(
                     scene, frames: stride(from: 0, to: scene.frames.count, by: 30).map { scene.frames[$0] }, columns: 4,
                     to: Self.out.appending(path: "sheet.png"))
-                try await renderer.wedge(
+                try renderer.wedge(
                     [10, 22, 40].map { Demo(label: "glow \(Int($0.points))", typeface: typeface, glow: $0).scene },
                     at: scene.frames[288],
                     columns: 3,
@@ -83,7 +83,6 @@
         }
 
         /// SwiftUI's own drawing of chosen frames, as PNG pictures.
-        @MainActor
         static func swiftUIStills(_ scene: Blink.Scene, at frames: [Frame], to directory: URL) throws {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for frame in frames {
