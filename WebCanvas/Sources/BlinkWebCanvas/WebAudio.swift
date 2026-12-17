@@ -53,3 +53,7 @@ import JavaScriptKit
 
 @JSFunction(jsName: "requestAnimationFrame", from: .global)
 func requestAnimationFrame(_ draw: JSTypedClosure<(Double) -> Void>) throws(JSException) -> Double
+
+/// Takes back a call asked for with `requestAnimationFrame`, by the number that gave.
+@JSFunction(jsName: "cancelAnimationFrame", from: .global)
+func cancelAnimationFrame(_ request: Double) throws(JSException)

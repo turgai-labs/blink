@@ -58,6 +58,7 @@ public import JavaScriptKit
     @JSFunction func getContext(_ kind: String, _ options: CanvasContextOptions) throws(JSException) -> CanvasContext
     @JSSetter func setWidth(_ value: Double) throws(JSException)
     @JSSetter func setHeight(_ value: Double) throws(JSException)
+    @JSFunction func setAttribute(_ name: String, _ value: String) throws(JSException)
 }
 
 /// How a canvas keeps its colours.

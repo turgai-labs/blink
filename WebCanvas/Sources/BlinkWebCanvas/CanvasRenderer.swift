@@ -20,8 +20,13 @@ public final class CanvasRenderer {
     private var drewEveryFrame = true
 
     /// A renderer for the page's canvas of this id, keeping colours in Display P3 as Blink's are.
-    public init(canvas id: String) throws(JSException) {
-        context = try pageDocument.getElementById(id).getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))
+    public convenience init(canvas id: String) throws(JSException) {
+        try self.init(try pageDocument.getElementById(id))
+    }
+
+    /// A renderer for a canvas, keeping colours in Display P3 as Blink's are.
+    init(_ canvas: CanvasElement) throws(JSException) {
+        context = try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))
         // What waits for the page, a fetch for one, runs on the page's own loop.
         JavaScriptEventLoop.installGlobalExecutor()
     }

@@ -18,12 +18,27 @@ public final class CanvasPlayer {
     private var paused: Moment? = .start
     private var anchor: (moment: Moment, time: Double, clock: Clock) = (.start, 0, .page)
     private var frame: JSTypedClosure<(Double) -> Void>?
+    /// The page's number for the call it's been asked to make before it next draws.
+    private var request: Double?
     /// The moment last drawn while playing.
     private var last = Moment.start
 
     /// A player for a composition, on the page's canvas of this id, paused at its start.
     public init(_ composition: Composition, canvas: String) throws(JSException) {
         (self.composition, renderer) = (composition, try CanvasRenderer(canvas: canvas))
+    }
+
+    /// A player for a composition on a canvas, paused at its start.
+    init(_ composition: Composition, on canvas: CanvasElement) throws(JSException) {
+        (self.composition, renderer) = (composition, try CanvasRenderer(canvas))
+    }
+
+    /// Stops for good: its sound ends, and it draws no more.
+    func close() throws(JSException) {
+        try pause()
+        if let request { try cancelAnimationFrame(request) }
+        frame?.release()
+        (frame, request) = (nil, nil)
     }
 
     /// Loads the scene's files and decodes its sound: the page waits for it, then the scene's start is drawn.
@@ -44,7 +59,7 @@ public final class CanvasPlayer {
             }
         }
         self.frame = frame
-        _ = try requestAnimationFrame(frame)
+        request = try requestAnimationFrame(frame)
     }
 
     public var isPlaying: Bool { paused == nil }
@@ -106,7 +121,7 @@ public final class CanvasPlayer {
     /// Before each time the page draws: the moment showing is drawn while it plays, and sound started when the
     /// page has just let it play, or the scene has gone round to its start.
     private func tick() throws(JSException) {
-        if let frame { _ = try requestAnimationFrame(frame) }
+        if let frame { request = try requestAnimationFrame(frame) }
         guard paused == nil else { return }
         let showing = try moment
         // A moment before the last one drawn: the scene went round to its start, and its sound starts again.

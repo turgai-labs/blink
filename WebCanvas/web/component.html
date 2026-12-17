@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blink scenes as a tag</title>
+<style>
+  a { color: #79a7ff; }
+  body { font: 15px/1.5 system-ui, sans-serif; background: #09151e; color: #eef4f3; margin: 24px; }
+  main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; max-width: 1200px; }
+  blink-scene { display: block; border-radius: 8px; overflow: hidden; }
+  code { background: #112530; padding: 2px 6px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Blink scenes as a tag</h1>
+<p>Each is one element: <code>&lt;blink-scene scene="showcase"&gt;</code>. Click anywhere for the last one's sound. <a href="index.html">The player with controls</a></p>
+<main>
+  <blink-scene scene="line-following"></blink-scene>
+  <blink-scene scene="showcase"></blink-scene>
+  <blink-scene scene="clip"></blink-scene>
+  <blink-scene scene="sound"></blink-scene>
+</main>
+<script type="module">
+import { load } from "./blink.js";
+// The tag is defined once Blink has loaded; the elements already in the page start then.
+(await load()).defineSceneElements();
+document.body.dataset.ready = "yes";
+</script>
+</body>
+</html>

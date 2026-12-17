@@ -53,7 +53,7 @@
         }
 
         /// What went wrong making a video or a picture.
-        public enum Failure: Error, Sendable, CustomStringConvertible {
+        public enum Failure: Error, CustomStringConvertible {
             case noGPU
             case noTexture
             case writer(String)
