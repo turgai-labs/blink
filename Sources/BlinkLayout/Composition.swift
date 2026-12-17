@@ -28,7 +28,7 @@ public struct Rect: Hashable {
 
     /// The point a fraction across and down it.
     public func point(at anchor: Anchor) -> Point {
-        Point(origin.x + anchor.x * size.width.points, origin.y + anchor.y * size.height.points)
+        Point(x: origin.x + anchor.x * size.width.points, y: origin.y + anchor.y * size.height.points)
     }
 }
 
@@ -53,7 +53,7 @@ public struct Composition {
         let placed = Self.stacked(
             scene.nodes, in: scene.size, under: .scene, in: nil, startTime: .start, font: .system(size: 17), measure,
             &tree)
-        layers = placed.map { $0.positioned { tree.position(of: $0) } }
+        layers = placed.map { $0.positioned(in: &tree) }
     }
 
     /// The scene at a frame, ready to draw.
@@ -86,6 +86,7 @@ public struct Layer {
     public enum Content {
         case box(Box)
         case text(Text)
+        case line(Line)
         case group([Layer])
         /// Layers showing for a stretch of time, their tracks on its time.
         case run(Run.Window, [Layer])
@@ -123,14 +124,14 @@ extension Size {
     /// The room left inside some insets; none when they take all of it.
     func inset(_ insets: Insets) -> Size {
         Size(
-            Distance(clamping: width.points - insets.width.points),
-            Distance(clamping: height.points - insets.height.points))
+            width: Distance(clamping: width.points - insets.width.points),
+            height: Distance(clamping: height.points - insets.height.points))
     }
 
     func padded(_ insets: Insets) -> Size {
         Size(
-            Distance(clamping: width.points + insets.width.points),
-            Distance(clamping: height.points + insets.height.points))
+            width: Distance(clamping: width.points + insets.width.points),
+            height: Distance(clamping: height.points + insets.height.points))
     }
 }
 
@@ -142,14 +143,16 @@ public struct Picture {
     public let background: Color
     public let items: [Item]
 
-    public enum Item: Hashable {
+    public enum Item {
         case box(Box)
         case text(Text)
+        case line(Line)
 
         public var identity: Identity {
             switch self {
             case .box(let box): box.identity
             case .text(let text): text.identity
+            case .line(let line): line.identity
             }
         }
     }
@@ -176,6 +179,16 @@ public struct Picture {
         public let opacity: Opacity
     }
 
+    /// A line, its path where it is in the scene.
+    public struct Line {
+        public let identity: Identity
+        public let drawing: Layer.Drawing
+        public let color: Color
+        public let width: Distance
+        public let cap: Blink.Line.Cap
+        public let opacity: Opacity
+    }
+
     /// A line of text.
     public struct Text: Hashable {
         public let identity: Identity
@@ -197,7 +210,7 @@ public struct Picture {
         static var scene: Self { Space(origin: .zero, scale: .none, opacity: .solid) }
 
         func point(_ local: Point) -> Point {
-            Point(origin.x + scale.factor * local.x, origin.y + scale.factor * local.y)
+            Point(x: origin.x + scale.factor * local.x, y: origin.y + scale.factor * local.y)
         }
     }
 
@@ -208,10 +221,10 @@ public struct Picture {
             let scale = space.scale * value(layer.scale)
             let at = space.point(value(layer.position))
             let corner = Point(
-                at.x - scale.factor * layer.anchor.x * size.width.points,
-                at.y - scale.factor * layer.anchor.y * size.height.points)
+                x: at.x - scale.factor * layer.anchor.x * size.width.points,
+                y: at.y - scale.factor * layer.anchor.y * size.height.points)
             let center = Point(
-                corner.x + scale.factor * size.width.points / 2, corner.y + scale.factor * size.height.points / 2)
+                x: corner.x + scale.factor * size.width.points / 2, y: corner.y + scale.factor * size.height.points / 2)
             let opacity = space.opacity * value(layer.opacity)
             switch layer.content {
             case .box(let box):
@@ -241,9 +254,19 @@ public struct Picture {
                             identity: layer.identity.appending(.placed(kind: "line", place: place)),
                             string: line.string, font: font, color: color,
                             center: Point(
-                                corner.x + scale.factor * line.center.x, corner.y + scale.factor * line.center.y),
+                                x: corner.x + scale.factor * line.center.x, y: corner.y + scale.factor * line.center.y),
                             size: line.size.scaled(scale), opacity: opacity))
                 }
+            case .line(let line):
+                let space = Space(origin: corner, scale: scale, opacity: opacity)
+                return [
+                    .line(
+                        Line(
+                            identity: layer.identity,
+                            drawing: line.drawing(at: moment, inputs, scale: scale.factor, place: space.point),
+                            color: value(line.color), width: value(line.width).scaled(scale), cap: line.cap,
+                            opacity: opacity))
+                ]
             case .group(let layers):
                 return items(layers, at: moment, inputs, in: Space(origin: corner, scale: scale, opacity: opacity))
             case .run(let window, let layers):

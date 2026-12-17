@@ -25,7 +25,7 @@
         case draft
 
         static let out = URL(filePath: "out", directoryHint: .isDirectory)
-        static let checkFrames = [60, 162, 210, 288, 342, 450]
+        static let checkFrames = [60, 162, 210, 288, 342, 400, 450]
 
         static func run(_ arguments: [String]) async throws {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)

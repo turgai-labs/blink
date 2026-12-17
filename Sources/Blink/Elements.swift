@@ -40,6 +40,7 @@ public struct Node: Element {
     public enum Content {
         case box(Box)
         case text(Text)
+        case line(Line)
         /// Elements in a space of their own, moving together.
         case group([Node])
         /// Elements one after another, one under another or side by side.
@@ -86,6 +87,7 @@ public struct Node: Element {
     var kind: String {
         switch content {
         case .box: "box"
+        case .line: "line"
         case .text: "text"
         case .group: "group"
         case .stack: "stack"

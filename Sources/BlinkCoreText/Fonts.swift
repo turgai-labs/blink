@@ -16,7 +16,7 @@
                     clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
                 return string.split(separator: "\n", omittingEmptySubsequences: false).flatMap { paragraph in
                     lines(of: String(paragraph), in: font, width: width).map {
-                        Line($0.string, size: Size(Distance(clamping: $0.width), height))
+                        Line($0.string, size: Size(width: Distance(clamping: $0.width), height: height))
                     }
                 }
             }

@@ -49,7 +49,8 @@
                     .background(
                         Box()
                             .size(
-                                Track(Extent.natural).hold(until: flies).slowInOut(to: Extent(Size(16, 16)), over: 0.4)
+                                Track(Extent.natural).hold(until: flies).slowInOut(
+                                    to: Extent(Size(width: 16, height: 16)), over: 0.4)
                             )
                             .radius(Track<Distance>(22).hold(until: flies).slowInOut(to: 8, over: 0.4))
                             .fill(Track(surface).hold(until: flies).slowInOut(to: ink, over: 0.4)))
@@ -74,8 +75,10 @@
             return Blink.Scene(length: 6, background: Self.ground) {
                 Box()
                     .size(
-                        Track(Size.zero).hold(for: 0.6).spring(to: Size(240, 240), over: 0.7, bounce: 0.35)
-                            .hold(until: card).slowInOut(to: Size(560, 200), over: 0.8)
+                        Track(Size.zero).hold(for: 0.6).spring(
+                            to: Size(width: 240, height: 240), over: 0.7, bounce: 0.35
+                        )
+                        .hold(until: card).slowInOut(to: Size(width: 560, height: 200), over: 0.8)
                     )
                     .radius(
                         Track<Distance>(0).hold(for: 0.6).spring(to: 120, over: 0.7, bounce: 0.35).hold(until: card)
@@ -83,7 +86,7 @@
                     )
                     .fill(Self.blue)
                     .glow(Self.light, radius: glow, opacity: 0.8)
-                    .at(Point(960, 680))
+                    .at(Point(x: 960, y: 680))
                     .named("object")
 
                 Stack(.horizontal, spacing: 16) {
@@ -105,23 +108,23 @@
                     }
                 }
                 .font(.custom(typeface, size: 40).weight(.semibold))
-                .at(Point(960, 300))
+                .at(Point(x: 960, y: 300))
 
                 Text("Train 17:02").font(.custom(typeface, size: 44).weight(.semibold))
                     .color(Self.ink)
                     .opacity(Track<Opacity>(0).hold(for: 3.8).slowInOut(to: 1, over: 0.6))
-                    .at(Point(960, 652))
+                    .at(Point(x: 960, y: 652))
                 Text("12 min late").font(.custom(typeface, size: 34).weight(.medium))
                     .color(Self.yellow)
                     .opacity(Track<Opacity>(0).hold(for: 3.9).slowInOut(to: 1, over: 0.6))
-                    .at(Point(960, 716))
+                    .at(Point(x: 960, y: 716))
                 Text("Tokens go in. An object comes out.").font(.custom(typeface, size: 42).weight(.medium))
                     .color(Self.ink)
                     .opacity(Track<Opacity>(0).hold(for: 0.2).slowInOut(to: 1, over: 0.4))
-                    .at(Point(960, 960))
+                    .at(Point(x: 960, y: 960))
                 Text("Demo · \(label)").font(.custom(typeface, size: 28).weight(.semibold))
                     .color(Self.muted)
-                    .at(Point(80, 80), anchor: .leading)
+                    .at(Point(x: 80, y: 80), anchor: .leading)
             }
         }
 
@@ -130,17 +133,37 @@
             Blink.Scene(length: 3, background: Self.ground) {
                 Text("One scene, every output.").font(.custom(typeface, size: 56).weight(.semibold))
                     .color(Self.ink)
-                    .at(Point(960, 440))
+                    .at(Point(x: 960, y: 420))
+                    .named("title")
+                // Drawn on under the title: points that hold still and no arrowheads, so exact on the web too.
+                Line(
+                    from: .place(of: "title", at: .bottomLeading) + .offset(y: 10),
+                    to: .place(of: "title", at: .bottomTrailing) + .offset(y: 10)
+                )
+                .stroke(Self.blue, width: 4)
+                .trim(to: Track(0).hold(for: 0.5).slowInOut(to: 1, over: 0.7))
                 Stack(.horizontal, spacing: 24) {
                     for name in ["Video", "Web", "SwiftUI"] {
                         Text(name)
                             .color(Self.ink)
                             .padding(Insets(horizontal: 30, vertical: 14))
                             .background(Box().radius(22).fill(Self.blue))
+                            .named(name)
                     }
                 }
                 .font(.custom(typeface, size: 40).weight(.semibold))
-                .at(Point(960, 600))
+                .at(Point(x: 960, y: 640))
+                // An arrow from the title to each output, drawn on one after another.
+                for (index, name) in ["Video", "Web", "SwiftUI"].enumerated() {
+                    Line(from: .place(of: "title", at: .bottom), to: .place(of: name, at: .top))
+                        .stroke(Self.light, width: 3)
+                        .inset(start: 24, end: 8)
+                        .trim(
+                            to: Track(0).hold(for: Length(seconds: 0.9 + 0.2 * Double(index)) ?? .zero).slowInOut(
+                                to: 1, over: 0.5)
+                        )
+                        .arrow(at: .end, size: 14)
+                }
                 Text(
                     "Written once in Swift and laid out once, then drawn the same as a video, on the web and in SwiftUI."
                 ).font(.custom(typeface, size: 34).weight(.medium))
@@ -148,10 +171,10 @@
                     .multilineTextAlignment(.center)
                     .lineSpacing(6)
                     .frame(width: 760)
-                    .at(Point(960, 780))
+                    .at(Point(x: 960, y: 830))
                 Text("Demo · \(label)").font(.custom(typeface, size: 28).weight(.semibold))
                     .color(Self.muted)
-                    .at(Point(80, 80), anchor: .leading)
+                    .at(Point(x: 80, y: 80), anchor: .leading)
             }
         }
     }

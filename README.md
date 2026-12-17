@@ -23,8 +23,8 @@ struct Chip: Element {
 let flies = Cue("flies", at: 1.6)
 
 let scene = Scene(length: 4) {
-    Box(size: Size(240, 240)).radius(120).fill(Color(sRGB: 0x2864e8))
-        .at(Point(960, 680))
+    Box(size: Size(width: 240, height: 240)).radius(120).fill(Color(sRGB: 0x2864e8))
+        .at(Point(x: 960, y: 680))
         .named("object")
     Stack(.horizontal, spacing: 16) {
         for word in ["Is", "it", "on", "time?"] {
@@ -32,7 +32,7 @@ let scene = Scene(length: 4) {
                 .at(Track(Placement.inLayout).hold(until: flies).slowInOut(to: .place(of: "object"), over: 0.8))
         }
     }
-    .at(Point(960, 300))
+    .at(Point(x: 960, y: 300))
 }
 
 try await Video.Renderer().render(scene, to: URL(filePath: "words.mp4"), format: .hevcP3)  // BlinkVideo
@@ -69,6 +69,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
   scene, another element's place (`.place(of:)`), or a mix of them, so it can move from its place in a stack to
   somewhere else along a track.
+- **Lines.** `Line(from:to:)`, bent `through:` a point, or through `points:`, each a placement, so a line runs from
+  one element to another (`.place(of: "agent", at: .trailing)`) and follows them as they move. `.stroke`, `.inset`,
+  `.radius`, `.trim(from:to:)` to draw it on, as After Effects' Trim Paths and SwiftUI's `trim`, and `.arrow(at:)`.
 - **Values.** A property is a constant, a `Track`, a function of time (sampled where Swift can't run), or an input given
   with each frame, from a simulation or from events as they happen.
 - **Tracks and cues.** A track is where a value starts, then moves: `hold`, `linear`, `slowIn`, `slowOut`, `slowInOut`,

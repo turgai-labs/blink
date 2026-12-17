@@ -11,7 +11,7 @@ extension Double: Interpolatable {
 }
 extension Point: Interpolatable {
     public static func interpolate(_ from: Point, _ to: Point, _ progress: Double) -> Point {
-        Point(.interpolate(from.x, to.x, progress), .interpolate(from.y, to.y, progress))
+        Point(x: .interpolate(from.x, to.x, progress), y: .interpolate(from.y, to.y, progress))
     }
 }
 extension Distance: Interpolatable {
@@ -21,7 +21,8 @@ extension Distance: Interpolatable {
 }
 extension Size: Interpolatable {
     public static func interpolate(_ from: Size, _ to: Size, _ progress: Double) -> Size {
-        Size(.interpolate(from.width, to.width, progress), .interpolate(from.height, to.height, progress))
+        Size(
+            width: .interpolate(from.width, to.width, progress), height: .interpolate(from.height, to.height, progress))
     }
 }
 extension Scale: Interpolatable {

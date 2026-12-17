@@ -10,8 +10,8 @@ extension Composition {
             let frame = frame(node, offered: room, font: font, measure)
             let slot = Rect(
                 origin: Point(
-                    (room.width.points - frame.width.points) * alignment.x,
-                    (room.height.points - frame.height.points) * alignment.y),
+                    x: (room.width.points - frame.width.points) * alignment.x,
+                    y: (room.height.points - frame.height.points) * alignment.y),
                 size: frame)
             return layer(
                 node, prefix.appending(node.step(at: place)), slot: slot, room: room, in: parent, startTime: startTime,
@@ -36,10 +36,11 @@ extension Composition {
                 nodes, in: size, alignment: alignment, under: prefix, in: parent, startTime: startTime, font: font,
                 measure, &tree)
         case .horizontal(let alignment):
-            corner = { frame, along in Point(along, alignment.share * (size.height.points - frame.height.points)) }
+            corner = { frame, along in Point(x: along, y: alignment.share * (size.height.points - frame.height.points))
+            }
             length = { $0.width.points }
         case .vertical(let alignment):
-            corner = { frame, along in Point(alignment.share * (size.width.points - frame.width.points), along) }
+            corner = { frame, along in Point(x: alignment.share * (size.width.points - frame.width.points), y: along) }
             length = { $0.height.points }
         }
         var along = 0.0
@@ -68,6 +69,7 @@ extension Composition {
         let (content, natural): (Layer.Content, Animated<Size>) =
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.map { $0.size(filling: inner) })
+            case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
             case .text(let text):
                 (.text(lines(text, offered: inner, font: text.font ?? font, measure).text), .constant(start))
             case .group(let nodes), .part(_, let nodes):
@@ -106,8 +108,11 @@ extension Composition {
             }
         let padding = node.padding
         let frame = wrapped ? natural.map { $0.padded(padding) } : natural
+        // A line takes no room: its own space is its parent's, from its origin, unless it's moved.
+        let isLine = if case .line = node.content { true } else { false }
         tree.add(
-            identity, in: parent, slot: slot.point(at: node.anchor), placement: node.placement, anchor: node.anchor,
+            identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: node.placement,
+            anchor: node.anchor,
             size: frame, scale: node.scale, startTime: startTime, named: node.name)
         guard wrapped else {
             return Layer(
@@ -116,7 +121,7 @@ extension Composition {
         }
 
         let middle = natural.map {
-            Point(padding.leading.points + $0.width.points / 2, padding.top.points + $0.height.points / 2)
+            Point(x: padding.leading.points + $0.width.points / 2, y: padding.top.points + $0.height.points / 2)
         }
         tree.add(
             inside, in: identity, slot: .zero, placement: middle.map { Placement($0) }, anchor: .center, size: natural,
@@ -129,7 +134,8 @@ extension Composition {
             let size = filling(box.size, frame)
             tree.add(
                 behind, in: identity, slot: .zero,
-                placement: frame.map { Placement(Point($0.width.points / 2, $0.height.points / 2)) }, anchor: .center,
+                placement: frame.map { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
+                anchor: .center,
                 size: size, scale: 1, startTime: startTime, named: nil)
             return Layer(
                 identity: behind, content: .box(Layer.Box(box)), position: .constant(.zero), anchor: .center,
@@ -145,29 +151,35 @@ extension Composition {
         let font = node.font(around: around)
         switch node.content {
         case .box(let box): return box.size.value(at: .start, .none).size(filling: room)
+        case .line: return .zero
         case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             return Size(
-                Distance(clamping: frames.map(\.width.points).max() ?? 0),
-                Distance(clamping: frames.map(\.height.points).max() ?? 0))
+                width: Distance(clamping: frames.map(\.width.points).max() ?? 0),
+                height: Distance(clamping: frames.map(\.height.points).max() ?? 0))
         case .frame(let width, let height, _, let nodes):
             // A frame offers what it holds its own width and height, where it has them.
-            let frames = nodes.map { frame($0, offered: Size(width ?? .zero, height ?? .zero), font: font, measure) }
+            let frames = nodes.map {
+                frame($0, offered: Size(width: width ?? .zero, height: height ?? .zero), font: font, measure)
+            }
             return Size(
-                width ?? Distance(clamping: frames.map(\.width.points).max() ?? 0),
-                height ?? Distance(clamping: frames.map(\.height.points).max() ?? 0))
+                width: width ?? Distance(clamping: frames.map(\.width.points).max() ?? 0),
+                height: height ?? Distance(clamping: frames.map(\.height.points).max() ?? 0))
         case .stack(let direction, let spacing, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             let spaces = spacing.points * Double(max(0, frames.count - 1))
             let (widths, heights) = (frames.map(\.width.points), frames.map(\.height.points))
             switch direction {
             case .layered:
-                return Size(Distance(clamping: widths.max() ?? 0), Distance(clamping: heights.max() ?? 0))
+                return Size(
+                    width: Distance(clamping: widths.max() ?? 0), height: Distance(clamping: heights.max() ?? 0))
             case .vertical:
-                return Size(Distance(clamping: widths.max() ?? 0), Distance(clamping: heights.reduce(spaces, +)))
+                return Size(
+                    width: Distance(clamping: widths.max() ?? 0), height: Distance(clamping: heights.reduce(spaces, +)))
             case .horizontal:
-                return Size(Distance(clamping: widths.reduce(spaces, +)), Distance(clamping: heights.max() ?? 0))
+                return Size(
+                    width: Distance(clamping: widths.reduce(spaces, +)), height: Distance(clamping: heights.max() ?? 0))
             }
         }
     }
@@ -193,12 +205,12 @@ extension Composition {
                 case .trailing: width - lineWidth / 2
                 }
             defer { top += height + text.lineSpacing.points }
-            return Layer.Text.Line(string: line.string, center: Point(x, top + height / 2), size: line.size)
+            return Layer.Text.Line(string: line.string, center: Point(x: x, y: top + height / 2), size: line.size)
         }
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (
             Layer.Text(string: text.string, font: font, color: text.color, lines: lines),
-            Size(Distance(clamping: width), Distance(clamping: height))
+            Size(width: Distance(clamping: width), height: Distance(clamping: height))
         )
     }
 
@@ -245,16 +257,17 @@ extension Node {
 }
 
 extension Layer {
-    /// The layer, and every layer inside it, at the position worked out for it.
-    func positioned(_ position: (Identity) -> Animated<Point>) -> Layer {
+    /// The layer, and every layer inside it, where the layer tree worked out they are, a line's points too.
+    func positioned(in tree: inout LayerTree) -> Layer {
         let content: Content =
             switch self.content {
-            case .group(let layers): .group(layers.map { $0.positioned(position) })
-            case .run(let window, let layers): .run(window, layers.map { $0.positioned(position) })
+            case .group(let layers): .group(layers.map { $0.positioned(in: &tree) })
+            case .run(let window, let layers): .run(window, layers.map { $0.positioned(in: &tree) })
+            case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
             case .box, .text: self.content
             }
         return Layer(
-            identity: identity, content: content, position: position(identity), anchor: anchor, size: size,
+            identity: identity, content: content, position: tree.position(of: identity), anchor: anchor, size: size,
             scale: scale, opacity: opacity)
     }
 }

@@ -59,10 +59,23 @@ struct LayerTree {
         return position
     }
 
+    /// A placement worked out in the space of what holds a layer, over the layer's own time: what a line's points are.
+    mutating func resolve(_ placement: Placement, for identity: Identity) -> Animated<Point> {
+        guard let startTime = startTimes[identity] else { preconditionFailure("\(identity) wasn't placed") }
+        let parent = parents[identity]
+        let points = Dictionary(
+            uniqueKeysWithValues: placement.weights.keys.map { ($0, point(of: $0, slot: .zero, in: parent)) })
+        let still = points.compactMapValues(\.constant)
+        if still.count == points.count { return .constant(Self.sum(placement, still)) }
+        return .function { moment in
+            Self.sum(placement, points.mapValues { $0.value(at: moment + startTime.sinceStart, .none) })
+        }
+    }
+
     private static func sum(_ placement: Placement, _ points: [Placement.Reference: Point]) -> Point {
         placement.weights.reduce(Point.zero) { sum, term in
             let point = points[term.key] ?? .zero
-            return Point(sum.x + term.value * point.x, sum.y + term.value * point.y)
+            return Point(x: sum.x + term.value * point.x, y: sum.y + term.value * point.y)
         }
     }
 
@@ -73,11 +86,37 @@ struct LayerTree {
         case .slot: return .constant(slot)
         case .point(let point): return .constant(point)
         case .scene(let point): return convert(.constant(point), from: nil, to: parent)
-        case .place(let name):
-            guard let other = names[name], let startTime = startTimes[other] else {
-                preconditionFailure("no element is named \"\(name)\"")
+        case .place(let name, let at):
+            guard let other = names[name], let startTime = startTimes[other], let anchor = anchors[other],
+                let size = sizes[other]?.onSceneTime(from: startTime),
+                let scale = scales[other]?.onSceneTime(from: startTime)
+            else { preconditionFailure("no element is named \"\(name)\"") }
+            let position = position(of: other).onSceneTime(from: startTime)
+            // Its position is its own anchor's point; another point of its frame is found from its frame.
+            let point: Animated<Point>
+            if let at {
+                point = Self.framePoint(at, position: position, anchor: anchor, size: size, scale: scale)
+            } else {
+                point = position
             }
-            return convert(position(of: other).onSceneTime(from: startTime), from: parents[other], to: parent)
+            return convert(point, from: parents[other], to: parent)
+        }
+    }
+
+    /// A point of a frame, from where its anchor is, how big it is and how much it's scaled.
+    private static func framePoint(
+        _ point: Anchor, position: Animated<Point>, anchor: Anchor, size: Animated<Size>, scale: Animated<Scale>
+    ) -> Animated<Point> {
+        func at(_ position: Point, _ size: Size, _ scale: Scale) -> Point {
+            Point(
+                x: position.x + scale.factor * (point.x - anchor.x) * size.width.points,
+                y: position.y + scale.factor * (point.y - anchor.y) * size.height.points)
+        }
+        if let position = position.constant, let size = size.constant, let scale = scale.constant {
+            return .constant(at(position, size, scale))
+        }
+        return .function { moment in
+            at(position.value(at: moment, .none), size.value(at: moment, .none), scale.value(at: moment, .none))
         }
     }
 
@@ -135,15 +174,15 @@ struct Transform {
 
     init(position: Point, anchor: Anchor, size: Size, scale: Scale) {
         corner = Point(
-            position.x - scale.factor * anchor.x * size.width.points,
-            position.y - scale.factor * anchor.y * size.height.points)
+            x: position.x - scale.factor * anchor.x * size.width.points,
+            y: position.y - scale.factor * anchor.y * size.height.points)
         self.scale = scale.factor
     }
 
-    func apply(to point: Point) -> Point { Point(corner.x + scale * point.x, corner.y + scale * point.y) }
+    func apply(to point: Point) -> Point { Point(x: corner.x + scale * point.x, y: corner.y + scale * point.y) }
     /// A space scaled to nothing has no inside: every point in it is its corner.
     func inverse(of point: Point) -> Point {
-        scale > 0 ? Point((point.x - corner.x) / scale, (point.y - corner.y) / scale) : .zero
+        scale > 0 ? Point(x: (point.x - corner.x) / scale, y: (point.y - corner.y) / scale) : .zero
     }
 }
 

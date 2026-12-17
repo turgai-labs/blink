@@ -54,10 +54,10 @@ public struct SceneGroup {
         func shift(_ edge: Edge?) -> Point {
             switch edge {
             case .none: .zero
-            case .leading: Point(-size.width.points, 0)
-            case .trailing: Point(size.width.points, 0)
-            case .top: Point(0, -size.height.points)
-            case .bottom: Point(0, size.height.points)
+            case .leading: Point(x: -size.width.points, y: 0)
+            case .trailing: Point(x: size.width.points, y: 0)
+            case .top: Point(x: 0, y: -size.height.points)
+            case .bottom: Point(x: 0, y: size.height.points)
             }
         }
         let shifted = course(Point.zero, insertion: { shift($0.insertionEdge) }, removal: { shift($0.removalEdge) })

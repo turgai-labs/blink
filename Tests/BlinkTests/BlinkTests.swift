@@ -23,10 +23,10 @@ struct TrackTests {
     }
 
     @Test func aBentMoveGoesThroughTheMiddleOfItsCurve() {
-        let arc = Track(Point(0, 0)).move(to: Point(100, 0), through: Point(50, 100), over: 1)
+        let arc = Track(Point(x: 0, y: 0)).move(to: Point(x: 100, y: 0), through: Point(x: 50, y: 100), over: 1)
         // A quadratic Bézier is halfway between the middle of its two legs at its middle: (50, 50) here.
-        #expect(arc.value(at: 0.5) == Point(50, 50))
-        #expect(arc.value(at: 1) == Point(100, 0))
+        #expect(arc.value(at: 0.5) == Point(x: 50, y: 50))
+        #expect(arc.value(at: 1) == Point(x: 100, y: 0))
     }
 
     @Test func aSmoothCourseHitsEachStop() {
@@ -74,7 +74,7 @@ struct CompositionTests {
                     }
                 }
                 return (lines.isEmpty ? [""] : lines).map {
-                    Measure.Line($0, size: Size(Distance(clamping: Double($0.count) * 10), 20))
+                    Measure.Line($0, size: Size(width: Distance(clamping: Double($0.count) * 10), height: 20))
                 }
             }
         }
@@ -91,30 +91,30 @@ struct CompositionTests {
     }
 
     @Test func aStackPlacesItsElementsSideBySideSpacedApartInTheMiddleOfTheScene() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Stack(.horizontal, spacing: 10) {
                 Text("ab")
                 Text("abcd")
             }
         }
         // The stack is 20 + 10 + 40 = 70 wide, from 465 to 535.
-        #expect(texts(scene).map(\.center) == [Point(475, 250), Point(515, 250)])
+        #expect(texts(scene).map(\.center) == [Point(x: 475, y: 250), Point(x: 515, y: 250)])
         #expect(texts(scene).map(\.identity.description) == ["stack-0 › text-0 › line-0", "stack-0 › text-1 › line-0"])
     }
 
     @Test func aVerticalStackLinesItsElementsUpByItsAlignment() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Stack(.vertical(alignment: .leading), spacing: 10) {
                 Text("ab")
                 Text("abcd")
             }
         }
         // The stack is 40 wide and 20 + 10 + 20 = 50 high, from (480, 225); both lines start at its leading edge.
-        #expect(texts(scene).map(\.center) == [Point(490, 235), Point(500, 265)])
+        #expect(texts(scene).map(\.center) == [Point(x: 490, y: 235), Point(x: 500, y: 265)])
     }
 
     @Test func aGroupIsLaidOutAsWhatItHoldsAndGivesEachOfThemWhatItsGiven() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Stack(.horizontal, spacing: 10) {
                 Group {
                     Text("ab")
@@ -124,62 +124,62 @@ struct CompositionTests {
             }
         }
         // As if the group weren't there: two texts in the stack, each faded.
-        #expect(texts(scene).map(\.center) == [Point(475, 250), Point(515, 250)])
+        #expect(texts(scene).map(\.center) == [Point(x: 475, y: 250), Point(x: 515, y: 250)])
         #expect(texts(scene).map(\.opacity) == [0.5, 0.5])
         #expect(texts(scene).map(\.identity.description) == ["stack-0 › text-0 › line-0", "stack-0 › text-1 › line-0"])
     }
 
     @Test func aLayeredStackPlacesWhatItHoldsByItsAlignment() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Stack(.layered(alignment: .topLeading)) {
-                Box(size: Size(100, 50))
+                Box(size: Size(width: 100, height: 50))
                 Text("ab")
             }
         }
         // As big as its box, from (450, 225); the text at its top leading corner.
-        #expect(texts(scene).map(\.center) == [Point(460, 235)])
+        #expect(texts(scene).map(\.center) == [Point(x: 460, y: 235)])
     }
 
     @Test func aBackgroundFillsTheFrameItsPaddingMakes() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("ab").padding(5).background(Box().fill(.white))
         }
-        #expect(boxes(scene).map(\.size) == [Size(30, 30)])
-        #expect(boxes(scene).map(\.center) == [Point(500, 250)])
-        #expect(texts(scene).map(\.center) == [Point(500, 250)])
+        #expect(boxes(scene).map(\.size) == [Size(width: 30, height: 30)])
+        #expect(boxes(scene).map(\.center) == [Point(x: 500, y: 250)])
+        #expect(texts(scene).map(\.center) == [Point(x: 500, y: 250)])
     }
 
     @Test func aModifierAppliesToWhatComesBeforeIt() {
-        let faded = Scene(size: Size(1000, 500), length: 1) {
+        let faded = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("ab").opacity(0.5).padding(5).background(Box())
         }
         #expect(boxes(faded).map(\.opacity) == [1])
         #expect(texts(faded).map(\.opacity) == [0.5])
 
-        let all = Scene(size: Size(1000, 500), length: 1) {
+        let all = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("ab").padding(5).background(Box()).opacity(0.5)
         }
         #expect(boxes(all).map(\.opacity) == [0.5])
         #expect(texts(all).map(\.opacity) == [0.5])
 
-        let twice = Scene(size: Size(1000, 500), length: 1) {
+        let twice = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("ab").padding(5).padding(5).background(Box())
         }
-        #expect(boxes(twice).map(\.size) == [Size(40, 40)])
+        #expect(boxes(twice).map(\.size) == [Size(width: 40, height: 40)])
     }
 
     @Test func anElementGoesWhereAnotherIsFromItsPlaceInAStackAlongATrack() {
-        let scene = Scene(size: Size(1000, 500), length: 2) {
-            Box(size: Size(10, 10)).at(Point(100, 100)).named("target")
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+            Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
             Stack(.horizontal) {
                 Text("ab")
                     .at(Track(Placement.inLayout).hold(for: 1).linear(to: .place(of: "target"), over: 1))
             }
-            .at(Point(500, 250))
+            .at(Point(x: 500, y: 250))
         }
-        #expect(texts(scene, at: 0).map(\.center) == [Point(500, 250)])
-        #expect(texts(scene, at: 1.5).map(\.center) == [Point(300, 175)])
-        #expect(texts(scene, at: 2).map(\.center) == [Point(100, 100)])
+        #expect(texts(scene, at: 0).map(\.center) == [Point(x: 500, y: 250)])
+        #expect(texts(scene, at: 1.5).map(\.center) == [Point(x: 300, y: 175)])
+        #expect(texts(scene, at: 2).map(\.center) == [Point(x: 100, y: 100)])
 
         // Nothing between them moves, so the course stays a track, which the web draws exactly.
         let stack = Composition(scene, measure: Self.measure).layers[1]
@@ -190,82 +190,82 @@ struct CompositionTests {
     }
 
     @Test func anElementFollowsAnotherThroughAMovingParent() {
-        let scene = Scene(size: Size(1000, 500), length: 2) {
-            Box(size: Size(10, 10)).at(Point(100, 100)).named("target")
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+            Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
             // The second placement wraps the text in a parent that moves, as SwiftUI's modifiers wrap.
             Text("ab")
                 .at(.place(of: "target"))
-                .at(Track(Point(500, 250)).linear(to: Point(700, 250), over: 2))
+                .at(Track(Point(x: 500, y: 250)).linear(to: Point(x: 700, y: 250), over: 2))
         }
         // The parent moves under the text, yet the text stays on the target.
-        #expect(texts(scene, at: 0).map(\.center) == [Point(100, 100)])
-        #expect(texts(scene, at: 1).map(\.center) == [Point(100, 100)])
+        #expect(texts(scene, at: 0).map(\.center) == [Point(x: 100, y: 100)])
+        #expect(texts(scene, at: 1).map(\.center) == [Point(x: 100, y: 100)])
     }
 
     @Test func aRunShowsFromItsStartUntilItsCutOnItsOwnTime() {
         let scene = Scene(length: 4) {
             Run(from: 1, end: .after(2)) {
-                Box().size(Track(Size.zero).linear(to: Size(10, 10), over: 1))
+                Box().size(Track(Size.zero).linear(to: Size(width: 10, height: 10), over: 1))
             }
         }
         #expect(boxes(scene, at: 0.5).isEmpty)
-        #expect(boxes(scene, at: 1.5).map(\.size) == [Size(5, 5)])
+        #expect(boxes(scene, at: 1.5).map(\.size) == [Size(width: 5, height: 5)])
         #expect(boxes(scene, at: 3.5).isEmpty)
     }
 
     @Test func aLayeredStackMovesAndScalesWhatItHoldsAsOne() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Stack(.layered) {
-                Box(size: Size(10, 20)).radius(4).at(Point(5, 0))
+                Box(size: Size(width: 10, height: 20)).radius(4).at(Point(x: 5, y: 0))
             }
-            .at(Point(100, 100))
+            .at(Point(x: 100, y: 100))
             .scale(2)
         }
         let box = boxes(scene).first
         // The stack is as big as its box, 10 by 20, with its top left at (95, 90) before scaling around its middle.
-        #expect(box?.center == Point(100, 80))
-        #expect(box?.size == Size(20, 40))
+        #expect(box?.center == Point(x: 100, y: 80))
+        #expect(box?.size == Size(width: 20, height: 40))
         #expect(box?.radius == 8)
     }
 
     @Test func aFrameHasItsOwnSizeAndPlacesWhatItHoldsByItsAlignment() {
-        let centred = Scene(size: Size(1000, 500), length: 1) {
+        let centred = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("ab").frame(width: 100, height: 50).background(Box())
         }
-        #expect(boxes(centred).map(\.size) == [Size(100, 50)])
-        #expect(texts(centred).map(\.center) == [Point(500, 250)])
+        #expect(boxes(centred).map(\.size) == [Size(width: 100, height: 50)])
+        #expect(texts(centred).map(\.center) == [Point(x: 500, y: 250)])
 
         // The frame runs from 450 to 550 across; the 20-wide text sits at its leading edge.
-        let leading = Scene(size: Size(1000, 500), length: 1) {
+        let leading = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("ab").frame(width: 100, height: 50, alignment: .leading)
         }
-        #expect(texts(leading).map(\.center) == [Point(460, 250)])
+        #expect(texts(leading).map(\.center) == [Point(x: 460, y: 250)])
     }
 
     @Test func textWrapsToTheWidthItsOffered() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("aa bb cc").frame(width: 50)
         }
         // "aa bb" fills the 50 points; "cc" wraps. The text is 50 by 40, from (475, 230).
         #expect(texts(scene).map(\.string) == ["aa bb", "cc"])
-        #expect(texts(scene).map(\.center) == [Point(500, 240), Point(485, 260)])
+        #expect(texts(scene).map(\.center) == [Point(x: 500, y: 240), Point(x: 485, y: 260)])
     }
 
     @Test func linesBreakAtNewlinesAndLineUpByTheTextsAlignment() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("abcd\nab").multilineTextAlignment(.center).lineSpacing(10)
         }
         // 40 wide and 20 + 10 + 20 = 50 high, from (480, 225); both lines centred across it.
-        #expect(texts(scene).map(\.center) == [Point(500, 235), Point(500, 265)])
+        #expect(texts(scene).map(\.center) == [Point(x: 500, y: 235), Point(x: 500, y: 265)])
     }
 
     @Test func paddingOffersWhatItHoldsTheRoomInsideIt() {
-        let scene = Scene(size: Size(1000, 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
             Text("aa bb cc").padding(5).frame(width: 60).background(Box())
         }
         // The text is offered 60 less 10 of padding, so it wraps as at 50.
         #expect(texts(scene).map(\.string) == ["aa bb", "cc"])
-        #expect(boxes(scene).map(\.size) == [Size(60, 50)])
+        #expect(boxes(scene).map(\.size) == [Size(width: 60, height: 50)])
     }
 
     @Test func textTakesTheFontAroundItAndAFontOfItsOwnWins() {
@@ -289,8 +289,8 @@ struct CompositionTests {
     }
 
     @Test func aBoxFillsTheFrameItsIn() {
-        let scene = Scene(size: Size(1000, 500), length: 1) { Box().frame(width: 30, height: 20) }
-        #expect(boxes(scene).map(\.size) == [Size(30, 20)])
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { Box().frame(width: 30, height: 20) }
+        #expect(boxes(scene).map(\.size) == [Size(width: 30, height: 20)])
     }
 
     struct Chip: Element {
@@ -311,8 +311,88 @@ struct CompositionTests {
     }
 
     @Test func aRadiusNeverPassesHalfTheShorterSide() {
-        let scene = Scene(length: 1) { Box(size: Size(100, 20)).radius(50) }
+        let scene = Scene(length: 1) { Box(size: Size(width: 100, height: 20)).radius(50) }
         #expect(boxes(scene).first?.radius == 10)
+    }
+}
+
+struct LineTests {
+    func lines(_ scene: Scene, at moment: Moment = .start) -> [Picture.Line] {
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
+            if case .line(let line) = $0 { line } else { nil }
+        }
+    }
+    func ends(_ line: Picture.Line) -> [Point] {
+        [line.drawing.path.start]
+            + line.drawing.path.segments.map {
+                switch $0 {
+                case .line(let end), .curve(_, let end): end
+                }
+            }
+    }
+
+    @Test func aLineRunsBetweenTheSidesOfTheElementsItJoins() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Box(size: Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).named("a")
+            Box(size: Size(width: 100, height: 50)).at(Point(x: 600, y: 100)).named("b")
+            Line(from: .place(of: "a", at: .trailing), to: .place(of: "b", at: .leading))
+        }
+        #expect(lines(scene).map(ends) == [[Point(x: 250, y: 100), Point(x: 550, y: 100)]])
+    }
+
+    @Test func insetsAndTrimShowPartOfIt() {
+        let scene = Scene(length: 1) {
+            Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).inset(10).trim(to: 0.5)
+        }
+        // 80 of its 100 points can show; half of them does, from 10 to 50.
+        let drawing = lines(scene).first?.drawing
+        #expect(drawing?.from == 0.1)
+        #expect(drawing?.to == 0.5)
+    }
+
+    @Test func anArrowheadSitsAtTheEndOfWhatShows() {
+        let scene = Scene(length: 1) {
+            Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).arrow(at: .end, size: 10)
+        }
+        // Its tip at the end, its base 10 back, where the stroke stops.
+        let drawing = lines(scene).first?.drawing
+        #expect(drawing?.endArrowhead == [Point(x: 100, y: 0), Point(x: 90, y: 5), Point(x: 90, y: -5)])
+        #expect(drawing?.startArrowhead == nil)
+        #expect(drawing?.to == 0.9)
+    }
+
+    @Test func aLineFollowsTheElementItJoins() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+            Box(size: Size(width: 10, height: 10)).at(
+                Track(Point(x: 100, y: 100)).linear(to: Point(x: 300, y: 100), over: 2)
+            )
+            .named("moving")
+            Line(from: .point(x: 0, y: 0), to: .place(of: "moving"))
+        }
+        #expect(lines(scene, at: 1).map(ends) == [[Point(x: 0, y: 0), Point(x: 200, y: 100)]])
+    }
+
+    @Test func aBentLineCurvesTowardsItsControl() {
+        let scene = Scene(length: 1) {
+            Line(from: .point(x: 0, y: 0), through: .point(x: 50, y: -100), to: .point(x: 100, y: 0))
+        }
+        guard case .curve(let control, let end) = lines(scene).first?.drawing.path.segments.first else {
+            Issue.record("the line isn't a curve")
+            return
+        }
+        #expect(control == Point(x: 50, y: -100))
+        #expect(end == Point(x: 100, y: 0))
+    }
+
+    @Test func aCornerIsRoundedByItsRadius() {
+        let scene = Scene(length: 1) {
+            Line(points: [.point(x: 0, y: 0), .point(x: 100, y: 0), .point(x: 100, y: 100)]).radius(10)
+        }
+        // Straight to 10 short of the corner, bent across it, then straight on.
+        #expect(
+            lines(scene).map(ends) == [
+                [Point(x: 0, y: 0), Point(x: 90, y: 0), Point(x: 100, y: 10), Point(x: 100, y: 100)]
+            ])
     }
 }
 
@@ -323,12 +403,14 @@ struct SceneGroupTests {
         }
     }
     /// A scene with one 10-point box at a point, on a background of its own.
-    func scene(_ length: Length, size: Size = Size(1000, 500), at point: Point = Point(100, 100)) -> Scene {
-        Scene(size: size, length: length, background: .white) { Box(size: Size(10, 10)).at(point) }
+    func scene(_ length: Length, size: Size = Size(width: 1000, height: 500), at point: Point = Point(x: 100, y: 100))
+        -> Scene
+    {
+        Scene(size: size, length: length, background: .white) { Box(size: Size(width: 10, height: 10)).at(point) }
     }
 
     @Test func scenesFollowEachOtherOverlappingByTheirTransitions() {
-        let group = SceneGroup(size: Size(1000, 500)) {
+        let group = SceneGroup(size: Size(width: 1000, height: 500)) {
             scene(4)
             scene(6).transition(.opacity, over: 1)
             scene(3)
@@ -341,7 +423,7 @@ struct SceneGroupTests {
     }
 
     @Test func aDissolveFadesTheSceneComingInOverTheOneGoingOut() {
-        let group = SceneGroup(size: Size(1000, 500)) {
+        let group = SceneGroup(size: Size(width: 1000, height: 500)) {
             scene(4)
             scene(6).transition(.opacity, over: 1, .linear)
         }
@@ -350,23 +432,24 @@ struct SceneGroupTests {
     }
 
     @Test func aPushSlidesOneSceneInAndTheOtherOut() {
-        let group = SceneGroup(size: Size(1000, 500)) {
+        let group = SceneGroup(size: Size(width: 1000, height: 500)) {
             scene(4)
             scene(6).transition(.push(from: .trailing), over: 1, .linear)
         }
         // Halfway, the scene going out is half off to the left, the one coming in half on from the right.
         let centers = boxes(group.scene, at: 3.5).map(\.center)
-        #expect(centers == [Point(0, 250), Point(-400, 100), Point(1000, 250), Point(600, 100)])
+        #expect(
+            centers == [Point(x: 0, y: 250), Point(x: -400, y: 100), Point(x: 1000, y: 250), Point(x: 600, y: 100)])
     }
 
     @Test func anElementBiggerThanItsSceneDoesntMoveTheScenesPoints() {
-        let group = SceneGroup(size: Size(1000, 500)) {
-            Scene(size: Size(1000, 500), length: 1) {
-                Box(size: Size(3000, 3000))
-                Box(size: Size(10, 10)).at(Point(100, 100))
+        let group = SceneGroup(size: Size(width: 1000, height: 500)) {
+            Scene(size: Size(width: 1000, height: 500), length: 1) {
+                Box(size: Size(width: 3000, height: 3000))
+                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100))
             }
         }
-        #expect(boxes(group.scene, at: 0.5).last?.center == Point(100, 100))
+        #expect(boxes(group.scene, at: 0.5).last?.center == Point(x: 100, y: 100))
     }
 
     @Test func aRemovalGoesToTheLookItsTransitionWouldComeInFrom() {
@@ -377,12 +460,12 @@ struct SceneGroupTests {
     }
 
     @Test func aSceneKeepsItsOwnPointsAndASmallerOneSitsInTheMiddle() {
-        let group = SceneGroup(size: Size(1000, 500)) {
+        let group = SceneGroup(size: Size(width: 1000, height: 500)) {
             scene(1)
-            scene(1, size: Size(100, 100), at: Point(0, 0))
+            scene(1, size: Size(width: 100, height: 100), at: Point(x: 0, y: 0))
         }
-        #expect(boxes(group.scene, at: 0.5).map(\.center) == [Point(500, 250), Point(100, 100)])
-        #expect(boxes(group.scene, at: 1.5).map(\.center) == [Point(500, 250), Point(450, 200)])
+        #expect(boxes(group.scene, at: 0.5).map(\.center) == [Point(x: 500, y: 250), Point(x: 100, y: 100)])
+        #expect(boxes(group.scene, at: 1.5).map(\.center) == [Point(x: 500, y: 250), Point(x: 450, y: 200)])
     }
 }
 

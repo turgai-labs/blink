@@ -23,6 +23,7 @@
         private let textureCache: CVMetalTextureCache
         private var boxes: [Identity: DrawnBox] = [:]
         private var texts: [Identity: DrawnText] = [:]
+        private var lines: [Identity: DrawnLine] = [:]
 
         private struct DrawnBox {
             let shape: CAShapeLayer
@@ -31,6 +32,10 @@
         private struct DrawnText {
             let layer: CATextLayer
             let shown: Picture.Text
+        }
+        private struct DrawnLine {
+            let stroke: CAShapeLayer
+            let arrowheads: CAShapeLayer
         }
 
         init(
@@ -85,6 +90,7 @@
                 switch item {
                 case .box(let box): show(box, depth: depth)
                 case .text(let text): show(text, depth: depth)
+                case .line(let line): show(line, depth: depth)
                 }
             }
             let shown = Set(picture.items.map(\.identity))
@@ -93,6 +99,10 @@
                 layers.glow.isHidden = true
             }
             for (identity, text) in texts where !shown.contains(identity) { text.layer.isHidden = true }
+            for (identity, line) in lines where !shown.contains(identity) {
+                line.stroke.isHidden = true
+                line.arrowheads.isHidden = true
+            }
             CATransaction.commit()
             CATransaction.flush()
 
@@ -211,6 +221,54 @@
             layer.zPosition = CGFloat(depth * 2 + 1)
             layer.isHidden = false
             texts[text.identity] = DrawnText(layer: layer, shown: text)
+        }
+
+        /// A line: its stroke trimmed as Core Animation trims, with `strokeStart` and `strokeEnd`, and its arrowheads.
+        private func show(_ line: Picture.Line, depth: Int) {
+            let drawn =
+                lines[line.identity]
+                ?? {
+                    let made = DrawnLine(stroke: CAShapeLayer(), arrowheads: CAShapeLayer())
+                    made.stroke.fillColor = nil
+                    made.stroke.lineJoin = .round
+                    content.addSublayer(made.stroke)
+                    content.addSublayer(made.arrowheads)
+                    lines[line.identity] = made
+                    return made
+                }()
+            let path = CGMutablePath()
+            let drawing = line.drawing
+            path.move(to: CGPoint(x: drawing.path.start.x, y: drawing.path.start.y))
+            for segment in drawing.path.segments {
+                switch segment {
+                case .line(let end): path.addLine(to: CGPoint(x: end.x, y: end.y))
+                case .curve(let control, let end):
+                    path.addQuadCurve(to: CGPoint(x: end.x, y: end.y), control: CGPoint(x: control.x, y: control.y))
+                }
+            }
+            drawn.stroke.path = path
+            drawn.stroke.strokeStart = drawing.from
+            drawn.stroke.strokeEnd = drawing.to
+            drawn.stroke.strokeColor = Self.cgColor(line.color)
+            drawn.stroke.lineWidth = line.width.points
+            drawn.stroke.lineCap =
+                switch line.cap {
+                case .butt: .butt
+                case .round: .round
+                case .square: .square
+                }
+            let heads = CGMutablePath()
+            for head in drawing.arrowheads {
+                heads.addLines(between: head.map { CGPoint(x: $0.x, y: $0.y) })
+                heads.closeSubpath()
+            }
+            drawn.arrowheads.path = heads
+            drawn.arrowheads.fillColor = Self.cgColor(line.color)
+            for layer in [drawn.stroke, drawn.arrowheads] {
+                layer.opacity = Float(line.opacity.value)
+                layer.zPosition = CGFloat(depth * 2 + 1)
+                layer.isHidden = false
+            }
         }
 
         private static func cgColor(_ color: Blink.Color) -> CGColor {

@@ -45,7 +45,7 @@ public enum SVG {
         layers.reduce(into: Set<Int>()) { radii, layer in
             switch layer.content {
             case .box(let box): if let glow = box.glow { radii.insert(Int(glow.radius.points.rounded())) }
-            case .text: break
+            case .text, .line: break
             case .group(let layers), .run(_, let layers): radii.formUnion(blurs(in: layers))
             }
         }
@@ -56,7 +56,7 @@ public enum SVG {
         layers.reduce(into: Set<Typeface>()) { faces, layer in
             switch layer.content {
             case .text(let text): if case .typeface(let face) = text.font.face { faces.insert(face) }
-            case .box: break
+            case .box, .line: break
             case .group(let layers), .run(_, let layers): faces.formUnion(typefaces(in: layers))
             }
         }
@@ -122,7 +122,7 @@ extension SVG {
                 (
                     "translate",
                     keys(
-                        layer.size.map { Point(-anchor.x * $0.width.points, -anchor.y * $0.height.points) },
+                        layer.size.map { Point(x: -anchor.x * $0.width.points, y: -anchor.y * $0.height.points) },
                         start: start
                     ).map(Format.point), "0,0"
                 ),
@@ -149,6 +149,7 @@ extension SVG {
             switch layer.content {
             case .box(let box): return self.box(box, size: layer.size, start: start)
             case .text(let text): return self.text(text, start: start)
+            case .line(let line): return self.line(line, start: start)
             case .group(let layers): return layers.map { self.layer($0, start: start) }.joined()
             case .run(let window, let layers):
                 let runStart = start + window.start.sinceStart
@@ -214,6 +215,83 @@ extension SVG {
             return element("text", look, holding: lines.joined())
         }
 
+        /// A line: its path, drawn on with SVG's own dash on a path a length of 1 long. Exact while its points hold still
+        /// and it has no arrowheads, since the part that shows is then the trim's tracks, scaled; otherwise followed
+        /// moment by moment, sampled, as SVG can't place a mark at a dash's end.
+        private func line(_ line: Layer.Line, start: Moment) -> String {
+            let cap =
+                switch line.cap {
+                case .butt: "butt"
+                case .round: "round"
+                case .square: "square"
+                }
+            let look: [Attribute] = [
+                .plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\" pathLength=\"1\""),
+                attribute("stroke", keys(line.color, start: start).map(Format.color)),
+                attribute("stroke-width", keys(line.width, start: start).map { Format.number($0.points) }),
+            ]
+            if line.points.allSatisfy({ if case .constant = $0 { true } else { false } }), line.arrows == nil {
+                let path = line.drawing(at: .start, inputs).path
+                let length = path.length
+                let (before, after) = (line.insets.start.points, line.insets.end.points)
+                let usable = max(0, length - before - after)
+                func shown(_ fraction: Animated<Double>) -> Animated<Double> {
+                    fraction.map { length > 0 ? (before + min(1, max(0, $0)) * usable) / length : 0 }
+                }
+                let (from, to) = (shown(line.trim.from), shown(line.trim.to))
+                let dash: Animated<Double> =
+                    if case .constant(let fixed) = from {
+                        to.map { $0 - fixed }
+                    } else if case .constant(let fixed) = to {
+                        from.map { fixed - $0 }
+                    } else {
+                        .function { moment in to.value(at: moment, .none) - from.value(at: moment, .none) }
+                    }
+                let shown = keys(dash, start: start)
+                return element(
+                    "path",
+                    look + showing(shown) + [
+                        .plain("d=\"\(Format.path(path))\""),
+                        attribute("stroke-dasharray", shown.map { "\(Format.number($0, decimals: 4)) 1" }),
+                        attribute(
+                            "stroke-dashoffset", keys(from, start: start).map { Format.number(-$0, decimals: 4) }),
+                    ])
+            }
+            let drawings = sampled(from: .start, to: length.fromStart) { moment in
+                line.drawing(at: moment.since(start)?.fromStart ?? .start, inputs)
+            }
+            let stroke = element(
+                "path",
+                look + showing(drawings.map { $0.to - $0.from }) + [
+                    attribute("d", drawings.map { Format.path($0.path) }),
+                    attribute("stroke-dasharray", drawings.map { "\(Format.number($0.to - $0.from, decimals: 4)) 1" }),
+                    attribute("stroke-dashoffset", drawings.map { Format.number(-$0.from, decimals: 4) }),
+                ])
+            guard let arrows = line.arrows else { return stroke }
+            // Each arrowhead as a triangle following its end; one that doesn't show is folded to a point.
+            let fill = attribute("fill", keys(line.color, start: start).map(Format.color))
+            let ends: [(Layer.Drawing) -> [Point]?] =
+                switch arrows.ends {
+                case .start: [\.startArrowhead]
+                case .end: [\.endArrowhead]
+                case .both: [\.startArrowhead, \.endArrowhead]
+                }
+            let heads = ends.map { head in
+                element(
+                    "polygon",
+                    [
+                        fill,
+                        attribute(
+                            "points",
+                            drawings.map { drawing in
+                                (head(drawing) ?? Array(repeating: drawing.path.start, count: 3)).map(Format.point)
+                                    .joined(separator: " ")
+                            }),
+                    ])
+            }
+            return stroke + heads.joined()
+        }
+
         // MARK: Attributes
 
         private func attribute(_ name: String, _ course: Keys<String>) -> Attribute {
@@ -238,6 +316,26 @@ extension SVG {
             let closing: [(Moment, String)] = cut.map { $0 < length.fromStart ? [($0, "hidden")] : [] } ?? []
             let steps = opening + closing
             guard steps.count > 1 else { return [] }
+            return [
+                Attribute(
+                    fixed: "visibility=\"\(steps[0].1)\"",
+                    animation:
+                        "<animate attributeName=\"visibility\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
+                        + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\" "
+                        + "dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
+            ]
+        }
+
+        /// A line's stroke shown only while some of it shows: at each key, if some shows there or in the stretch
+        /// after it, switching at the key and never fading. A dash of nothing with round caps would draw a dot.
+        private func showing(_ shown: Keys<Double>) -> [Attribute] {
+            let some = shown.values.map { $0 > 0.00001 }
+            let steps = shown.moments.indices.reduce(into: [(Moment, String)]()) { steps, index in
+                let visible = some[index] || (index + 1 < some.count && some[index + 1])
+                let value = visible ? "visible" : "hidden"
+                if steps.last?.1 != value { steps.append((shown.moments[index], value)) }
+            }
+            guard steps.count > 1 else { return steps.first?.1 == "hidden" ? [.plain("visibility=\"hidden\"")] : [] }
             return [
                 Attribute(
                     fixed: "visibility=\"\(steps[0].1)\"",
@@ -359,6 +457,18 @@ extension SVG {
         }
 
         static func point(_ point: Point) -> String { number(point.x) + "," + number(point.y) }
+
+        /// A line's path as SVG's path data: a move, then straight lines and quadratic curves.
+        static func path(_ path: Layer.Path) -> String {
+            (["M " + point(path.start)]
+                + path.segments.map { segment in
+                    switch segment {
+                    case .line(let end): "L " + point(end)
+                    case .curve(let control, let end): "Q " + point(control) + " " + point(end)
+                    }
+                })
+                .joined(separator: " ")
+        }
 
         static func spline(_ curve: Bezier) -> String {
             [curve.x1, curve.y1, curve.x2, curve.y2].map { number($0, decimals: 3) }.joined(separator: " ")

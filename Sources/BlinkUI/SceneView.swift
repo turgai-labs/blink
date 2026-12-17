@@ -64,6 +64,7 @@
                 switch item {
                 case .box(let box): Self.draw(box, in: context)
                 case .text(let text): Self.draw(text, in: context)
+                case .line(let line): Self.draw(line, in: context)
                 }
             }
         }
@@ -96,6 +97,37 @@
             writing.draw(
                 SwiftUI.Text(text.string).font(SwiftUI.Font(text.font.coreText)).foregroundStyle(swiftUI(text.color)),
                 at: CGPoint(x: text.center.x, y: text.center.y), anchor: .center)
+        }
+
+        /// A line: its path trimmed as SwiftUI trims, and its arrowheads.
+        private static func draw(_ line: BlinkLayout.Picture.Line, in context: GraphicsContext) {
+            let drawing = line.drawing
+            var path = Path()
+            path.move(to: CGPoint(x: drawing.path.start.x, y: drawing.path.start.y))
+            for segment in drawing.path.segments {
+                switch segment {
+                case .line(let end): path.addLine(to: CGPoint(x: end.x, y: end.y))
+                case .curve(let control, let end):
+                    path.addQuadCurve(to: CGPoint(x: end.x, y: end.y), control: CGPoint(x: control.x, y: control.y))
+                }
+            }
+            let cap: CGLineCap =
+                switch line.cap {
+                case .butt: .butt
+                case .round: .round
+                case .square: .square
+                }
+            var stroke = context
+            stroke.opacity = line.opacity.value
+            stroke.stroke(
+                path.trimmedPath(from: drawing.from, to: drawing.to), with: .color(swiftUI(line.color)),
+                style: StrokeStyle(lineWidth: line.width.points, lineCap: cap, lineJoin: .round))
+            var heads = Path()
+            for head in drawing.arrowheads {
+                heads.addLines(head.map { CGPoint(x: $0.x, y: $0.y) })
+                heads.closeSubpath()
+            }
+            stroke.fill(heads, with: .color(swiftUI(line.color)))
         }
 
         private static func swiftUI(_ color: Blink.Color) -> SwiftUI.Color {

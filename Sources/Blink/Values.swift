@@ -3,8 +3,8 @@ public struct Point: Hashable {
     public let x: Double
     public let y: Double
 
-    public init(_ x: Double, _ y: Double) { (self.x, self.y) = (x, y) }
-    public static var zero: Self { Point(0, 0) }
+    public init(x: Double, y: Double) { (self.x, self.y) = (x, y) }
+    public static var zero: Self { Point(x: 0, y: 0) }
 }
 
 /// A distance in the scene's points: a radius, a line's width, a font's size. Never negative.
@@ -34,11 +34,11 @@ public struct Size: Hashable {
     public let width: Distance
     public let height: Distance
 
-    public init(_ width: Distance, _ height: Distance) { (self.width, self.height) = (width, height) }
-    public static var zero: Self { Size(.zero, .zero) }
+    public init(width: Distance, height: Distance) { (self.width, self.height) = (width, height) }
+    public static var zero: Self { Size(width: .zero, height: .zero) }
     /// The full HD frame, 1920 × 1080.
-    public static var hd1080: Self { Size(1920, 1080) }
-    public func scaled(_ scale: Scale) -> Size { Size(width.scaled(scale), height.scaled(scale)) }
+    public static var hd1080: Self { Size(width: 1920, height: 1080) }
+    public func scaled(_ scale: Scale) -> Size { Size(width: width.scaled(scale), height: height.scaled(scale)) }
 }
 
 /// How much a group enlarges what it holds: 1 keeps it, 0 shrinks it to nothing. Never negative.
@@ -157,6 +157,9 @@ public struct Anchor: Hashable {
     public static var top: Self { Anchor(x: 0.5, y: 0) }
     public static var bottom: Self { Anchor(x: 0.5, y: 1) }
     public static var topLeading: Self { Anchor(x: 0, y: 0) }
+    public static var topTrailing: Self { Anchor(x: 1, y: 0) }
+    public static var bottomLeading: Self { Anchor(x: 0, y: 1) }
+    public static var bottomTrailing: Self { Anchor(x: 1, y: 1) }
 }
 
 /// Room around an element, inside its frame: what its background covers beyond it.
@@ -192,8 +195,8 @@ public struct Placement: Hashable {
         case point(Point)
         /// A point in the scene.
         case scene(Point)
-        /// Where the element of that name is.
-        case place(of: String)
+        /// Where the element of that name is, or a point of its frame: one of its sides, corners or its middle.
+        case place(of: String, at: Anchor?)
     }
 
     /// How much of each point, summed.
@@ -204,13 +207,17 @@ public struct Placement: Hashable {
     public init(_ point: Point) { self.init([.point(point): 1]) }
 
     public static var inLayout: Self { Placement([.slot: 1]) }
-    public static func point(_ x: Double, _ y: Double) -> Placement { Placement(Point(x, y)) }
+    public static func point(x: Double, y: Double) -> Placement { Placement(Point(x: x, y: y)) }
     /// A point in the scene, whatever holds the element.
-    public static func scene(_ x: Double, _ y: Double) -> Placement { Placement([.scene(Point(x, y)): 1]) }
+    public static func scene(x: Double, y: Double) -> Placement { Placement([.scene(Point(x: x, y: y)): 1]) }
     /// Where the element of that name is.
-    public static func place(of name: String) -> Placement { Placement([.place(of: name): 1]) }
+    public static func place(of name: String) -> Placement { Placement([.place(of: name, at: nil): 1]) }
+    /// A point of the frame of the element of that name: a side, a corner, its middle.
+    public static func place(of name: String, at anchor: Anchor) -> Placement {
+        Placement([.place(of: name, at: anchor): 1])
+    }
     /// A shift, to add to a placement.
-    public static func offset(x: Double = 0, y: Double = 0) -> Placement { .point(x, y) }
+    public static func offset(x: Double = 0, y: Double = 0) -> Placement { .point(x: x, y: y) }
 
     public static func + (a: Placement, b: Placement) -> Placement {
         Placement(a.weights.merging(b.weights, uniquingKeysWith: +))
@@ -237,7 +244,7 @@ public struct Extent: Hashable {
     /// The size this is, filling a frame of the given size.
     public func size(filling frame: Size) -> Size {
         Size(
-            Distance(clamping: share * frame.width.points + fixed.width.points),
-            Distance(clamping: share * frame.height.points + fixed.height.points))
+            width: Distance(clamping: share * frame.width.points + fixed.width.points),
+            height: Distance(clamping: share * frame.height.points + fixed.height.points))
     }
 }
