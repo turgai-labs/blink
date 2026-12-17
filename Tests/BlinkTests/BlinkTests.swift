@@ -477,6 +477,37 @@ struct VideoTests {
     }
 }
 
+struct VideoSamplesTests {
+    /// The example clip: H.264 with frames stored out of the order they show in, as ffprobe reads it.
+    static func picture() throws -> VideoAsset.Samples {
+        let clip = try #require(try VideoTests.clip())
+        return try #require(VideoAsset.Samples(clip))
+    }
+
+    @Test func aClipUnpacksIntoItsSamples() throws {
+        let picture = try Self.picture()
+        #expect(picture.codec.name == "avc1.640020")
+        #expect(picture.coded.width == 960 && picture.coded.height == 540)
+        #expect(picture.samples.count == 360)
+        let first = picture.samples[0]
+        #expect(first.bytes == 7867..<9297 && first.time == .start && first.isSync)
+        // The second stored shows fifth: frames between them are stored after it.
+        #expect(abs(picture.samples[1].time.seconds - 4.0 / 60) < 0.000_001 && !picture.samples[1].isSync)
+    }
+
+    @Test func aMomentFindsTheSampleShowingAndWhereDecodingStarts() throws {
+        let picture = try Self.picture()
+        // The frame showing a little after 2/60 is the third stored.
+        #expect(picture.index(at: Video.Moment(clamping: 2.5 / 60)) == 2)
+        #expect(picture.index(at: .start) == 0)
+        let last = picture.index(at: 100)
+        #expect(picture.samples.allSatisfy { $0.time <= picture.samples[last].time })
+        let start = picture.syncIndex(for: last)
+        #expect(picture.samples[start].isSync && !picture.samples[(start + 1)...last].contains { $0.isSync })
+        #expect(picture.syncIndex(for: 0) == 0)
+    }
+}
+
 struct TypefaceTests {
     @Test func aTypefaceIsItsFileOrItsAddress() {
         let file = Typeface(name: "Mine", bytes: [0x00, 0x01, 0x00, 0x00, 0x00])
