@@ -158,4 +158,46 @@ enum Measured {
                 ]),
         ]
     }
+
+    /// soft's text, as Core Text measured it.
+    static var soft: [Measure.Answer] {
+        [
+            Measure.Answer(
+                string: "Chip", typeface: "Geist",
+                size: Distance(clamping: 44.0), weight: Font.Weight(clamping: 600.0),
+                width: nil,
+                lines: [
+                    Measure.Line(
+                        "Chip",
+                        size: Size(
+                            width: Distance(clamping: 97.14342236328125), height: Distance(clamping: 57.20013427734375)),
+                        baseline: Distance(clamping: 44.22021484375),
+                        offsets: [0.0, 31.697644042968747, 57.860085937499996, 69.68735253906249, 97.14342236328125])
+                ]),
+            Measure.Answer(
+                string: "Soft", typeface: "Geist",
+                size: Distance(clamping: 72.0), weight: Font.Weight(clamping: 700.0),
+                width: nil,
+                lines: [
+                    Measure.Line(
+                        "Soft",
+                        size: Size(
+                            width: Distance(clamping: 154.05212607020547), height: Distance(clamping: 93.6002197265625)),
+                        baseline: Distance(clamping: 72.3603515625),
+                        offsets: [0.0, 49.305489257812496, 92.96616796874999, 123.03469833583046, 154.05212607020547])
+                ]),
+            Measure.Answer(
+                string: "Chip", typeface: "Geist",
+                size: Distance(clamping: 44.0), weight: Font.Weight(clamping: 600.0),
+                width: Distance(clamping: 220.0),
+                lines: [
+                    Measure.Line(
+                        "Chip",
+                        size: Size(
+                            width: Distance(clamping: 97.14342236328125), height: Distance(clamping: 57.20013427734375)),
+                        baseline: Distance(clamping: 44.22021484375),
+                        offsets: [0.0, 31.697644042968747, 57.860085937499996, 69.68735253906249, 97.14342236328125])
+                ]),
+        ]
+    }
 }

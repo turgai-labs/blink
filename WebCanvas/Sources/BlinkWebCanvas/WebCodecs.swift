@@ -17,6 +17,8 @@ import JavaScriptKit
     @JSFunction(jsName: "set") static func setFrames(
         _ object: JSObject, _ name: String, _ function: JSTypedClosure<(VideoFrame) -> Void>
     ) throws(JSException) -> Bool
+    /// Whether an object has a property, its own or one it inherits.
+    @JSFunction static func has(_ object: JSObject, _ name: String) throws(JSException) -> Bool
     @JSFunction(jsName: "set") static func setErrors(
         _ object: JSObject, _ name: String, _ function: JSTypedClosure<(JSObject) -> Void>
     ) throws(JSException) -> Bool

@@ -45,6 +45,8 @@ public struct Identity: Hashable, CustomStringConvertible {
         case content
         /// What an element shows through.
         case mask
+        /// An element's picture after one of its filters, by the filter's place among them.
+        case filter(Int)
 
         public var description: String {
             switch self {
@@ -54,6 +56,7 @@ public struct Identity: Hashable, CustomStringConvertible {
             case .background: "background"
             case .content: "content"
             case .mask: "mask"
+            case .filter(let place): "filter-\(place)"
             }
         }
     }

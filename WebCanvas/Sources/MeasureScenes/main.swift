@@ -60,6 +60,7 @@ func measured(_ scene: Blink.Scene) -> [Measure.Answer] {
 let (lineFollowing, showcase) = (
     measured(LineFollowing().scene), measured(Showcase(typeface: geist, horizon: horizon).scene)
 )
+let soft = measured(Soft(typeface: geist, horizon: horizon).scene)
 let file = """
     // Written by `swift run MeasureScenes`: don't edit.
     import Blink
@@ -86,9 +87,11 @@ let file = """
     \(source(of: lineFollowing, named: "lineFollowing"))
 
     \(source(of: showcase, named: "showcase"))
+
+    \(source(of: soft, named: "soft"))
     }
 
     """
 let sources = blink.appending(path: "WebCanvas/Sources")
 try file.write(to: sources.appending(path: "WebCanvasDemo/Measured.swift"), atomically: true, encoding: .utf8)
-print("measured \(lineFollowing.count + showcase.count) texts into WebCanvasDemo/Measured.swift")
+print("measured \(lineFollowing.count + showcase.count + soft.count) texts into WebCanvasDemo/Measured.swift")

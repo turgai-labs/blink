@@ -115,6 +115,17 @@
                     var through = context
                     through.clipToLayer { mask in draw(masked.mask, in: mask, frames: frames) }
                     draw(masked.items, in: through, frames: frames)
+                case .filtered(let filtered):
+                    // Its items as one picture, which SwiftUI blurs or shadows.
+                    context.drawLayer { layer in
+                        switch filtered.filter {
+                        case .blur(let radius): layer.addFilter(.blur(radius: radius.points))
+                        case .shadow(let color, let radius, let offset):
+                            layer.addFilter(
+                                .shadow(color: swiftUI(color), radius: radius.points, x: offset.x, y: offset.y))
+                        }
+                        draw(filtered.items, in: layer, frames: frames)
+                    }
                 }
             }
         }
@@ -137,14 +148,6 @@
                 width: box.size.width.points, height: box.size.height.points)
             let path = SwiftUI.Path(roundedRect: rect, cornerRadius: box.radius.points, style: .circular)
                 .applying(turning(around: box.center, by: box.rotation))
-            if let glow = box.glow {
-                var light = context
-                light.opacity = (glow.opacity * box.opacity).value
-                light.drawLayer { layer in
-                    layer.addFilter(.blur(radius: glow.radius.points))
-                    layer.fill(path, with: .color(swiftUI(glow.color)))
-                }
-            }
             var shape = context
             shape.opacity = box.opacity.value
             switch box.paint {

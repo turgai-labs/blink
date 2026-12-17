@@ -92,7 +92,7 @@
                             .slowInOut(to: 36, over: 0.8)
                     )
                     .fill(Self.blue)
-                    .glow(Self.light, radius: glow, opacity: 0.8)
+                    .shadow(color: Self.light.with(alpha: 0.8), radius: glow)
                     .at(Point(x: 960, y: 680))
                     .named("object")
 

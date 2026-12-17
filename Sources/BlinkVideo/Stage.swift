@@ -40,23 +40,25 @@
             case contents(CALayer)
             /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
             case masked(holder: CALayer, mask: CALayer)
+            /// A layer holding what a filtered item holds, with the filter on it.
+            case filtered(holder: CALayer)
 
             /// Its layers in the stage's own tree: hidden together when it isn't in a picture.
             var layers: [CALayer] {
                 switch self {
-                case .box(let box): [box.shape, box.glow, box.gradient]
+                case .box(let box): [box.shape, box.gradient]
                 case .text(let layer, _): [layer]
                 case .line(let line): [line.stroke, line.arrowheads]
                 case .shape(let layer): [layer]
                 case .contents(let layer): [layer]
                 case .masked(let holder, _): [holder]
+                case .filtered(let holder): [holder]
                 }
             }
         }
 
         private struct DrawnBox {
             let shape: CAShapeLayer
-            let glow: CAShapeLayer
             /// A gradient filling the box, in the box's own space, shown through its shape.
             let gradient: CAGradientLayer
         }
@@ -177,9 +179,46 @@
                 case .image(let image): show(image, depth: depth, in: parent)
                 case .video(let video): show(video, depth: depth, in: parent)
                 case .masked(let masked): show(masked, depth: depth, in: parent)
+                case .filtered(let filtered): show(filtered, depth: depth, in: parent)
                 }
             }
         }
+
+        /// Filtered items in a layer of their own, which Core Animation blurs or shadows as one picture: a shadow is
+        /// of all the layer holds, as the layer has no shadow path of its own.
+        private func show(_ filtered: Picture.Filtered, depth: Int, in parent: CALayer) {
+            let holder: CALayer
+            if case .filtered(let existing) = drawn[filtered.identity] {
+                holder = existing
+            } else {
+                holder = CALayer()
+                holder.frame = parent.bounds
+                parent.addSublayer(holder)
+                drawn[filtered.identity] = .filtered(holder: holder)
+            }
+            holder.zPosition = CGFloat(depth * 2 + 1)
+            holder.isHidden = false
+            switch filtered.filter {
+            case .blur(let radius):
+                holder.shadowOpacity = 0
+                let blur = (holder.filters?.first as? CIFilter)?.value(forKey: kCIInputRadiusKey) as? Double
+                if blur != radius.points {
+                    holder.filters = [
+                        CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: radius.points])!
+                    ]
+                }
+            case .shadow(let color, let radius, let offset):
+                holder.filters = nil
+                (holder.shadowColor, holder.shadowOpacity) = (Self.cgColor(color), 1)
+                (holder.shadowRadius, holder.shadowOffset) = (
+                    radius.points * Self.shadowRadiusPerDeviation, CGSize(width: offset.x, height: offset.y)
+                )
+            }
+            show(filtered.items, in: holder)
+        }
+
+        /// How much of Core Animation's shadow radius blurs as much as one standard deviation does.
+        private static var shadowRadiusPerDeviation: Double { 1 }
 
         private func show(_ masked: Picture.Masked, depth: Int, in parent: CALayer) {
             let layers: (holder: CALayer, mask: CALayer)
@@ -244,27 +283,10 @@
                     nil, Self.cgColor(color), width.points
                 )
             }
-            switch box.glow {
-            case .some(let glow):
-                layers.glow.isHidden = false
-                layers.glow.path = path
-                layers.glow.fillColor = Self.cgColor(glow.color)
-                layers.glow.opacity = Float((glow.opacity * box.opacity).value)
-                layers.glow.zPosition = CGFloat(depth * 2)
-                let blur = (layers.glow.filters?.first as? CIFilter)?.value(forKey: kCIInputRadiusKey) as? Double
-                if blur != glow.radius.points {
-                    layers.glow.filters = [
-                        CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: glow.radius.points])!
-                    ]
-                }
-            case .none:
-                layers.glow.isHidden = true
-            }
         }
 
         private func made(for identity: Identity, in parent: CALayer) -> DrawnBox {
-            let layers = DrawnBox(shape: CAShapeLayer(), glow: CAShapeLayer(), gradient: CAGradientLayer())
-            parent.addSublayer(layers.glow)
+            let layers = DrawnBox(shape: CAShapeLayer(), gradient: CAGradientLayer())
             parent.addSublayer(layers.shape)
             parent.addSublayer(layers.gradient)
             drawn[identity] = .box(layers)

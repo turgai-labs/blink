@@ -32,12 +32,14 @@ let package = Package(
                 "WebCanvasScenes", .product(name: "BlinkLayout", package: "blink"),
                 .product(name: "BlinkCoreText", package: "blink"),
             ]),
-        // The same scenes as the video renderer draws them: what the canvas is compared with. Runs on a Mac.
+        // The same scenes as the video, SwiftUI and SVG outputs draw them: what the canvas is compared with. Runs on
+        // a Mac.
         .executableTarget(
             name: "ReferenceStills",
             dependencies: [
                 "WebCanvasScenes", .product(name: "Blink", package: "blink"),
-                .product(name: "BlinkVideo", package: "blink"),
+                .product(name: "BlinkVideo", package: "blink"), .product(name: "BlinkUI", package: "blink"),
+                .product(name: "BlinkWeb", package: "blink"), .product(name: "BlinkCoreText", package: "blink"),
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
         // The scenes in a page: `swift package --swift-sdk <embedded wasm> js -c release`.

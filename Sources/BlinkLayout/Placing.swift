@@ -133,7 +133,7 @@ extension Composition {
             return Layer(
                 identity: identity, content: content, position: .constant(.zero), anchor: .constant(.zero),
                 size: natural,
-                scale: node.scale, rotation: node.rotation, opacity: node.opacity)
+                scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters)
         }
 
         let middle = natural.map {
@@ -146,7 +146,7 @@ extension Composition {
         let held = Layer(
             identity: inside, content: content, position: .constant(.zero), anchor: .constant(.zero), size: natural,
             scale: 1,
-            rotation: .constant(.zero), opacity: 1)
+            rotation: .constant(.zero), opacity: 1, filters: [])
         let background = node.background.map { box in
             let behind = identity.appending(.background)
             let size = filling(box.size, frame)
@@ -157,7 +157,7 @@ extension Composition {
                 size: size, scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
             return Layer(
                 identity: behind, content: .box(Layer.Box(box)), position: .constant(.zero), anchor: .constant(.zero),
-                size: size, scale: 1, rotation: .constant(.zero), opacity: 1)
+                size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: [])
         }
         let layers = (background.map { [$0] } ?? []) + [held]
         // A mask laid out in the frame, in its middle, as a layered stack lays out what it holds.
@@ -173,7 +173,7 @@ extension Composition {
             }
         return Layer(
             identity: identity, content: masked, position: .constant(.zero), anchor: .constant(.zero), size: frame,
-            scale: node.scale, rotation: node.rotation, opacity: node.opacity)
+            scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters)
     }
 
     /// A node's own size as the scene starts, without padding, when it's offered some room.
@@ -308,6 +308,6 @@ extension Layer {
             identity: identity, content: content, position: tree.position(of: identity),
             anchor: tree.anchor(of: identity),
             size: size,
-            scale: scale, rotation: rotation, opacity: opacity)
+            scale: scale, rotation: rotation, opacity: opacity, filters: filters)
     }
 }

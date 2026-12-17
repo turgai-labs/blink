@@ -71,6 +71,8 @@ public struct Node: Element {
     public internal(set) var background: Box?
     /// What it shows through, laid out in its frame: it shows where they're opaque. None when it all shows.
     public internal(set) var mask: [Node]?
+    /// What's done to its picture once it's drawn, in order; none when nothing is.
+    public internal(set) var filters: [Filter] = []
     /// The font for the text in it that has none of its own; none when it takes the one around it.
     public internal(set) var font: Font?
     /// The weight for that font; none when it keeps the font's own.
@@ -79,9 +81,10 @@ public struct Node: Element {
     var given: Set<Modifier> = []
 
     /// What a modifier gives a node, innermost first: padding goes round what it is, a background behind that, a mask
-    /// over both, and where it is, its scale, turn and opacity apply to all of it.
+    /// over both, where it is, its scale, turn and opacity apply to all of it, and filters are on the picture all of
+    /// that makes.
     enum Modifier: Int, Comparable {
-        case padding, background, mask, placement, scale, rotation, opacity
+        case padding, background, mask, placement, scale, rotation, opacity, filters
 
         static func < (a: Modifier, b: Modifier) -> Bool { a.rawValue < b.rawValue }
     }
@@ -130,6 +133,15 @@ public struct Node: Element {
         var node = wraps ? Node(.group([self])) : self
         change(&node)
         node.given.insert(modifier)
+        return node
+    }
+
+    /// The node given a filter, after those it has. Nothing goes further out than a filter, so one never wraps the
+    /// node: it's on the picture of everything given before it.
+    func filtered(_ filter: Filter) -> Node {
+        var node = self
+        node.filters.append(filter)
+        node.given.insert(.filters)
         return node
     }
 }
@@ -209,15 +221,6 @@ public struct Box: Element {
     public private(set) var size: Animated<Extent> = .constant(.natural)
     public private(set) var radius: Animated<Distance> = 0
     public private(set) var paint: Paint = .fill(.constant(.white))
-    /// Its glow; none when it has none.
-    public private(set) var glow: Glow?
-
-    /// A soft light around a box: its shape blurred, in a colour, behind it.
-    public struct Glow {
-        public let color: Animated<Color>
-        public let radius: Distance
-        public let opacity: Animated<Opacity>
-    }
 
     /// How a box is painted: filled with a colour or a gradient, or outlined.
     public enum Paint {
@@ -245,13 +248,6 @@ public struct Box: Element {
     public func fill(_ gradient: LinearGradient) -> Box { changed { $0.paint = .gradient(gradient) } }
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance>) -> Box {
         changed { $0.paint = .stroke(color.animated, width: width) }
-    }
-    public func glow(_ color: some AnimatedConvertible<Color>, radius: Distance, opacity: Animated<Opacity> = 1) -> Box
-    {
-        changed { $0.glow = Glow(color: color.animated, radius: radius, opacity: opacity) }
-    }
-    public func glow(_ color: Color, radius: Distance, opacity: Animated<Opacity> = 1) -> Box {
-        glow(Animated.constant(color), radius: radius, opacity: opacity)
     }
     public func stroke(_ color: Color, width: Animated<Distance>) -> Box {
         stroke(Animated.constant(color), width: width)

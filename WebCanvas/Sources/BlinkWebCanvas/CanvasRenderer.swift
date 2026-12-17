@@ -18,6 +18,10 @@ public final class CanvasRenderer {
     private var videos: [String: DecodedVideo] = [:]
     /// Whether the picture last drawn showed every video's own frame for its moment.
     private var drewEveryFrame = true
+    /// Whether the canvas has CSS filters, once it's been asked.
+    private var filterKnown: Bool?
+    /// Canvases a layer is drawn smaller and smaller on, to soften it where the canvas has no filter.
+    private var smalls: [(canvas: CanvasElement, context: CanvasContext)] = []
 
     /// A renderer for the page's canvas of this id, keeping colours in Display P3 as Blink's are.
     public convenience init(canvas id: String) throws(JSException) {
@@ -132,9 +136,89 @@ public final class CanvasRenderer {
             case .shape(let shape): try draw(shape, on: context)
             case .image(let image): try draw(image, on: context)
             case .masked(let masked): try draw(masked, on: context, depth: depth)
+            case .filtered(let filtered): try draw(filtered, on: context, depth: depth)
             case .video(let video): try draw(video, on: context)
             }
         }
+    }
+
+    /// Filtered items: drawn on a layer of their own, then drawn where they belong through the filter. A shadow is
+    /// the canvas's own, of all the layer shows. A blur is the canvas's filter where it has one; where it doesn't,
+    /// as Safari's doesn't, the layer is drawn small and enlarged again, which softens it about as much but isn't
+    /// the same blur.
+    private func draw(_ filtered: Picture.Filtered, on context: CanvasContext, depth: Int) throws(JSException) {
+        let held = try layer(depth * 2)
+        try held.context.setTransform(1, 0, 0, 1, 0, 0)
+        try held.context.setGlobalCompositeOperation("source-over")
+        try held.context.clearRect(0, 0, size.width.points, size.height.points)
+        try draw(filtered.items, on: held.context, depth: depth + 1)
+        try context.setTransform(1, 0, 0, 1, 0, 0)
+        try context.setGlobalAlpha(1)
+        switch filtered.filter {
+        case .shadow(let color, let radius, let offset):
+            try context.setShadowColor(Self.css(color))
+            try context.setShadowBlur(radius.points * 2)
+            try context.setShadowOffsetX(offset.x)
+            try context.setShadowOffsetY(offset.y)
+            try context.drawCanvas(held.canvas, 0, 0)
+            try context.setShadowColor("transparent")
+        case .blur(let radius) where radius.points < 0.01:
+            try context.drawCanvas(held.canvas, 0, 0)
+        case .blur(let radius) where try hasFilter():
+            try context.setFilter("blur(\(Self.number(radius.points))px)")
+            try context.drawCanvas(held.canvas, 0, 0)
+            try context.setFilter("none")
+        case .blur(let radius):
+            // Drawn half as big, and half again, until each pixel is so many of the layer's, then enlarged back by
+            // doubles: each step spreads every point over its neighbours.
+            var (current, left, step) = (held.canvas, radius.points * Self.shrinkPerDeviation, 0)
+            var sizes: [(width: Double, height: Double)] = []
+            var (width, height) = (size.width.points, size.height.points)
+            while left > 1.0001 {
+                let by = min(2, left)
+                left /= by
+                (width, height) = (max(1, (width / by).rounded()), max(1, (height / by).rounded()))
+                let small = try shrunk(step)
+                // Setting its size empties it.
+                try small.canvas.setWidth(width)
+                try small.canvas.setHeight(height)
+                try small.context.drawCanvasScaled(current, 0, 0, width, height)
+                sizes.append((width, height))
+                (current, step) = (small.canvas, step + 1)
+            }
+            // Each smaller one drawn into the one before it, which its own picture has left.
+            for larger in stride(from: step - 2, through: 0, by: -1) {
+                let onto = try shrunk(larger)
+                try onto.context.clearRect(0, 0, sizes[larger].width, sizes[larger].height)
+                try onto.context.drawCanvasScaled(current, 0, 0, sizes[larger].width, sizes[larger].height)
+                current = onto.canvas
+            }
+            try context.drawCanvasScaled(current, 0, 0, size.width.points, size.height.points)
+        }
+    }
+
+    /// How many of a layer's pixels become one, for each point of a blur's standard deviation, where the canvas has
+    /// no filter. Shrunk by halves to this, a shape's edge is on average 5 to 9 of 255 levels from a true Gaussian's
+    /// at radii from 2 to 20, and at worst about 25 in one pixel, measured in Safari's engine over many positions of
+    /// the edge: how far off it is depends on where the edge falls among the larger pixels, so it isn't the same
+    /// blur, and something blurred that moves can shimmer a little.
+    private static var shrinkPerDeviation: Double { 1.5 }
+
+    /// Whether the canvas has CSS filters, asked once.
+    private func hasFilter() throws(JSException) -> Bool {
+        if let hasFilter = filterKnown { return hasFilter }
+        let has = try ObjectProperties.has(context.jsObject, "filter")
+        filterKnown = has
+        return has
+    }
+
+    /// A canvas to draw a layer smaller on, by its place among the steps, made when first needed.
+    private func shrunk(_ step: Int) throws(JSException) -> (canvas: CanvasElement, context: CanvasContext) {
+        while smalls.count <= step {
+            let canvas = try pageDocument.createElement("canvas")
+            smalls.append((canvas, try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))))
+        }
+        return smalls[step]
     }
 
     /// Masked items: drawn on a layer of their own, kept only where the mask's items, drawn on another, are opaque,

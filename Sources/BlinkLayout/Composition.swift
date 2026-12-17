@@ -127,6 +127,8 @@ public struct Layer {
     /// How far it's turned around its anchor.
     public let rotation: Animated<Angle>
     public let opacity: Animated<Opacity>
+    /// What's done to its picture once it's drawn, in order: all of it, as scaled, turned and opaque as it is.
+    public internal(set) var filters: [Blink.Filter]
 
     public enum Content {
         case box(Box)
@@ -198,7 +200,6 @@ public struct Layer {
         /// Drawn never past half the shorter side.
         public let radius: Animated<Distance>
         public let paint: Blink.Box.Paint
-        public let glow: Blink.Box.Glow?
     }
 
     /// Text in its frame, which is as big as its lines: each line where layout put it.
@@ -297,7 +298,7 @@ public struct Layer {
 }
 
 extension Layer.Box {
-    init(_ box: Blink.Box) { (radius, paint, glow) = (box.radius, box.paint, box.glow) }
+    init(_ box: Blink.Box) { (radius, paint) = (box.radius, box.paint) }
 }
 
 extension Size {
@@ -332,6 +333,8 @@ public struct Picture {
         case video(Video)
         /// Items showing only through others.
         case masked(Masked)
+        /// Items drawn as one picture, with a filter on it.
+        case filtered(Filtered)
 
         public var identity: Identity {
             switch self {
@@ -342,14 +345,16 @@ public struct Picture {
             case .image(let image): image.identity
             case .video(let video): video.identity
             case .masked(let masked): masked.identity
+            case .filtered(let filtered): filtered.identity
             }
         }
 
-        /// The items it holds, as a layer's `sublayers`: a masked item's, and its mask's. The one place that knows
-        /// which items hold others.
+        /// The items it holds, as a layer's `sublayers`: a masked item's and its mask's, and a filtered item's. The
+        /// one place that knows which items hold others.
         public var subitems: [Item] {
             switch self {
             case .masked(let masked): masked.items + masked.mask
+            case .filtered(let filtered): filtered.items
             case .box, .text, .line, .shape, .image, .video: []
             }
         }
@@ -364,7 +369,6 @@ public struct Picture {
         public let radius: Distance
         public let paint: Paint
         public let opacity: Opacity
-        public let glow: Glow?
     }
 
     public enum Paint: Hashable {
@@ -385,11 +389,18 @@ public struct Picture {
         public let end: Anchor
     }
 
-    /// A soft light around a box, as big as it's drawn.
-    public struct Glow: Hashable {
-        public let color: Color
-        public let radius: Distance
-        public let opacity: Opacity
+    /// Something done to items' picture once they're drawn, at a moment and as big as they're drawn: softened, or a
+    /// soft copy of their shape in a colour behind them. A radius is a Gaussian blur's standard deviation.
+    public enum Filter: Hashable {
+        case blur(radius: Distance)
+        case shadow(color: Color, radius: Distance, offset: Point)
+    }
+
+    /// Items drawn as one picture, with a filter on it.
+    public struct Filtered {
+        public let identity: Identity
+        public let items: [Item]
+        public let filter: Filter
     }
 
     /// A video's picture at a moment, where it's drawn in the scene, and which moment of the clip shows.
@@ -501,6 +512,27 @@ public struct Picture {
     static func items(_ layers: [Layer], at moment: Moment, _ inputs: Inputs, in space: Space) -> [Item] {
         layers.flatMap { layer -> [Item] in
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
+            // Its last filter is on the picture of all it is with the filters before it.
+            if let filter = layer.filters.last {
+                var held = layer
+                held.filters.removeLast()
+                // As big as the layer is drawn, as its radius and what's in it are.
+                let scale = space.scale * value(layer.scale)
+                let resolved: Filter =
+                    switch filter {
+                    case .blur(let radius): .blur(radius: value(radius).scaled(scale))
+                    case .shadow(let color, let radius, let offset):
+                        .shadow(
+                            color: value(color), radius: value(radius).scaled(scale),
+                            offset: Point(x: offset.x * scale.factor, y: offset.y * scale.factor))
+                    }
+                return [
+                    .filtered(
+                        Filtered(
+                            identity: layer.identity.appending(.filter(held.filters.count)),
+                            items: items([held], at: moment, inputs, in: space), filter: resolved))
+                ]
+            }
             let size = value(layer.size)
             let inner = space.inside(
                 at: value(layer.position),
@@ -528,11 +560,7 @@ public struct Picture {
                         Box(
                             identity: layer.identity, center: center, size: size.scaled(scale), rotation: rotation,
                             radius: Distance(clamping: min(value(box.radius).points, shorter / 2)).scaled(scale),
-                            paint: paint, opacity: opacity,
-                            glow: box.glow.map {
-                                Glow(
-                                    color: value($0.color), radius: $0.radius.scaled(scale), opacity: value($0.opacity))
-                            }))
+                            paint: paint, opacity: opacity))
                 ]
             case .text(let text):
                 // Each piece on its own, known by its place among the text's pieces.

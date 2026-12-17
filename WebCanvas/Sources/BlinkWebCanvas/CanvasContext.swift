@@ -36,6 +36,17 @@ public import JavaScriptKit
     @JSFunction(jsName: "drawImage") func drawCanvas(_ canvas: CanvasElement, _ x: Double, _ y: Double)
         throws(JSException)
     @JSSetter public func setGlobalCompositeOperation(_ value: String) throws(JSException)
+    @JSFunction(jsName: "drawImage") func drawCanvasScaled(
+        _ canvas: CanvasElement, _ x: Double, _ y: Double, _ width: Double, _ height: Double
+    ) throws(JSException)
+    /// What's drawn casts a soft copy of its shape in this colour: transparent for none.
+    @JSSetter func setShadowColor(_ value: String) throws(JSException)
+    /// How soft the copy is: about twice a Gaussian blur's standard deviation.
+    @JSSetter func setShadowBlur(_ value: Double) throws(JSException)
+    @JSSetter func setShadowOffsetX(_ value: Double) throws(JSException)
+    @JSSetter func setShadowOffsetY(_ value: Double) throws(JSException)
+    /// A CSS filter on what's drawn, `none` for none. Not every browser's canvas has it: see `CanvasFilters`.
+    @JSSetter func setFilter(_ value: String) throws(JSException)
     @JSSetter public func setGlobalAlpha(_ value: Double) throws(JSException)
     @JSSetter public func setFillStyle(_ value: String) throws(JSException)
     @JSSetter public func setStrokeStyle(_ value: String) throws(JSException)

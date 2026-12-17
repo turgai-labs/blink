@@ -43,28 +43,13 @@ public enum SVGRenderer {
                 + "preserveAspectRatio=\"none\" href=\"\(Format.reference(asset))\"/>"
         }
         let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs)
-        let filters = blurs(in: composition.everyLayer).sorted().map {
-            "<filter id=\"blink-blur-\($0)\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feGaussianBlur stdDeviation=\"\($0)\"/></filter>"
-        }
         let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
         let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">"
-            + "<defs>\(style)\(filters.joined())\(pictures.joined())</defs>"
+            + "<defs>\(style)\(pictures.joined())</defs>"
             + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
             + composition.layers.map { drawing.layer($0, start: .start) }.joined() + "</svg>"
-    }
-
-    /// The blur radii a scene's glows need, each defined once as a filter.
-    static func blurs(in layers: [Layer]) -> Set<Int> {
-        Set(
-            layers.compactMap {
-                if case .box(let box) = $0.content, let glow = box.glow {
-                    Int(glow.radius.points.rounded())
-                } else {
-                    nil
-                }
-            })
     }
 }
 
@@ -132,7 +117,7 @@ extension SVGRenderer {
                 ),
             ]
             .map { (type: $0.0, keys: collapsed($0.1), none: $0.2) }
-            let inner = content(layer, start: start)
+            let inner = filtered(content(layer, start: start), by: layer, start: start)
             let placed: String
             if parts.allSatisfy({ $0.keys.values.count == 1 }) {
                 let fixed = parts.filter { $0.keys.values[0] != $0.none }.map { "\($0.type)(\($0.keys.values[0]))" }
@@ -147,6 +132,46 @@ extension SVGRenderer {
             }
             let opacity = collapsed(keys(layer.opacity, start: start).map { Format.number($0.value) })
             return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
+        }
+
+        /// A layer's drawing with its filters on it, the first innermost: each a group drawn through an SVG filter,
+        /// in the layer's own space, so it's scaled and turned with the layer. A filter reaches as far past the
+        /// layer's frame as it spreads, and as far again as the frame is big, for what the layer holds outside it.
+        private func filtered(_ inner: String, by layer: Layer, start: Moment) -> String {
+            guard !layer.filters.isEmpty else { return inner }
+            let sizes = keys(layer.size, start: start).values
+            let (width, height) = (
+                sizes.map(\.width.points).max() ?? 0, sizes.map(\.height.points).max() ?? 0
+            )
+            return layer.filters.enumerated().reduce(inner) { inner, filter in
+                let id = "\(Format.id("blink-filter", layer.identity))-\(filter.offset)"
+                let radius: Keys<Distance>
+                let (primitive, reach): (String, Double)
+                switch filter.element {
+                case .blur(let animated):
+                    radius = keys(animated, start: start)
+                    primitive = element(
+                        "feGaussianBlur", [attribute("stdDeviation", radius.map { Format.number($0.points) })])
+                    reach = 0
+                case .shadow(let color, let animated, let offset):
+                    radius = keys(animated, start: start)
+                    primitive = element(
+                        "feDropShadow",
+                        [
+                            .plain("dx=\"\(Format.number(offset.x))\" dy=\"\(Format.number(offset.y))\""),
+                            attribute("stdDeviation", radius.map { Format.number($0.points) }),
+                            attribute("flood-color", keys(color, start: start).map(Format.color)),
+                        ])
+                    reach = max(abs(offset.x), abs(offset.y))
+                }
+                // A Gaussian is as good as nothing three deviations out.
+                let margin = 3 * (radius.values.map(\.points).max() ?? 0) + reach + max(width, height)
+                let region =
+                    "filterUnits=\"userSpaceOnUse\" x=\"\(Format.number(-margin))\" y=\"\(Format.number(-margin))\" "
+                    + "width=\"\(Format.number(width + 2 * margin))\" height=\"\(Format.number(height + 2 * margin))\""
+                return element("filter", [.plain("id=\"\(id)\" \(region)")], holding: primitive)
+                    + element("g", [.plain("filter=\"url(#\(id))\"")], holding: inner)
+            }
         }
 
         private func content(_ layer: Layer, start: Moment) -> String {
@@ -233,16 +258,7 @@ extension SVGRenderer {
                         attribute("stroke-width", keys(width, start: start).map { Format.number($0.points) }),
                     ]
                 }
-            let glow = box.glow.map { light in
-                element(
-                    "rect",
-                    shape + [
-                        attribute("fill", keys(light.color, start: start).map(Format.color)),
-                        attribute("opacity", keys(light.opacity, start: start).map { Format.number($0.value) }),
-                        .plain("filter=\"url(#blink-blur-\(Int(light.radius.points.rounded())))\""),
-                    ])
-            }
-            return gradient + (glow ?? "") + element("rect", shape + paint)
+            return gradient + element("rect", shape + paint)
         }
 
         /// Text in its frame: each line where layout put it, as a span of its own, so the page draws the lines the

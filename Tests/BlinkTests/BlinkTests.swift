@@ -477,6 +477,63 @@ struct VideoTests {
     }
 }
 
+struct FilterTests {
+    /// An effect made of Blink's own, as a part is made of elements.
+    struct Glow: Effect {
+        let color: Color
+        var body: some Effect {
+            Blur(radius: 2)
+            Shadow(color: color, radius: 24)
+        }
+    }
+
+    static func filtered(_ items: [Picture.Item]) -> [Picture.Filtered] {
+        items.flatMap { item -> [Picture.Filtered] in
+            if case .filtered(let filtered) = item { [filtered] + Self.filtered(filtered.items) } else { [] }
+        }
+    }
+
+    @Test func anElementsFiltersApplyInTheOrderGivenTheLastOutermost() {
+        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+            Box(size: Size(width: 40, height: 40)).blur(radius: 3).shadow(color: .white, radius: 8, x: 2, y: 4)
+        }
+        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
+        #expect(
+            found.map(\.filter) == [
+                .shadow(color: .white, radius: 8, offset: Point(x: 2, y: 4)), .blur(radius: 3),
+            ])
+        // The blurred box is what the shadow is of.
+        #expect(found.first?.items.count == 1 && found.last?.items.count == 1)
+        if case .box? = found.last?.items.first {} else { Issue.record("the blur holds the box") }
+    }
+
+    @Test func anEffectYouMakeIsItsBodysFilters() {
+        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+            Text("a").effect(Glow(color: .white))
+        }
+        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
+        #expect(found.map(\.filter) == [.shadow(color: .white, radius: 24, offset: .zero), .blur(radius: 2)])
+    }
+
+    @Test func aFiltersRadiusFollowsItsTrackAndTheElementsScale() {
+        let scene = Scene(size: Size(width: 400, height: 200), length: 2) {
+            Box(size: Size(width: 40, height: 40)).blur(radius: Track<Distance>(0).linear(to: 10, over: 2)).scale(2)
+        }
+        let composition = Composition(scene, measure: CompositionTests.measure)
+        #expect(Self.filtered(composition.picture(at: 1).items).map(\.filter) == [.blur(radius: 10)])
+    }
+
+    @Test func aFilterGivenAfterAPlacementIsOnTheElementWhereItIs() {
+        // A filter is on the element's finished picture: given after a placement, it doesn't move the element.
+        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+            Box(size: Size(width: 40, height: 40)).at(Point(x: 100, y: 50)).blur(radius: 4)
+        }
+        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
+        #expect(found.count == 1)
+        if case .box(let box)? = found.first?.items.first { #expect(box.center == Point(x: 100, y: 50)) }
+    }
+}
+
 struct StretchesTests {
     @Test func aSoundIsHeardWhereItsClipMovesForward() throws {
         let clip = try #require(try VideoTests.clip())
