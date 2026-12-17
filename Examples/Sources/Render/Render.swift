@@ -1,0 +1,102 @@
+import ArgumentParser
+import Blink
+import BlinkUI
+import BlinkVideo
+import DemoScenes
+import Foundation
+import ImageIO
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Renders the demo into `out/`: videos, stills and sheets. The web pages are `Web`'s.
+@main
+struct Render: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Renders the demo into out/: videos, stills and sheets.")
+
+    @Argument(help: "What to render; all of it when none is given.")
+    var outputs: [Output] = Output.allCases
+
+    func run() async throws { try await Output.render(outputs) }
+}
+
+/// What Render makes.
+enum Output: String, CaseIterable, ExpressibleByArgument {
+    /// The scene as an HEVC video, an HEVC video in Display P3 10-bit, and a ProRes video.
+    case video
+    /// Chosen frames from Core Animation and from SwiftUI, to compare with each other and with the web.
+    case compare
+    /// A contact sheet, and a wedge of three glow sizes.
+    case sheets
+    /// A quick, rough video to check motion: half size, every other frame.
+    case draft
+
+    static let out = URL(filePath: "out", directoryHint: .isDirectory)
+    static let checkFrames = [60, 162, 210, 288, 342, 400, 450]
+
+    /// Renders each output in turn, on the main actor, where Apple's renderers run and SwiftUI draws.
+    @MainActor
+    static func render(_ outputs: [Output]) async throws {
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let geist = try Demo.geist()
+        for output in outputs { try await output.render(typeface: geist) }
+    }
+
+    @MainActor
+    func render(typeface: Typeface) async throws {
+        let renderer = try Video.Renderer()
+        switch self {
+        case .video:
+            for (name, format) in [("demo", Video.Format.hevc), ("demo-p3", .hevcP3), ("demo-prores", .proRes)] {
+                let url = Self.out.appending(path: "\(name).\(format.fileExtension)")
+                let started = ContinuousClock.now
+                let frames = try await renderer.render(
+                    Demo(label: "Core Animation", typeface: typeface).scene, to: url, format: format)
+                print("\(url.lastPathComponent): \(frames) frames in \(ContinuousClock.now - started)")
+            }
+        case .compare:
+            let scene = Demo(label: "Core Animation", typeface: typeface).scene
+            let frames = Self.checkFrames.map { scene.frames[$0] }
+            try renderer.stills(scene, at: frames, to: Self.out.appending(path: "video"))
+            try Self.swiftUIStills(
+                Demo(label: "SwiftUI", typeface: typeface).scene, at: frames, to: Self.out.appending(path: "ui"))
+            print("stills of frames \(Self.checkFrames) in out/video and out/ui")
+        case .draft:
+            let url = Self.out.appending(path: "demo-draft.mp4")
+            let started = ContinuousClock.now
+            let frames = try await renderer.render(
+                Demo(label: "Draft", typeface: typeface).scene, to: url, draft: .quick)
+            print("\(url.lastPathComponent): \(frames) frames in \(ContinuousClock.now - started)")
+        case .sheets:
+            let scene = Demo(label: "Core Animation", typeface: typeface).scene
+            try renderer.sheet(
+                scene, frames: stride(from: 0, to: scene.frames.count, by: 30).map { scene.frames[$0] }, columns: 4,
+                to: Self.out.appending(path: "sheet.png"))
+            try renderer.wedge(
+                [10, 22, 40].map { Demo(label: "glow \(Int($0.points))", typeface: typeface, glow: $0).scene },
+                at: scene.frames[288],
+                columns: 3,
+                to: Self.out.appending(path: "wedge.png"))
+            print("sheet.png, wedge.png")
+        }
+    }
+
+    /// SwiftUI's own drawing of chosen frames, as PNG pictures.
+    @MainActor
+    static func swiftUIStills(_ scene: Blink.Scene, at frames: [Frame], to directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for frame in frames {
+            let renderer = ImageRenderer(
+                content: SceneView(scene, at: frame).frame(
+                    width: scene.size.width.points, height: scene.size.height.points))
+            renderer.scale = 1
+            guard let image = renderer.cgImage,
+                let file = CGImageDestinationCreateWithURL(
+                    directory.appending(path: "frame-\(String(format: "%04d", frame.index)).png") as CFURL,
+                    UTType.png.identifier as CFString, 1, nil)
+            else { throw Video.Failure.image }
+            CGImageDestinationAddImage(file, image, nil)
+            guard CGImageDestinationFinalize(file) else { throw Video.Failure.image }
+        }
+    }
+}

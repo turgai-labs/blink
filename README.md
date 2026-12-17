@@ -112,13 +112,15 @@ The examples are a package of their own, beside Blink's, as the Composable Archi
 
 ```sh
 cd Examples
-swift run BlinkDemo
+swift run Render   # the demo as videos, stills and sheets, into out/
+swift run Web      # the examples as a small site, into out/web: open out/web/index.html
 ```
 
-writes into `Examples/out/`: the demo, in Geist, as HEVC, HEVC in Display P3 10-bit and ProRes; `demo.html`, the video
-beside its SVG; stills of the same frames from Core Animation and SwiftUI; a contact sheet; and a wedge of three glow
-sizes. Open `Examples` in Xcode and choose the `DemoScenes` scheme to watch the demo in Xcode's previews, with a
-`ScenePlayer` to play, pause and scrub it.
+`Render` writes the demo, in Geist, as HEVC, HEVC in Display P3 10-bit and ProRes, stills of the same frames from Core
+Animation and SwiftUI, a contact sheet and a wedge of three glow sizes; `swift run Render --help` lists them. `Web` writes
+each scene's SVG with controls to play, pause and scrub it, and the demo's video beside its SVG. Open `Examples` in Xcode
+and choose the `DemoScenes` scheme to watch the scenes in Xcode's previews, with a `ScenePlayer` to play, pause and
+scrub them.
 
 ## The name
 

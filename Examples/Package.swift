@@ -13,23 +13,33 @@ let package = Package(
     dependencies: [
         .package(path: ".."),
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0"),
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
     ],
     targets: [
         .target(
             name: "DemoScenes",
             dependencies: [.product(name: "Blink", package: "blink"), .product(name: "BlinkUI", package: "blink")],
-            swiftSettings: [.defaultIsolation(MainActor.self)]),
-        // The scenes made into everything Blink makes: `swift run BlinkDemo video|web|compare|sheets|draft`.
+            // Scenes are values: nonisolated, as Blink is. Their previews are SwiftUI's, on the main actor.
+            swiftSettings: [.defaultIsolation(nil)]),
+        // The scenes rendered into out/: `swift run Render [video] [compare] [sheets] [draft]`.
         .executableTarget(
-            name: "BlinkDemo",
+            name: "Render",
             dependencies: [
-                "DemoScenes",
-                .product(name: "Blink", package: "blink"), .product(name: "BlinkCoreText", package: "blink"),
-                .product(name: "BlinkLayout", package: "blink"), .product(name: "BlinkVideo", package: "blink"),
-                .product(name: "BlinkWeb", package: "blink"), .product(name: "BlinkUI", package: "blink"),
-                .product(name: "Elementary", package: "elementary"),
+                "DemoScenes", .product(name: "Blink", package: "blink"), .product(name: "BlinkVideo", package: "blink"),
+                .product(name: "BlinkUI", package: "blink"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
+        // The scenes as a small site: `swift run Web`, into out/web.
+        .executableTarget(
+            name: "Web",
+            dependencies: [
+                "DemoScenes", .product(name: "Blink", package: "blink"),
+                .product(name: "BlinkCoreText", package: "blink"),
+                .product(name: "BlinkLayout", package: "blink"), .product(name: "BlinkWeb", package: "blink"),
+                .product(name: "Elementary", package: "elementary"),
+                .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            ]),
     ]
 )
 
