@@ -34,6 +34,9 @@ enum Site {
         let entries = [
             Entry(page: "demo", title: "The demo", scene: Demo(label: "Web", typeface: typeface).scene),
             Entry(page: "line-following", title: "A line following a box", scene: LineFollowing().scene),
+            Entry(
+                page: "gallery", title: "What Blink draws",
+                scene: Gallery(typeface: typeface, horizon: try Gallery.horizon()).scene),
         ]
         for entry in entries {
             try write(ScenePage(entry: entry), as: "\(entry.page).html")

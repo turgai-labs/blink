@@ -3,9 +3,9 @@
 extension Layer {
     /// A line laid out: its points in its own space, which is the space of what holds it unless it's moved.
     public struct Line {
+        /// The points layout worked out: the ones it was given, whatever its kind.
         public let points: [Animated<Point>]
-        /// Whether its three points are a start, a control the line bends towards, and an end.
-        public let isBent: Bool
+        public let kind: Kind
         public let color: Animated<Color>
         public let width: Animated<Distance>
         public let cap: Blink.Line.Cap
@@ -18,8 +18,9 @@ extension Layer {
 
         init(_ line: Blink.Line) {
             switch line.shape {
-            case .points(let points): (placements, isBent) = (points, false)
-            case .bent(let start, let control, let end): (placements, isBent) = ([start, control, end], true)
+            case .points(let points): (placements, kind) = (points, .straight)
+            case .bent(let start, let control, let end): (placements, kind) = ([start, control, end], .bent)
+            case .elbow(let start, let end, let elbow): (placements, kind) = ([start, end], .elbow(elbow))
             }
             points = []
             (color, width, cap, insets, trim, arrows, radius) = (
@@ -28,7 +29,7 @@ extension Layer {
         }
 
         private init(_ line: Line, points: [Animated<Point>]) {
-            (self.points, isBent, placements) = (points, line.isBent, line.placements)
+            (self.points, kind, placements) = (points, line.kind, line.placements)
             (color, width, cap, insets, trim, arrows, radius) = (
                 line.color, line.width, line.cap, line.insets, line.trim, line.arrows, line.radius
             )
@@ -42,7 +43,7 @@ extension Layer {
             at moment: Moment, _ inputs: Inputs, scale: Double = 1, place: (Point) -> Point = { $0 }
         ) -> Drawing {
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
-            let path = Path(points.map { place(value($0)) }, isBent: isBent, radius: radius.points * scale)
+            let path = Path(points.map { place(value($0)) }, kind: kind, radius: radius.points * scale)
             let length = path.length
             let usable = max(0, length - scale * (insets.start.points + insets.end.points))
             func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
@@ -67,6 +68,16 @@ extension Layer {
         }
     }
 
+    /// How a line goes through its points.
+    public enum Kind: Hashable {
+        /// Straight from each point to the next.
+        case straight
+        /// From its first point to its third, bending towards its second.
+        case bent
+        /// From its first point to its second along the axes, turning once.
+        case elbow(Blink.Line.Elbow)
+    }
+
     /// A line at a moment: its whole path, the fractions of it that show, and its arrowheads.
     public struct Drawing {
         public let path: Path
@@ -79,23 +90,32 @@ extension Layer {
         public var arrowheads: [[Point]] { [startArrowhead, endArrowhead].compactMap { $0 } }
     }
 
-    /// A line's path: where it starts, then segments, straight or curved, one after another. A rounded corner is a
-    /// short curve towards the corner. Every renderer draws these same segments.
-    public struct Path {
-        public enum Segment {
-            case line(to: Point)
-            /// A quadratic curve, bending towards its control.
-            case curve(control: Point, to: Point)
-        }
+    /// A path: where it starts, then segments, one after another: a line's, straight or curved, with its corners
+    /// rounded by short curves, or a shape's, with moves to new subpaths. Every renderer draws these same segments.
+    public struct Path: Hashable {
+        public typealias Segment = Blink.Path.Segment
 
         public let start: Point
         public let segments: [Segment]
 
-        init(_ points: [Point], isBent: Bool, radius: Double) {
-            start = points.first ?? .zero
-            if isBent, points.count == 3 {
-                segments = [.curve(control: points[1], to: points[2])]
+        public init(start: Point, segments: [Segment]) { (self.start, self.segments) = (start, segments) }
+
+        init(_ given: [Point], kind: Kind, radius: Double) {
+            start = given.first ?? .zero
+            let points: [Point]
+            switch kind {
+            case .bent where given.count == 3:
+                segments = [.quadratic(control: given[1], to: given[2])]
                 return
+            case .elbow(let elbow) where given.count == 2:
+                let (from, to) = (given[0], given[1])
+                let corner =
+                    switch elbow {
+                    case .horizontalFirst: Point(x: to.x, y: from.y)
+                    case .verticalFirst: Point(x: from.x, y: to.y)
+                    }
+                points = [from, corner, to]
+            case .straight, .bent, .elbow: points = given
             }
             guard points.count > 2, radius > 0 else {
                 segments = points.dropFirst().map { .line(to: $0) }
@@ -107,33 +127,82 @@ extension Layer {
                 let (before, corner, after) = (points[index - 1], points[index], points[index + 1])
                 let cut = min(radius, Self.distance(before, corner) / 2, Self.distance(corner, after) / 2)
                 segments.append(.line(to: Self.towards(corner, before, by: cut)))
-                segments.append(.curve(control: corner, to: Self.towards(corner, after, by: cut)))
+                segments.append(.quadratic(control: corner, to: Self.towards(corner, after, by: cut)))
             }
             segments.append(.line(to: points[points.count - 1]))
             self.segments = segments
         }
 
+        /// The same path with every point moved: the curves stay the same curves under any turn, scale or move.
+        public func map(_ place: (Point) -> Point) -> Path {
+            Path(
+                start: place(start),
+                segments: segments.map {
+                    switch $0 {
+                    case .move(let to): .move(to: place(to))
+                    case .line(let to): .line(to: place(to))
+                    case .quadratic(let control, let to): .quadratic(control: place(control), to: place(to))
+                    case .cubic(let control1, let control2, let to):
+                        .cubic(control1: place(control1), control2: place(control2), to: place(to))
+                    case .close: .close
+                    }
+                })
+        }
+
+        /// Its subpaths, each starting at its own move, as paths of their own.
+        public var subpaths: [Path] {
+            var paths: [Path] = []
+            var (start, segments) = (self.start, [Segment]())
+            for segment in self.segments {
+                if case .move(let to) = segment {
+                    paths.append(Path(start: start, segments: segments))
+                    (start, segments) = (to, [])
+                } else {
+                    segments.append(segment)
+                }
+            }
+            return paths + [Path(start: start, segments: segments)]
+        }
+
         /// How long it is, along its curves.
         public var length: Double { pieces.reduce(0) { $0 + Self.distance($1.0, $1.1) } }
 
-        /// The path as short straight pieces, finely enough to measure and follow its curves.
+        /// The path as short straight pieces, finely enough to measure and follow its curves. A move leaves a gap.
         var pieces: [(Point, Point)] {
-            var current = start
+            var (current, subpathStart) = (start, start)
+            func sampled(_ point: (Double) -> Point) -> [(Point, Point)] {
+                let points = (0...16).map { point(Double($0) / 16) }
+                return zip(points, points.dropFirst()).map { ($0, $1) }
+            }
             return segments.flatMap { segment -> [(Point, Point)] in
+                let from = current
                 switch segment {
+                case .move(let to):
+                    (current, subpathStart) = (to, to)
+                    return []
                 case .line(let end):
-                    defer { current = end }
-                    return [(current, end)]
-                case .curve(let control, let end):
-                    let from = current
-                    defer { current = end }
-                    let points = (0...16).map { step -> Point in
-                        let t = Double(step) / 16
-                        return Point(
+                    current = end
+                    return [(from, end)]
+                case .close:
+                    current = subpathStart
+                    return [(from, subpathStart)]
+                case .quadratic(let control, let end):
+                    current = end
+                    return sampled { t in
+                        Point(
                             x: (1 - t) * (1 - t) * from.x + 2 * (1 - t) * t * control.x + t * t * end.x,
                             y: (1 - t) * (1 - t) * from.y + 2 * (1 - t) * t * control.y + t * t * end.y)
                     }
-                    return zip(points, points.dropFirst()).map { ($0, $1) }
+                case .cubic(let control1, let control2, let end):
+                    current = end
+                    return sampled { t in
+                        let u = 1 - t
+                        return Point(
+                            x: u * u * u * from.x + 3 * u * u * t * control1.x + 3 * u * t * t * control2.x + t * t * t
+                                * end.x,
+                            y: u * u * u * from.y + 3 * u * u * t * control1.y + 3 * u * t * t * control2.y + t * t * t
+                                * end.y)
+                    }
                 }
             }
         }

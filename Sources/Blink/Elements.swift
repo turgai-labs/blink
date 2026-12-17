@@ -41,6 +41,8 @@ public struct Node: Element {
         case box(Box)
         case text(Text)
         case line(Line)
+        case path(Path)
+        case image(Image)
         /// Elements in a space of their own, moving together.
         case group([Node])
         /// Elements one after another, one under another or side by side.
@@ -59,10 +61,13 @@ public struct Node: Element {
     public internal(set) var placement: Animated<Placement> = .constant(.inLayout)
     public internal(set) var anchor: Anchor = .center
     public internal(set) var scale: Animated<Scale> = 1
+    public internal(set) var rotation: Animated<Angle> = .constant(.zero)
     public internal(set) var opacity: Animated<Opacity> = 1
     public internal(set) var padding: Insets = .zero
     /// What's drawn behind it, filling its frame; none when nothing is.
     public internal(set) var background: Box?
+    /// What it shows through, laid out in its frame: it shows where they're opaque. None when it all shows.
+    public internal(set) var mask: [Node]?
     /// The font for the text in it that has none of its own; none when it takes the one around it.
     public internal(set) var font: Font?
     /// The weight for that font; none when it keeps the font's own.
@@ -70,10 +75,10 @@ public struct Node: Element {
     /// The modifiers given so far, to know when another one has to wrap the node first.
     var given: Set<Modifier> = []
 
-    /// What a modifier gives a node, innermost first: padding goes round what it is, a background behind that, and
-    /// where it is, its scale and its opacity apply to all of it.
+    /// What a modifier gives a node, innermost first: padding goes round what it is, a background behind that, a mask
+    /// over both, and where it is, its scale, turn and opacity apply to all of it.
     enum Modifier: Int, Comparable {
-        case padding, background, placement, scale, opacity
+        case padding, background, mask, placement, scale, rotation, opacity
 
         static func < (a: Modifier, b: Modifier) -> Bool { a.rawValue < b.rawValue }
     }
@@ -88,6 +93,8 @@ public struct Node: Element {
         switch content {
         case .box: "box"
         case .line: "line"
+        case .path: "path"
+        case .image: "image"
         case .text: "text"
         case .group: "group"
         case .stack: "stack"
@@ -138,6 +145,12 @@ extension Element {
         at(point.animated.map(Placement.init), anchor: anchor)
     }
     public func at(_ point: Point, anchor: Anchor = .center) -> some Element { at(Placement(point), anchor: anchor) }
+    /// Turned around its anchor, as SwiftUI's `rotationEffect`: what's around it isn't moved.
+    public func rotation(_ angle: Animated<Angle>) -> some Element {
+        eachNode { $0.modified(.rotation) { $0.rotation = angle } }
+    }
+    public func rotation(_ angle: some AnimatedConvertible<Angle>) -> some Element { rotation(angle.animated) }
+    public func rotation(_ angle: Angle) -> some Element { rotation(Animated.constant(angle)) }
     public func scale(_ scale: Animated<Scale>) -> some Element {
         eachNode { $0.modified(.scale) { $0.scale = scale } }
     }
@@ -160,6 +173,15 @@ extension Element {
     public func background(_ box: Box) -> some Element {
         eachNode { $0.modified(.background) { $0.background = box } }
     }
+    /// Shows only where the mask's elements are opaque, and as opaque as they are, as SwiftUI's `mask` and Core
+    /// Animation's mask layer do. They're laid out in the element's frame, in its middle, and can move as any element
+    /// does: a box growing across it wipes it on.
+    public func mask(@ElementBuilder _ mask: () -> Elements) -> some Element {
+        let nodes = mask()._nodes
+        return eachNode { $0.modified(.mask) { $0.mask = nodes } }
+    }
+    /// Shows only what's inside its frame, as SwiftUI's `clipped` does.
+    public func clipped() -> some Element { mask { Box() } }
     /// The font for every text in the element that has none of its own, as SwiftUI's `.font` sets its environment: a
     /// font closer to a text wins.
     public func font(_ font: Font) -> some Element {
@@ -190,9 +212,10 @@ public struct Box: Element {
         public let opacity: Animated<Opacity>
     }
 
-    /// How a box is painted: filled, or outlined.
+    /// How a box is painted: filled with a colour or a gradient, or outlined.
     public enum Paint {
         case fill(Animated<Color>)
+        case gradient(LinearGradient)
         case stroke(Animated<Color>, width: Animated<Distance>)
     }
 
@@ -212,6 +235,7 @@ public struct Box: Element {
     public func radius(_ radius: some AnimatedConvertible<Distance>) -> Box { self.radius(radius.animated) }
     public func fill(_ color: some AnimatedConvertible<Color>) -> Box { changed { $0.paint = .fill(color.animated) } }
     public func fill(_ color: Color) -> Box { fill(Animated.constant(color)) }
+    public func fill(_ gradient: LinearGradient) -> Box { changed { $0.paint = .gradient(gradient) } }
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance>) -> Box {
         changed { $0.paint = .stroke(color.animated, width: width) }
     }
@@ -244,6 +268,13 @@ public struct Text: Element {
     public private(set) var alignment: HorizontalAlignment = .leading
     /// Room between its lines.
     public private(set) var lineSpacing: Distance = .zero
+    /// How it shows, piece by piece, and how much of it shows; all of it when it isn't revealed.
+    public private(set) var reveal: (unit: Unit, fraction: Animated<Double>)?
+
+    /// The pieces text shows in when it's revealed.
+    public enum Unit: Hashable {
+        case characters, words, lines
+    }
 
     public init(_ string: String) { self.string = string }
 
@@ -267,6 +298,14 @@ public struct Text: Element {
         text.alignment = alignment
         return text
     }
+    /// Shows a fraction of it, as After Effects' text animators' range selector does: its characters, words or lines
+    /// fade in one after another as the fraction goes from 0, none of it, to 1, all of it. Its layout stays the same.
+    public func reveal(by unit: Unit, _ fraction: Animated<Double>) -> Text {
+        var text = self
+        text.reveal = (unit, fraction)
+        return text
+    }
+    public func reveal(by unit: Unit, _ fraction: Track<Double>) -> Text { reveal(by: unit, .track(fraction)) }
     public func lineSpacing(_ spacing: Distance) -> Text {
         var text = self
         text.lineSpacing = spacing
@@ -370,4 +409,37 @@ public struct Run: Element {
 
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.run(window, nodes))] }
+}
+
+/// Colours blending from one point of what it fills to another, as SwiftUI's `LinearGradient`: its ends are points of
+/// the box, so it moves, grows and turns with it. Each stop's colour can move as any colour does.
+public struct LinearGradient {
+    /// A colour at a place along the gradient, from 0 at its start to 1 at its end.
+    public struct Stop {
+        public let color: Animated<Color>
+        public let location: Double
+
+        public init(_ color: some AnimatedConvertible<Color>, at location: Double) {
+            self.color = color.animated
+            self.location = location.isFinite ? min(1, max(0, location)) : 0
+        }
+        public init(_ color: Color, at location: Double) { self.init(Animated.constant(color), at: location) }
+    }
+
+    public let stops: [Stop]
+    public let start: Anchor
+    public let end: Anchor
+
+    /// Stops at their places, in order along the gradient.
+    public static func linearGradient(stops: [Stop], from start: Anchor, to end: Anchor) -> LinearGradient {
+        precondition(!stops.isEmpty, "a gradient has a colour at least")
+        return LinearGradient(stops: stops.sorted { $0.location < $1.location }, start: start, end: end)
+    }
+    /// Colours spread evenly from one end to the other.
+    public static func linearGradient(_ colors: [Color], from start: Anchor, to end: Anchor) -> LinearGradient {
+        linearGradient(
+            stops: colors.enumerated().map { place, color in
+                Stop(color, at: colors.count > 1 ? Double(place) / Double(colors.count - 1) : 0)
+            }, from: start, to: end)
+    }
 }

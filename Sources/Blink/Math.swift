@@ -44,4 +44,22 @@ enum Math {
             Musl.cos(x)
         #endif
     }
+    static func acos(_ x: Double) -> Double {
+        #if canImport(Darwin)
+            Darwin.acos(x)
+        #elseif canImport(Glibc)
+            Glibc.acos(x)
+        #else
+            Musl.acos(x)
+        #endif
+    }
+    static func tan(_ x: Double) -> Double {
+        #if canImport(Darwin)
+            Darwin.tan(x)
+        #elseif canImport(Glibc)
+            Glibc.tan(x)
+        #else
+            Musl.tan(x)
+        #endif
+    }
 }

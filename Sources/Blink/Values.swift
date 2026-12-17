@@ -56,6 +56,22 @@ public struct Scale: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLi
     public static func * (a: Scale, b: Scale) -> Scale { Scale(clamping: a.factor * b.factor) }
 }
 
+/// How far something is turned, as SwiftUI's `Angle`: clockwise in a scene, whose y grows downwards. Any number of
+/// whole turns: `.degrees(720)` spins twice.
+public struct Angle: Hashable {
+    public let radians: Double
+
+    private init(radians: Double) { self.radians = radians.isFinite ? radians : 0 }
+
+    public static func radians(_ radians: Double) -> Angle { Angle(radians: radians) }
+    public static func degrees(_ degrees: Double) -> Angle { Angle(radians: degrees * .pi / 180) }
+    public static var zero: Self { Angle(radians: 0) }
+
+    public var degrees: Double { radians * 180 / .pi }
+    public var cosine: Double { Math.cos(radians) }
+    public var sine: Double { Math.sin(radians) }
+}
+
 /// How opaque something is, from 0 (unseen) to 1 (solid).
 public struct Opacity: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
     public let value: Double

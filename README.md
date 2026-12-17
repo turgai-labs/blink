@@ -62,14 +62,17 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 
 - **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Box` is a rounded
   rectangle, filled or outlined, with an optional glow. `Stack` lines elements up side by side, one under another, or
-  layered on top of each other, moving as one. `Group` groups elements with no layout of its own and gives each of
+  layered on top of each other, moving as one. `Path` draws SVG path data, as icon sets ship it, filled or stroked and
+  drawn on with `.trim`. `Image` draws a PNG or JPEG `ImageAsset`, fitted into its size or filling it. `Group` groups elements with no layout of its own and gives each of
   them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time. A part is a struct whose
   `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes before them, as SwiftUI's do:
-  `.padding`, `.frame`, `.background`, `.font`, `.at`, `.scale`, `.opacity`.
+  `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.scale`, `.rotation`, `.opacity`. A box
+  fills with a colour or a `.linearGradient`; text can `.reveal(by:)` its characters, words or lines, as After Effects'
+  text animators do.
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
   scene, another element's place (`.place(of:)`), or a mix of them, so it can move from its place in a stack to
   somewhere else along a track.
-- **Lines.** `Line(from:to:)`, bent `through:` a point, or through `points:`, each a placement, so a line runs from
+- **Lines.** `Line(from:to:)`, bent `through:` a point, turning once at an `elbow:`, or through `points:`, each a placement, so a line runs from
   one element to another (`.place(of: "agent", at: .trailing)`) and follows them as they move. `.stroke`, `.inset`,
   `.radius`, `.trim(from:to:)` to draw it on, as After Effects' Trim Paths and SwiftUI's `trim`, and `.arrow(at:)`.
 - **Values.** A property is a constant, a `Track`, a function of time (sampled where Swift can't run), or an input given
@@ -118,7 +121,8 @@ swift run Web      # the examples as a small site, into out/web: open out/web/in
 
 `Render` writes the demo, in Geist, as HEVC, HEVC in Display P3 10-bit and ProRes, stills of the same frames from Core
 Animation and SwiftUI, a contact sheet and a wedge of three glow sizes; `swift run Render --help` lists them. `Web` writes
-each scene's SVG with controls to play, pause and scrub it, and the demo's video beside its SVG. Open `Examples` in Xcode
+each scene's SVG with controls to play, pause and scrub it, and the demo's video beside its SVG. The gallery has a cell
+for each kind of drawing, to compare the three outputs one thing at a time. Open `Examples` in Xcode
 and choose the `DemoScenes` scheme to watch the scenes in Xcode's previews, with a `ScenePlayer` to play, pause and
 scrub them.
 

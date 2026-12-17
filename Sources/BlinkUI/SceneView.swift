@@ -3,6 +3,7 @@
     internal import BlinkCoreText
     public import BlinkLayout
     public import SwiftUI
+    internal import ImageIO
 
     /// A scene drawn live by SwiftUI, sharp at any size: playing in a loop, or held at one frame. It draws a composition
     /// made once, as SwiftUI's `VideoPlayer` plays a player made once: laying a scene out measures all its text, which
@@ -69,12 +70,24 @@
             let scale = min(space.width / max(width, 1), space.height / max(height, 1))
             context.translateBy(x: (space.width - width * scale) / 2, y: (space.height - height * scale) / 2)
             context.scaleBy(x: scale, y: scale)
-            context.fill(Path(CGRect(x: 0, y: 0, width: width, height: height)), with: .color(Self.swiftUI(background)))
+            context.fill(
+                SwiftUI.Path(CGRect(x: 0, y: 0, width: width, height: height)), with: .color(Self.swiftUI(background)))
+            Self.draw(items, in: context)
+        }
+
+        /// Items in order, those behind first; masked ones only where their mask's items are opaque.
+        private static func draw(_ items: [Item], in context: GraphicsContext) {
             for item in items {
                 switch item {
-                case .box(let box): Self.draw(box, in: context)
-                case .text(let text): Self.draw(text, in: context)
-                case .line(let line): Self.draw(line, in: context)
+                case .box(let box): draw(box, in: context)
+                case .text(let text): draw(text, in: context)
+                case .line(let line): draw(line, in: context)
+                case .shape(let shape): draw(shape, in: context)
+                case .image(let image): draw(image, in: context)
+                case .masked(let masked):
+                    var through = context
+                    through.clipToLayer { mask in draw(masked.mask, in: mask) }
+                    draw(masked.items, in: through)
                 }
             }
         }
@@ -83,7 +96,8 @@
             let rect = CGRect(
                 x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
                 width: box.size.width.points, height: box.size.height.points)
-            let path = Path(roundedRect: rect, cornerRadius: box.radius.points, style: .circular)
+            let path = SwiftUI.Path(roundedRect: rect, cornerRadius: box.radius.points, style: .circular)
+                .applying(turning(around: box.center, by: box.rotation))
             if let glow = box.glow {
                 var light = context
                 light.opacity = (glow.opacity * box.opacity).value
@@ -96,6 +110,20 @@
             shape.opacity = box.opacity.value
             switch box.paint {
             case .fill(let color): shape.fill(path, with: .color(swiftUI(color)))
+            case .gradient(let gradient):
+                // Its ends are points of the box, turned with it.
+                let turn = turning(around: box.center, by: box.rotation)
+                func point(_ anchor: Blink.Anchor) -> CGPoint {
+                    CGPoint(x: rect.minX + anchor.x * rect.width, y: rect.minY + anchor.y * rect.height).applying(turn)
+                }
+                shape.fill(
+                    path,
+                    with: .linearGradient(
+                        SwiftUI.Gradient(
+                            stops: gradient.stops.map {
+                                SwiftUI.Gradient.Stop(color: swiftUI($0.color), location: $0.location)
+                            }),
+                        startPoint: point(gradient.start), endPoint: point(gradient.end)))
             case .stroke(let color, let width):
                 shape.stroke(path, with: .color(swiftUI(color)), lineWidth: width.points)
             }
@@ -104,6 +132,7 @@
         private static func draw(_ text: BlinkLayout.Picture.Text, in context: GraphicsContext) {
             var writing = context
             writing.opacity = text.opacity.value
+            writing.concatenate(turning(around: text.center, by: text.rotation))
             writing.draw(
                 SwiftUI.Text(text.string).font(SwiftUI.Font(text.font.coreText)).foregroundStyle(swiftUI(text.color)),
                 at: CGPoint(x: text.center.x, y: text.center.y), anchor: .center)
@@ -112,32 +141,92 @@
         /// A line: its path trimmed as SwiftUI trims, and its arrowheads.
         private static func draw(_ line: BlinkLayout.Picture.Line, in context: GraphicsContext) {
             let drawing = line.drawing
-            var path = Path()
-            path.move(to: CGPoint(x: drawing.path.start.x, y: drawing.path.start.y))
-            for segment in drawing.path.segments {
-                switch segment {
-                case .line(let end): path.addLine(to: CGPoint(x: end.x, y: end.y))
-                case .curve(let control, let end):
-                    path.addQuadCurve(to: CGPoint(x: end.x, y: end.y), control: CGPoint(x: control.x, y: control.y))
-                }
-            }
-            let cap: CGLineCap =
-                switch line.cap {
-                case .butt: .butt
-                case .round: .round
-                case .square: .square
-                }
+            let path = swiftUIPath(drawing.path)
+            let cap = lineCap(line.cap)
             var stroke = context
             stroke.opacity = line.opacity.value
             stroke.stroke(
                 path.trimmedPath(from: drawing.from, to: drawing.to), with: .color(swiftUI(line.color)),
                 style: StrokeStyle(lineWidth: line.width.points, lineCap: cap, lineJoin: .round))
-            var heads = Path()
+            var heads = SwiftUI.Path()
             for head in drawing.arrowheads {
                 heads.addLines(head.map { CGPoint(x: $0.x, y: $0.y) })
                 heads.closeSubpath()
             }
             stroke.fill(heads, with: .color(swiftUI(line.color)))
+        }
+
+        /// A shape: filled, or its outline trimmed as SwiftUI trims.
+        private static func draw(_ shape: BlinkLayout.Picture.Shape, in context: GraphicsContext) {
+            var drawing = context
+            drawing.opacity = shape.opacity.value
+            let path = swiftUIPath(shape.path)
+            switch shape.paint {
+            case .fill(let color): drawing.fill(path, with: .color(swiftUI(color)))
+            case .stroke(let color, let width, let cap, let from, let to):
+                // A stroke of nothing still draws its caps: none shows instead.
+                guard to - from > 0.00001 else { return }
+                drawing.stroke(
+                    path.trimmedPath(from: from, to: to), with: .color(swiftUI(color)),
+                    style: StrokeStyle(lineWidth: width.points, lineCap: lineCap(cap), lineJoin: .round))
+            }
+        }
+
+        /// A picture, turned around its middle.
+        private static func draw(_ image: BlinkLayout.Picture.Image, in context: GraphicsContext) {
+            guard let picture = decoded(image.asset) else { return }
+            var drawing = context
+            drawing.opacity = image.opacity.value
+            drawing.concatenate(turning(around: image.center, by: image.rotation))
+            drawing.draw(
+                SwiftUI.Image(decorative: picture, scale: 1),
+                in: CGRect(
+                    x: image.center.x - image.size.width.points / 2, y: image.center.y - image.size.height.points / 2,
+                    width: image.size.width.points, height: image.size.height.points))
+        }
+
+        /// Each picture file decoded once, as views are drawn every frame on the main actor.
+        private static var pictures: [ImageAsset: CGImage] = [:]
+
+        private static func decoded(_ asset: ImageAsset) -> CGImage? {
+            if let picture = pictures[asset] { return picture }
+            let picture = CGImageSourceCreateWithData(Data(asset.bytes) as CFData, nil).flatMap {
+                CGImageSourceCreateImageAtIndex($0, 0, nil)
+            }
+            pictures[asset] = picture
+            return picture
+        }
+
+        /// A path as SwiftUI draws it.
+        private static func swiftUIPath(_ path: BlinkLayout.Layer.Path) -> SwiftUI.Path {
+            func cg(_ point: Blink.Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
+            var drawn = SwiftUI.Path()
+            drawn.move(to: cg(path.start))
+            for segment in path.segments {
+                switch segment {
+                case .move(let to): drawn.move(to: cg(to))
+                case .line(let to): drawn.addLine(to: cg(to))
+                case .quadratic(let control, let to): drawn.addQuadCurve(to: cg(to), control: cg(control))
+                case .cubic(let control1, let control2, let to):
+                    drawn.addCurve(to: cg(to), control1: cg(control1), control2: cg(control2))
+                case .close: drawn.closeSubpath()
+                }
+            }
+            return drawn
+        }
+
+        private static func lineCap(_ cap: Blink.Line.Cap) -> CGLineCap {
+            switch cap {
+            case .butt: .butt
+            case .round: .round
+            case .square: .square
+            }
+        }
+
+        /// A turn around a point, as a transform of what's drawn in the scene's space.
+        private static func turning(around center: Blink.Point, by angle: Blink.Angle) -> CGAffineTransform {
+            CGAffineTransform(translationX: center.x, y: center.y).rotated(by: angle.radians)
+                .translatedBy(x: -center.x, y: -center.y)
         }
 
         private static func swiftUI(_ color: Blink.Color) -> SwiftUI.Color {

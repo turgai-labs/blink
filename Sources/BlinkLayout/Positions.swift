@@ -10,6 +10,7 @@ struct LayerTree {
     private var anchors: [Identity: Anchor] = [:]
     private var sizes: [Identity: Animated<Size>] = [:]
     private var scales: [Identity: Animated<Scale>] = [:]
+    private var rotations: [Identity: Animated<Angle>] = [:]
     /// When each layer's time starts, in scene time: After Effects' Start Time, set by the runs it's in.
     private var startTimes: [Identity: Moment] = [:]
     private var names: [String: Identity] = [:]
@@ -19,7 +20,8 @@ struct LayerTree {
     /// A layer: in a parent's space, or the scene's; its slot's point at its anchor; and its placement.
     mutating func add(
         _ identity: Identity, in parent: Identity?, slot: Point, placement: Animated<Placement>, anchor: Anchor,
-        size: Animated<Size>, scale: Animated<Scale>, startTime: Moment, named name: String?
+        size: Animated<Size>, scale: Animated<Scale>, rotation: Animated<Angle>, startTime: Moment,
+        named name: String?
     ) {
         parents[identity] = parent
         slots[identity] = slot
@@ -27,6 +29,7 @@ struct LayerTree {
         anchors[identity] = anchor
         sizes[identity] = size
         scales[identity] = scale
+        rotations[identity] = rotation
         startTimes[identity] = startTime
         guard let name else { return }
         precondition(names[name] == nil, "two elements are named \"\(name)\"")
@@ -89,13 +92,15 @@ struct LayerTree {
         case .place(let name, let at):
             guard let other = names[name], let startTime = startTimes[other], let anchor = anchors[other],
                 let size = sizes[other]?.onSceneTime(from: startTime),
-                let scale = scales[other]?.onSceneTime(from: startTime)
+                let scale = scales[other]?.onSceneTime(from: startTime),
+                let rotation = rotations[other]?.onSceneTime(from: startTime)
             else { preconditionFailure("no element is named \"\(name)\"") }
             let position = position(of: other).onSceneTime(from: startTime)
             // Its position is its own anchor's point; another point of its frame is found from its frame.
             let point: Animated<Point>
             if let at {
-                point = Self.framePoint(at, position: position, anchor: anchor, size: size, scale: scale)
+                point = Self.framePoint(
+                    at, position: position, anchor: anchor, size: size, scale: scale, rotation: rotation)
             } else {
                 point = position
             }
@@ -103,20 +108,24 @@ struct LayerTree {
         }
     }
 
-    /// A point of a frame, from where its anchor is, how big it is and how much it's scaled.
+    /// A point of a frame, from where its anchor is, how big it is, how much it's scaled and turned.
     private static func framePoint(
-        _ point: Anchor, position: Animated<Point>, anchor: Anchor, size: Animated<Size>, scale: Animated<Scale>
+        _ point: Anchor, position: Animated<Point>, anchor: Anchor, size: Animated<Size>, scale: Animated<Scale>,
+        rotation: Animated<Angle>
     ) -> Animated<Point> {
-        func at(_ position: Point, _ size: Size, _ scale: Scale) -> Point {
-            Point(
-                x: position.x + scale.factor * (point.x - anchor.x) * size.width.points,
-                y: position.y + scale.factor * (point.y - anchor.y) * size.height.points)
+        func at(_ position: Point, _ size: Size, _ scale: Scale, _ rotation: Angle) -> Point {
+            Transform(position: position, anchor: anchor, size: size, scale: scale, rotation: rotation)
+                .apply(to: Point(x: point.x * size.width.points, y: point.y * size.height.points))
         }
-        if let position = position.constant, let size = size.constant, let scale = scale.constant {
-            return .constant(at(position, size, scale))
+        if let position = position.constant, let size = size.constant, let scale = scale.constant,
+            let rotation = rotation.constant
+        {
+            return .constant(at(position, size, scale, rotation))
         }
         return .function { moment in
-            at(position.value(at: moment, .none), size.value(at: moment, .none), scale.value(at: moment, .none))
+            at(
+                position.value(at: moment, .none), size.value(at: moment, .none), scale.value(at: moment, .none),
+                rotation.value(at: moment, .none))
         }
     }
 
@@ -149,40 +158,53 @@ struct LayerTree {
     ) -> Animated<Point> {
         guard let anchor = anchors[layer], let startTime = startTimes[layer],
             let size = sizes[layer]?.onSceneTime(from: startTime),
-            let scale = scales[layer]?.onSceneTime(from: startTime)
+            let scale = scales[layer]?.onSceneTime(from: startTime),
+            let rotation = rotations[layer]?.onSceneTime(from: startTime)
         else { preconditionFailure("\(layer) wasn't placed") }
         let position = position(of: layer).onSceneTime(from: startTime)
-        if let point = point.constant, let at = position.constant, let size = size.constant, let scale = scale.constant
+        if let point = point.constant, let at = position.constant, let size = size.constant, let scale = scale.constant,
+            let rotation = rotation.constant
         {
-            return .constant(carry(Transform(position: at, anchor: anchor, size: size, scale: scale), point))
+            return .constant(
+                carry(Transform(position: at, anchor: anchor, size: size, scale: scale, rotation: rotation), point))
         }
         return .function { moment in
             carry(
                 Transform(
                     position: position.value(at: moment, .none), anchor: anchor, size: size.value(at: moment, .none),
-                    scale: scale.value(at: moment, .none)),
+                    scale: scale.value(at: moment, .none), rotation: rotation.value(at: moment, .none)),
                 point.value(at: moment, .none))
         }
     }
 }
 
-/// Where a layer's space sits in its parent's: its frame's top left, and how much it's scaled. What Core Animation
-/// keeps as a layer's position, anchor point, bounds and transform, for the one transform layout has: a scale.
+/// Where a layer's space sits in its parent's: its anchor's place there, and how much it's scaled and turned around
+/// it. What Core Animation keeps as a layer's position, anchor point, bounds and transform, for the transforms layout
+/// has: a scale and a turn.
 struct Transform {
-    let corner: Point
+    let position: Point
+    /// The anchor, in the layer's own space.
+    let anchor: Point
     let scale: Double
+    let cos: Double
+    let sin: Double
 
-    init(position: Point, anchor: Anchor, size: Size, scale: Scale) {
-        corner = Point(
-            x: position.x - scale.factor * anchor.x * size.width.points,
-            y: position.y - scale.factor * anchor.y * size.height.points)
+    init(position: Point, anchor: Anchor, size: Size, scale: Scale, rotation: Angle) {
+        self.position = position
+        self.anchor = Point(x: anchor.x * size.width.points, y: anchor.y * size.height.points)
         self.scale = scale.factor
+        (cos, sin) = (rotation.cosine, rotation.sine)
     }
 
-    func apply(to point: Point) -> Point { Point(x: corner.x + scale * point.x, y: corner.y + scale * point.y) }
-    /// A space scaled to nothing has no inside: every point in it is its corner.
+    func apply(to point: Point) -> Point {
+        let (x, y) = (scale * (point.x - anchor.x), scale * (point.y - anchor.y))
+        return Point(x: position.x + cos * x - sin * y, y: position.y + sin * x + cos * y)
+    }
+    /// A space scaled to nothing has no inside: every point in it is its anchor.
     func inverse(of point: Point) -> Point {
-        scale > 0 ? Point(x: (point.x - corner.x) / scale, y: (point.y - corner.y) / scale) : .zero
+        guard scale > 0 else { return anchor }
+        let (x, y) = (point.x - position.x, point.y - position.y)
+        return Point(x: anchor.x + (cos * x + sin * y) / scale, y: anchor.y + (-sin * x + cos * y) / scale)
     }
 }
 

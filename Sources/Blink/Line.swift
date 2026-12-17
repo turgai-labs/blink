@@ -9,6 +9,16 @@ public struct Line: Element {
         /// From one point to another, bent towards a third as a track's `move(through:)` bends: the third is the
         /// curve's control, which its middle lies halfway to.
         case bent(from: Placement, through: Placement, to: Placement)
+        /// From one point to another along the two axes, turning once, as a diagram's elbowed connector does.
+        case elbow(from: Placement, to: Placement, Elbow)
+    }
+
+    /// Which way an elbowed line goes first.
+    public enum Elbow: Hashable {
+        /// Across, then up or down: it turns level with its start, under or over its end.
+        case horizontalFirst
+        /// Up or down, then across: it turns under or over its start, level with its end.
+        case verticalFirst
     }
 
     /// A line's ends, for arrowheads.
@@ -45,6 +55,8 @@ public struct Line: Element {
     public init(from start: Placement, through control: Placement, to end: Placement) {
         shape = .bent(from: start, through: control, to: end)
     }
+    /// From one point to another along the two axes, turning once where they meet: rounded with `radius`.
+    public init(from start: Placement, to end: Placement, elbow: Elbow) { shape = .elbow(from: start, to: end, elbow) }
     /// Straight through each point in turn. A line has two points at least.
     public init(points: [Placement]) {
         precondition(points.count >= 2, "a line goes through two points at least")

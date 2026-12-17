@@ -49,6 +49,7 @@ extension Distance: AnimatedConvertible { public var animated: Animated<Distance
 extension Scale: AnimatedConvertible { public var animated: Animated<Scale> { .constant(self) } }
 extension Opacity: AnimatedConvertible { public var animated: Animated<Opacity> { .constant(self) } }
 extension Color: AnimatedConvertible { public var animated: Animated<Color> { .constant(self) } }
+extension Angle: AnimatedConvertible { public var animated: Animated<Angle> { .constant(self) } }
 extension Placement: AnimatedConvertible { public var animated: Animated<Placement> { .constant(self) } }
 extension Extent: AnimatedConvertible { public var animated: Animated<Extent> { .constant(self) } }
 

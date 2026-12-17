@@ -63,13 +63,15 @@ extension Composition {
         // What it holds is offered the room inside its padding, as SwiftUI's padding offers.
         let inner = room.inset(node.padding)
         let start = natural(node, offered: inner, font: font, measure)
-        let wrapped = node.padding != .zero || node.background != nil
+        let wrapped = node.padding != .zero || node.background != nil || node.mask != nil
         // The layer whose space what the node holds is in.
         let inside = wrapped ? identity.appending(.content) : identity
         let (content, natural): (Layer.Content, Animated<Size>) =
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.map { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
+            case .path(let path): (.shape(Layer.Shape(path)), .constant(path.size))
+            case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .text(let text):
                 (.text(lines(text, offered: inner, font: text.font ?? font, measure).text), .constant(start))
             case .group(let nodes), .part(_, let nodes):
@@ -113,11 +115,11 @@ extension Composition {
         tree.add(
             identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: node.placement,
             anchor: node.anchor,
-            size: frame, scale: node.scale, startTime: startTime, named: node.name)
+            size: frame, scale: node.scale, rotation: node.rotation, startTime: startTime, named: node.name)
         guard wrapped else {
             return Layer(
                 identity: identity, content: content, position: .constant(.zero), anchor: node.anchor, size: natural,
-                scale: node.scale, opacity: node.opacity)
+                scale: node.scale, rotation: node.rotation, opacity: node.opacity)
         }
 
         let middle = natural.map {
@@ -125,10 +127,10 @@ extension Composition {
         }
         tree.add(
             inside, in: identity, slot: .zero, placement: middle.map { Placement($0) }, anchor: .center, size: natural,
-            scale: 1, startTime: startTime, named: nil)
+            scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
         let held = Layer(
             identity: inside, content: content, position: .constant(.zero), anchor: .center, size: natural, scale: 1,
-            opacity: 1)
+            rotation: .constant(.zero), opacity: 1)
         let background = node.background.map { box in
             let behind = identity.appending(.background)
             let size = filling(box.size, frame)
@@ -136,14 +138,26 @@ extension Composition {
                 behind, in: identity, slot: .zero,
                 placement: frame.map { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
                 anchor: .center,
-                size: size, scale: 1, startTime: startTime, named: nil)
+                size: size, scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
             return Layer(
                 identity: behind, content: .box(Layer.Box(box)), position: .constant(.zero), anchor: .center,
-                size: size, scale: 1, opacity: 1)
+                size: size, scale: 1, rotation: .constant(.zero), opacity: 1)
         }
+        let layers = (background.map { [$0] } ?? []) + [held]
+        // A mask laid out in the frame, in its middle, as a layered stack lays out what it holds.
+        let masked: Layer.Content =
+            switch node.mask {
+            case .some(let mask):
+                .masked(
+                    layers,
+                    mask: stacked(
+                        mask, in: frame.value(at: .start, .none), under: identity.appending(.mask), in: identity,
+                        startTime: startTime, font: font, measure, &tree))
+            case .none: .group(layers)
+            }
         return Layer(
-            identity: identity, content: .group((background.map { [$0] } ?? []) + [held]), position: .constant(.zero),
-            anchor: node.anchor, size: frame, scale: node.scale, opacity: node.opacity)
+            identity: identity, content: masked, position: .constant(.zero), anchor: node.anchor, size: frame,
+            scale: node.scale, rotation: node.rotation, opacity: node.opacity)
     }
 
     /// A node's own size as the scene starts, without padding, when it's offered some room.
@@ -152,6 +166,8 @@ extension Composition {
         switch node.content {
         case .box(let box): return box.size.value(at: .start, .none).size(filling: room)
         case .line: return .zero
+        case .path(let path): return path.size
+        case .image(let image): return image.size
         case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
@@ -206,11 +222,12 @@ extension Composition {
                 }
             defer { top += height + text.lineSpacing.points }
             return Layer.Text.Line(
-                string: line.string, center: Point(x: x, y: top + height / 2), size: line.size, baseline: line.baseline)
+                string: line.string, center: Point(x: x, y: top + height / 2), size: line.size, baseline: line.baseline,
+                offsets: line.offsets)
         }
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (
-            Layer.Text(string: text.string, font: font, color: text.color, lines: lines),
+            Layer.Text(string: text.string, font: font, color: text.color, lines: lines, reveal: text.reveal),
             Size(width: Distance(clamping: width), height: Distance(clamping: height))
         )
     }
@@ -264,11 +281,13 @@ extension Layer {
             switch self.content {
             case .group(let layers): .group(layers.map { $0.positioned(in: &tree) })
             case .run(let window, let layers): .run(window, layers.map { $0.positioned(in: &tree) })
+            case .masked(let layers, let mask):
+                .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .box, .text: self.content
+            case .box, .text, .shape, .image: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity), anchor: anchor, size: size,
-            scale: scale, opacity: opacity)
+            scale: scale, rotation: rotation, opacity: opacity)
     }
 }

@@ -40,6 +40,8 @@ public struct Identity: Hashable, CustomStringConvertible {
         case background
         /// What an element is, inside its padding and in front of its background.
         case content
+        /// What an element shows through.
+        case mask
 
         public var description: String {
             switch self {
@@ -47,6 +49,7 @@ public struct Identity: Hashable, CustomStringConvertible {
             case .named(let name): name
             case .background: "background"
             case .content: "content"
+            case .mask: "mask"
             }
         }
     }

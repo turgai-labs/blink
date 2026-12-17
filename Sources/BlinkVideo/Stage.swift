@@ -6,6 +6,7 @@
     internal import CoreText
     internal import CoreVideo
     internal import Foundation
+    internal import ImageIO
     internal import Metal
     internal import QuartzCore
 
@@ -24,10 +25,18 @@
         private var boxes: [Identity: DrawnBox] = [:]
         private var texts: [Identity: DrawnText] = [:]
         private var lines: [Identity: DrawnLine] = [:]
+        private var shapes: [Identity: CAShapeLayer] = [:]
+        private var images: [Identity: CALayer] = [:]
+        /// For each masked item, a layer holding what it holds, whose mask is a layer holding its mask's items.
+        private var masks: [Identity: (holder: CALayer, mask: CALayer)] = [:]
+        /// Each picture file decoded once.
+        private var decoded: [ImageAsset: CGImage] = [:]
 
         private struct DrawnBox {
             let shape: CAShapeLayer
             let glow: CAShapeLayer
+            /// A gradient filling the box, in the box's own space, shown through its shape.
+            let gradient: CAGradientLayer
         }
         private struct DrawnText {
             let layer: CATextLayer
@@ -86,23 +95,21 @@
         func draw(_ picture: Picture) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            for (depth, item) in picture.items.enumerated() {
-                switch item {
-                case .box(let box): show(box, depth: depth)
-                case .text(let text): show(text, depth: depth)
-                case .line(let line): show(line, depth: depth)
-                }
-            }
-            let shown = Set(picture.items.map(\.identity))
+            show(picture.items, in: content)
+            let shown = Self.identities(of: picture.items)
             for (identity, layers) in boxes where !shown.contains(identity) {
                 layers.shape.isHidden = true
                 layers.glow.isHidden = true
+                layers.gradient.isHidden = true
             }
             for (identity, text) in texts where !shown.contains(identity) { text.layer.isHidden = true }
             for (identity, line) in lines where !shown.contains(identity) {
                 line.stroke.isHidden = true
                 line.arrowheads.isHidden = true
             }
+            for (identity, shape) in shapes where !shown.contains(identity) { shape.isHidden = true }
+            for (identity, image) in images where !shown.contains(identity) { image.isHidden = true }
+            for (identity, masked) in masks where !shown.contains(identity) { masked.holder.isHidden = true }
             CATransaction.commit()
             CATransaction.flush()
 
@@ -150,20 +157,84 @@
 
         // MARK: Layers
 
-        private func show(_ box: Picture.Box, depth: Int) {
-            let layers = boxes[box.identity] ?? made(for: box.identity)
+        /// Items into a layer, those behind first.
+        private func show(_ items: [Picture.Item], in parent: CALayer) {
+            for (depth, item) in items.enumerated() {
+                switch item {
+                case .box(let box): show(box, depth: depth, in: parent)
+                case .text(let text): show(text, depth: depth, in: parent)
+                case .line(let line): show(line, depth: depth, in: parent)
+                case .shape(let shape): show(shape, depth: depth, in: parent)
+                case .image(let image): show(image, depth: depth, in: parent)
+                case .masked(let masked): show(masked, depth: depth, in: parent)
+                }
+            }
+        }
+
+        /// Every item a picture shows, those in masked ones and their masks too.
+        private static func identities(of items: [Picture.Item]) -> Set<Identity> {
+            items.reduce(into: Set<Identity>()) { shown, item in
+                shown.insert(item.identity)
+                if case .masked(let masked) = item {
+                    shown.formUnion(identities(of: masked.items))
+                    shown.formUnion(identities(of: masked.mask))
+                }
+            }
+        }
+
+        private func show(_ masked: Picture.Masked, depth: Int, in parent: CALayer) {
+            let layers =
+                masks[masked.identity]
+                ?? {
+                    let made = (holder: CALayer(), mask: CALayer())
+                    made.holder.frame = parent.bounds
+                    made.mask.frame = parent.bounds
+                    made.holder.mask = made.mask
+                    parent.addSublayer(made.holder)
+                    masks[masked.identity] = made
+                    return made
+                }()
+            layers.holder.zPosition = CGFloat(depth * 2 + 1)
+            layers.holder.isHidden = false
+            show(masked.items, in: layers.holder)
+            show(masked.mask, in: layers.mask)
+        }
+
+        private func show(_ box: Picture.Box, depth: Int, in parent: CALayer) {
+            let layers = boxes[box.identity] ?? made(for: box.identity, in: parent)
             let path = CGPath(
                 roundedRect: CGRect(
                     x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
                     width: box.size.width.points, height: box.size.height.points),
-                cornerWidth: box.radius.points, cornerHeight: box.radius.points, transform: nil)
+                cornerWidth: box.radius.points, cornerHeight: box.radius.points,
+                transform: [Self.turning(around: box.center, by: box.rotation)])
             layers.shape.isHidden = false
             layers.shape.path = path
             layers.shape.opacity = Float(box.opacity.value)
             layers.shape.zPosition = CGFloat(depth * 2 + 1)
+            layers.gradient.isHidden = true
             switch box.paint {
             case .fill(let color):
                 (layers.shape.fillColor, layers.shape.strokeColor) = (Self.cgColor(color), nil)
+            case .gradient(let gradient):
+                (layers.shape.fillColor, layers.shape.strokeColor) = (nil, nil)
+                let fill = layers.gradient
+                let bounds = CGRect(x: 0, y: 0, width: box.size.width.points, height: box.size.height.points)
+                fill.isHidden = false
+                fill.bounds = bounds
+                fill.position = CGPoint(x: box.center.x, y: box.center.y)
+                fill.setAffineTransform(CGAffineTransform(rotationAngle: box.rotation.radians))
+                fill.opacity = Float(box.opacity.value)
+                fill.zPosition = CGFloat(depth * 2 + 1)
+                fill.colors = gradient.stops.map { Self.cgColor($0.color) }
+                fill.locations = gradient.stops.map { NSNumber(value: $0.location) }
+                fill.startPoint = CGPoint(x: gradient.start.x, y: gradient.start.y)
+                fill.endPoint = CGPoint(x: gradient.end.x, y: gradient.end.y)
+                let shape = (fill.mask as? CAShapeLayer) ?? CAShapeLayer()
+                shape.path = CGPath(
+                    roundedRect: bounds, cornerWidth: box.radius.points, cornerHeight: box.radius.points,
+                    transform: nil)
+                fill.mask = shape
             case .stroke(let color, let width):
                 (layers.shape.fillColor, layers.shape.strokeColor, layers.shape.lineWidth) = (
                     nil, Self.cgColor(color), width.points
@@ -187,21 +258,22 @@
             }
         }
 
-        private func made(for identity: Identity) -> DrawnBox {
-            let layers = DrawnBox(shape: CAShapeLayer(), glow: CAShapeLayer())
-            content.addSublayer(layers.glow)
-            content.addSublayer(layers.shape)
+        private func made(for identity: Identity, in parent: CALayer) -> DrawnBox {
+            let layers = DrawnBox(shape: CAShapeLayer(), glow: CAShapeLayer(), gradient: CAGradientLayer())
+            parent.addSublayer(layers.glow)
+            parent.addSublayer(layers.shape)
+            parent.addSublayer(layers.gradient)
             boxes[identity] = layers
             return layers
         }
 
-        private func show(_ text: Picture.Text, depth: Int) {
+        private func show(_ text: Picture.Text, depth: Int, in parent: CALayer) {
             let layer =
                 texts[text.identity]?.layer
                 ?? {
                     let made = CATextLayer()
                     made.contentsScale = 1
-                    content.addSublayer(made)
+                    parent.addSublayer(made)
                     return made
                 }()
             let previous = texts[text.identity]?.shown
@@ -217,6 +289,7 @@
             layer.bounds = CGRect(
                 x: 0, y: 0, width: ceil(text.size.width.points) + 2, height: ceil(text.size.height.points))
             layer.position = CGPoint(x: text.center.x, y: text.center.y)
+            layer.setAffineTransform(CGAffineTransform(rotationAngle: text.rotation.radians))
             layer.opacity = Float(text.opacity.value)
             layer.zPosition = CGFloat(depth * 2 + 1)
             layer.isHidden = false
@@ -224,39 +297,25 @@
         }
 
         /// A line: its stroke trimmed as Core Animation trims, with `strokeStart` and `strokeEnd`, and its arrowheads.
-        private func show(_ line: Picture.Line, depth: Int) {
+        private func show(_ line: Picture.Line, depth: Int, in parent: CALayer) {
             let drawn =
                 lines[line.identity]
                 ?? {
                     let made = DrawnLine(stroke: CAShapeLayer(), arrowheads: CAShapeLayer())
                     made.stroke.fillColor = nil
                     made.stroke.lineJoin = .round
-                    content.addSublayer(made.stroke)
-                    content.addSublayer(made.arrowheads)
+                    parent.addSublayer(made.stroke)
+                    parent.addSublayer(made.arrowheads)
                     lines[line.identity] = made
                     return made
                 }()
-            let path = CGMutablePath()
             let drawing = line.drawing
-            path.move(to: CGPoint(x: drawing.path.start.x, y: drawing.path.start.y))
-            for segment in drawing.path.segments {
-                switch segment {
-                case .line(let end): path.addLine(to: CGPoint(x: end.x, y: end.y))
-                case .curve(let control, let end):
-                    path.addQuadCurve(to: CGPoint(x: end.x, y: end.y), control: CGPoint(x: control.x, y: control.y))
-                }
-            }
-            drawn.stroke.path = path
+            drawn.stroke.path = Self.cgPath(drawing.path)
             drawn.stroke.strokeStart = drawing.from
             drawn.stroke.strokeEnd = drawing.to
             drawn.stroke.strokeColor = Self.cgColor(line.color)
             drawn.stroke.lineWidth = line.width.points
-            drawn.stroke.lineCap =
-                switch line.cap {
-                case .butt: .butt
-                case .round: .round
-                case .square: .square
-                }
+            drawn.stroke.lineCap = Self.lineCap(line.cap)
             let heads = CGMutablePath()
             for head in drawing.arrowheads {
                 heads.addLines(between: head.map { CGPoint(x: $0.x, y: $0.y) })
@@ -269,6 +328,95 @@
                 layer.zPosition = CGFloat(depth * 2 + 1)
                 layer.isHidden = false
             }
+        }
+
+        private func show(_ shape: Picture.Shape, depth: Int, in parent: CALayer) {
+            let layer =
+                shapes[shape.identity]
+                ?? {
+                    let made = CAShapeLayer()
+                    made.lineJoin = .round
+                    parent.addSublayer(made)
+                    shapes[shape.identity] = made
+                    return made
+                }()
+            layer.path = Self.cgPath(shape.path)
+            switch shape.paint {
+            case .fill(let color):
+                (layer.fillColor, layer.strokeColor, layer.strokeStart, layer.strokeEnd) = (
+                    Self.cgColor(color), nil, 0, 1
+                )
+                layer.isHidden = false
+            case .stroke(let color, let width, let cap, let from, let to):
+                (layer.fillColor, layer.strokeColor, layer.lineWidth, layer.lineCap) = (
+                    nil, Self.cgColor(color), width.points, Self.lineCap(cap)
+                )
+                (layer.strokeStart, layer.strokeEnd) = (from, to)
+                // A stroke of nothing still draws its caps: none shows instead.
+                layer.isHidden = to - from <= 0.00001
+            }
+            layer.opacity = Float(shape.opacity.value)
+            layer.zPosition = CGFloat(depth * 2 + 1)
+        }
+
+        private func show(_ image: Picture.Image, depth: Int, in parent: CALayer) {
+            let layer =
+                images[image.identity]
+                ?? {
+                    let made = CALayer()
+                    made.contentsGravity = .resize
+                    parent.addSublayer(made)
+                    images[image.identity] = made
+                    return made
+                }()
+            let picture =
+                decoded[image.asset]
+                ?? {
+                    let made = CGImageSourceCreateWithData(Data(image.asset.bytes) as CFData, nil).flatMap {
+                        CGImageSourceCreateImageAtIndex($0, 0, nil)
+                    }
+                    decoded[image.asset] = made
+                    return made
+                }()
+            layer.contents = picture
+            layer.bounds = CGRect(x: 0, y: 0, width: image.size.width.points, height: image.size.height.points)
+            layer.position = CGPoint(x: image.center.x, y: image.center.y)
+            layer.setAffineTransform(CGAffineTransform(rotationAngle: image.rotation.radians))
+            layer.opacity = Float(image.opacity.value)
+            layer.zPosition = CGFloat(depth * 2 + 1)
+            layer.isHidden = false
+        }
+
+        /// A path as Core Graphics draws it.
+        private static func cgPath(_ path: Layer.Path) -> CGPath {
+            let drawn = CGMutablePath()
+            func cg(_ point: Point) -> CGPoint { CGPoint(x: point.x, y: point.y) }
+            drawn.move(to: cg(path.start))
+            for segment in path.segments {
+                switch segment {
+                case .move(let to): drawn.move(to: cg(to))
+                case .line(let to): drawn.addLine(to: cg(to))
+                case .quadratic(let control, let to): drawn.addQuadCurve(to: cg(to), control: cg(control))
+                case .cubic(let control1, let control2, let to):
+                    drawn.addCurve(to: cg(to), control1: cg(control1), control2: cg(control2))
+                case .close: drawn.closeSubpath()
+                }
+            }
+            return drawn
+        }
+
+        private static func lineCap(_ cap: Blink.Line.Cap) -> CAShapeLayerLineCap {
+            switch cap {
+            case .butt: .butt
+            case .round: .round
+            case .square: .square
+            }
+        }
+
+        /// A turn around a point, as a transform of what's drawn in the scene's space.
+        private static func turning(around center: Point, by angle: Angle) -> CGAffineTransform {
+            CGAffineTransform(translationX: center.x, y: center.y).rotated(by: angle.radians)
+                .translatedBy(x: -center.x, y: -center.y)
         }
 
         private static func cgColor(_ color: Blink.Color) -> CGColor {

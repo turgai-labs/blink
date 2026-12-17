@@ -24,7 +24,8 @@ struct Render: AsyncParsableCommand {
 enum Output: String, CaseIterable, ExpressibleByArgument {
     /// The scene as an HEVC video, an HEVC video in Display P3 10-bit, and a ProRes video.
     case video
-    /// Chosen frames from Core Animation and from SwiftUI, to compare with each other and with the web.
+    /// Chosen frames of the demo and the gallery from Core Animation and from SwiftUI, to compare with each other and
+    /// with the web.
     case compare
     /// A contact sheet, and a wedge of three glow sizes.
     case sheets
@@ -33,6 +34,7 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
 
     static let out = URL(filePath: "out", directoryHint: .isDirectory)
     static let checkFrames = [60, 162, 210, 288, 342, 400, 450]
+    static let galleryFrames = [30, 90, 120, 150, 210]
 
     /// Renders each output in turn, on the main actor, where Apple's renderers run and SwiftUI draws.
     @MainActor
@@ -60,7 +62,13 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
             try renderer.stills(scene, at: frames, to: Self.out.appending(path: "video"))
             try Self.swiftUIStills(
                 Demo(label: "SwiftUI", typeface: typeface).scene, at: frames, to: Self.out.appending(path: "ui"))
-            print("stills of frames \(Self.checkFrames) in out/video and out/ui")
+            let gallery = Gallery(typeface: typeface, horizon: try Gallery.horizon()).scene
+            let galleryFrames = Self.galleryFrames.map { gallery.frames[$0] }
+            try renderer.stills(gallery, at: galleryFrames, to: Self.out.appending(path: "video/gallery"))
+            try Self.swiftUIStills(gallery, at: galleryFrames, to: Self.out.appending(path: "ui/gallery"))
+            print(
+                "stills of the demo's frames \(Self.checkFrames) and the gallery's \(Self.galleryFrames) in out/video and out/ui"
+            )
         case .draft:
             let url = Self.out.appending(path: "demo-draft.mp4")
             let started = ContinuousClock.now

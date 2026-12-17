@@ -43,6 +43,11 @@ extension Color: Interpolatable {
     }
 }
 
+extension Angle: Interpolatable {
+    public static func interpolate(_ from: Angle, _ to: Angle, _ progress: Double) -> Angle {
+        .radians(.interpolate(from.radians, to.radians, progress))
+    }
+}
 extension Placement: Interpolatable {
     public static func interpolate(_ from: Placement, _ to: Placement, _ progress: Double) -> Placement {
         Placement(

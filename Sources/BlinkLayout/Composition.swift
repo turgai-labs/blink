@@ -6,15 +6,20 @@
 public struct Measure {
     let lines: (_ string: String, _ font: Font, _ width: Distance?) -> [Line]
 
-    /// A line as the engine draws it: its text, without the spaces it broke at, and how big it is.
+    /// A line as the engine draws it: its text, without the spaces it broke at, how big it is, and where each of its
+    /// characters is.
     public struct Line: Hashable {
         public let string: String
         public let size: Size
         /// How far down the line its baseline is, from its top: where the engine sets its letters.
         public let baseline: Distance
+        /// How far from the line's left each of its characters starts, then where the last one ends: one more than it
+        /// has characters.
+        public let offsets: [Double]
 
-        public init(_ string: String, size: Size, baseline: Distance) {
-            (self.string, self.size, self.baseline) = (string, size, baseline)
+        public init(_ string: String, size: Size, baseline: Distance, offsets: [Double]) {
+            precondition(offsets.count == string.count + 1, "a line has an offset for each character, and its end")
+            (self.string, self.size, self.baseline, self.offsets) = (string, size, baseline, offsets)
         }
     }
 
@@ -85,15 +90,62 @@ public struct Layer {
     public let anchor: Anchor
     public let size: Animated<Size>
     public let scale: Animated<Scale>
+    /// How far it's turned around its anchor.
+    public let rotation: Animated<Angle>
     public let opacity: Animated<Opacity>
 
     public enum Content {
         case box(Box)
         case text(Text)
         case line(Line)
+        case shape(Shape)
+        case image(Image)
         case group([Layer])
+        /// Layers showing only through others: where the mask's layers are opaque, and as opaque as they are.
+        case masked([Layer], mask: [Layer])
         /// Layers showing for a stretch of time, their tracks on its time.
         case run(Run.Window, [Layer])
+    }
+
+    /// The layers this one holds, as Core Animation's `sublayers`: a group's, a run's, and a mask's with what it
+    /// masks. The one place that knows which contents hold layers.
+    public var sublayers: [Layer] {
+        switch content {
+        case .group(let layers), .run(_, let layers): layers
+        case .masked(let layers, let mask): layers + mask
+        case .box, .text, .line, .shape, .image: []
+        }
+    }
+
+    /// A path fitted into the frame, filled or stroked: its view box scaled to fit the frame, whole and in the middle.
+    public struct Shape {
+        /// In the frame's space.
+        public let path: Path
+        public let paint: Blink.Path.Paint
+
+        init(_ path: Blink.Path) {
+            let (box, size) = (path.viewBox, path.size)
+            let scale =
+                box.width > .zero && box.height > .zero
+                ? min(size.width.points / box.width.points, size.height.points / box.height.points) : 0
+            let (x, y) = (
+                (size.width.points - scale * box.width.points) / 2, (size.height.points - scale * box.height.points) / 2
+            )
+            self.path = Path(start: path.start, segments: path.segments).map {
+                Point(x: x + scale * $0.x, y: y + scale * $0.y)
+            }
+            paint = path.paint
+        }
+    }
+
+    /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
+    public struct Image {
+        public let asset: ImageAsset
+        /// Where its picture's top left is in the frame, and how big it's drawn.
+        public let origin: Point
+        public let size: Size
+
+        init(_ image: Blink.Image) { (asset, origin, size) = (image.asset, image.drawn.origin, image.drawn.size) }
     }
 
     /// A rounded rectangle filling the frame.
@@ -110,14 +162,77 @@ public struct Layer {
         public let font: Font
         public let color: Animated<Color>
         public let lines: [Line]
+        /// How it shows, piece by piece, and how much of it shows; all of it when it isn't revealed.
+        public let reveal: (unit: Blink.Text.Unit, fraction: Animated<Double>)?
 
-        /// A line of the text: its middle, in the text's frame, and how big it is.
+        /// A line of the text: its middle, in the text's frame, how big it is, and where its characters are.
         public struct Line: Hashable {
             public let string: String
             public let center: Point
             public let size: Size
             /// How far down the line its baseline is, from its top.
             public let baseline: Distance
+            /// How far from the line's left each character starts, then where the last ends.
+            public let offsets: [Double]
+        }
+
+        /// A piece of the text drawn on its own: a line, or a word or character of one when the text is revealed by
+        /// them, where the renderer's engine set it.
+        public struct Piece: Hashable {
+            public let string: String
+            /// What it is among the text's pieces: a line, or a word or character of one.
+            public let steps: [Identity.Step]
+            /// Its place among the pieces, from the first: the order they're revealed in.
+            public let place: Int
+            public let center: Point
+            public let size: Size
+            public let baseline: Distance
+        }
+
+        /// The pieces it's drawn in: its lines, or their words or characters when it's revealed by them. Spaces aren't
+        /// pieces: there's nothing of them to show.
+        public var pieces: [Piece] {
+            var place = 0
+            return lines.enumerated().flatMap { index, line -> [Piece] in
+                let unit = reveal?.unit ?? .lines
+                let lineStep = Identity.Step.placed(kind: "line", place: index)
+                guard unit != .lines else {
+                    defer { place += 1 }
+                    return [
+                        Piece(
+                            string: line.string, steps: [lineStep], place: place, center: line.center, size: line.size,
+                            baseline: line.baseline)
+                    ]
+                }
+                let characters = Array(line.string)
+                // Each unit as the range of characters it spans.
+                var ranges: [Range<Int>] = []
+                for (index, character) in characters.enumerated() where !character.isWhitespace {
+                    if unit == .words, let last = ranges.last, last.upperBound == index {
+                        ranges[ranges.count - 1] = last.lowerBound..<(index + 1)
+                    } else {
+                        ranges.append(index..<(index + 1))
+                    }
+                }
+                let left = line.center.x - line.size.width.points / 2
+                return ranges.enumerated().map { number, range in
+                    defer { place += 1 }
+                    let (start, end) = (line.offsets[range.lowerBound], line.offsets[range.upperBound])
+                    return Piece(
+                        string: String(characters[range]),
+                        steps: [lineStep, .placed(kind: unit == .words ? "word" : "character", place: number)],
+                        place: place, center: Point(x: left + (start + end) / 2, y: line.center.y),
+                        size: Size(width: Distance(clamping: end - start), height: line.size.height),
+                        baseline: line.baseline)
+                }
+            }
+        }
+
+        /// How opaque a piece is while a fraction of the text shows: each piece fades in, in turn, as its share of the
+        /// fraction passes.
+        public static func opacity(ofPieceAt place: Int, of count: Int, showing fraction: Double) -> Opacity {
+            guard count > 0, fraction.isFinite else { return .solid }
+            return Opacity(clamping: fraction * Double(count) - Double(place))
         }
     }
 }
@@ -153,12 +268,19 @@ public struct Picture {
         case box(Box)
         case text(Text)
         case line(Line)
+        case shape(Shape)
+        case image(Image)
+        /// Items showing only through others.
+        case masked(Masked)
 
         public var identity: Identity {
             switch self {
             case .box(let box): box.identity
             case .text(let text): text.identity
             case .line(let line): line.identity
+            case .shape(let shape): shape.identity
+            case .image(let image): image.identity
+            case .masked(let masked): masked.identity
             }
         }
     }
@@ -167,6 +289,8 @@ public struct Picture {
         public let identity: Identity
         public let center: Point
         public let size: Size
+        /// How far it's turned around its centre.
+        public let rotation: Angle
         public let radius: Distance
         public let paint: Paint
         public let opacity: Opacity
@@ -175,7 +299,20 @@ public struct Picture {
 
     public enum Paint: Hashable {
         case fill(Color)
+        case gradient(Gradient)
         case stroke(Color, width: Distance)
+    }
+
+    /// A gradient at a moment: its colours where they are along it, from one point of the box to another.
+    public struct Gradient: Hashable {
+        public struct Stop: Hashable {
+            public let color: Color
+            public let location: Double
+        }
+
+        public let stops: [Stop]
+        public let start: Anchor
+        public let end: Anchor
     }
 
     /// A soft light around a box, as big as it's drawn.
@@ -183,6 +320,37 @@ public struct Picture {
         public let color: Color
         public let radius: Distance
         public let opacity: Opacity
+    }
+
+    /// Items showing only where the mask's items are opaque, and as opaque as they are.
+    public struct Masked {
+        public let identity: Identity
+        public let items: [Item]
+        public let mask: [Item]
+    }
+
+    /// A picture, where it's drawn in the scene: its middle, how big, how far it's turned around its middle.
+    public struct Image {
+        public let identity: Identity
+        public let asset: ImageAsset
+        public let center: Point
+        public let size: Size
+        public let rotation: Angle
+        public let opacity: Opacity
+    }
+
+    /// A shape, its path where it is in the scene.
+    public struct Shape {
+        public let identity: Identity
+        public let path: Layer.Path
+        public let paint: Paint
+        public let opacity: Opacity
+
+        public enum Paint: Hashable {
+            case fill(Color)
+            /// Its outline, the part of it from one fraction of its length to another showing.
+            case stroke(Color, width: Distance, cap: Blink.Line.Cap, from: Double, to: Double)
+        }
     }
 
     /// A line, its path where it is in the scene.
@@ -204,19 +372,40 @@ public struct Picture {
         /// The middle of the line, which is as big as `size`.
         public let center: Point
         public let size: Size
+        /// How far it's turned around its middle.
+        public let rotation: Angle
         public let opacity: Opacity
     }
 
-    /// The space a layer's values are in: where its origin is in the scene, how much it's scaled, how opaque.
+    /// The space a layer's values are in: where its origin is in the scene, how much it's scaled and turned, how
+    /// opaque. A layer's own space is its holder's moved to its frame's top left, scaled and turned around its anchor.
     struct Space {
         let origin: Point
         let scale: Scale
+        let rotation: Angle
         let opacity: Opacity
 
-        static var scene: Self { Space(origin: .zero, scale: .none, opacity: .solid) }
+        static var scene: Self { Space(origin: .zero, scale: .none, rotation: .zero, opacity: .solid) }
 
         func point(_ local: Point) -> Point {
-            Point(x: origin.x + scale.factor * local.x, y: origin.y + scale.factor * local.y)
+            let (x, y) = (scale.factor * local.x, scale.factor * local.y)
+            return Point(
+                x: origin.x + rotation.cosine * x - rotation.sine * y,
+                y: origin.y + rotation.sine * x + rotation.cosine * y)
+        }
+
+        /// The space of a layer in this one: its anchor at a point, turned and scaled around it, as opaque as it is.
+        func inside(
+            at position: Point, anchor: Point, scale layerScale: Scale, rotation layerRotation: Angle,
+            opacity layerOpacity: Opacity
+        ) -> Space {
+            let turned = Angle.radians(rotation.radians + layerRotation.radians)
+            let (x, y) = (-layerScale.factor * anchor.x, -layerScale.factor * anchor.y)
+            let corner = Point(
+                x: position.x + layerRotation.cosine * x - layerRotation.sine * y,
+                y: position.y + layerRotation.sine * x + layerRotation.cosine * y)
+            return Space(
+                origin: point(corner), scale: scale * layerScale, rotation: turned, opacity: opacity * layerOpacity)
         }
     }
 
@@ -224,26 +413,31 @@ public struct Picture {
         layers.flatMap { layer -> [Item] in
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
             let size = value(layer.size)
-            let scale = space.scale * value(layer.scale)
-            let at = space.point(value(layer.position))
-            let corner = Point(
-                x: at.x - scale.factor * layer.anchor.x * size.width.points,
-                y: at.y - scale.factor * layer.anchor.y * size.height.points)
-            let center = Point(
-                x: corner.x + scale.factor * size.width.points / 2, y: corner.y + scale.factor * size.height.points / 2)
-            let opacity = space.opacity * value(layer.opacity)
+            let inner = space.inside(
+                at: value(layer.position),
+                anchor: Point(x: layer.anchor.x * size.width.points, y: layer.anchor.y * size.height.points),
+                scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
+            let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
+            let center = inner.point(Point(x: size.width.points / 2, y: size.height.points / 2))
             switch layer.content {
             case .box(let box):
                 let shorter = min(size.width.points, size.height.points)
                 let paint: Paint =
                     switch box.paint {
                     case .fill(let color): .fill(value(color))
+                    case .gradient(let gradient):
+                        .gradient(
+                            Gradient(
+                                stops: gradient.stops.map {
+                                    Gradient.Stop(color: value($0.color), location: $0.location)
+                                },
+                                start: gradient.start, end: gradient.end))
                     case .stroke(let color, let width): .stroke(value(color), width: value(width).scaled(scale))
                     }
                 return [
                     .box(
                         Box(
-                            identity: layer.identity, center: center, size: size.scaled(scale),
+                            identity: layer.identity, center: center, size: size.scaled(scale), rotation: rotation,
                             radius: Distance(clamping: min(value(box.radius).points, shorter / 2)).scaled(scale),
                             paint: paint, opacity: opacity,
                             glow: box.glow.map {
@@ -252,32 +446,76 @@ public struct Picture {
                             }))
                 ]
             case .text(let text):
-                // Each line on its own, known by its place among the text's lines.
+                // Each piece on its own, known by its place among the text's pieces.
                 let (font, color) = (text.font.scaled(scale), value(text.color))
-                return text.lines.enumerated().map { place, line in
+                let pieces = text.pieces
+                let shown = text.reveal.map { value($0.fraction) }
+                return pieces.map { piece in
                     .text(
                         Text(
-                            identity: layer.identity.appending(.placed(kind: "line", place: place)),
-                            string: line.string, font: font, color: color,
-                            center: Point(
-                                x: corner.x + scale.factor * line.center.x, y: corner.y + scale.factor * line.center.y),
-                            size: line.size.scaled(scale), opacity: opacity))
+                            identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
+                            font: font,
+                            color: color, center: inner.point(piece.center), size: piece.size.scaled(scale),
+                            rotation: rotation,
+                            opacity: shown.map {
+                                opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: pieces.count, showing: $0)
+                            } ?? opacity))
                 }
             case .line(let line):
-                let space = Space(origin: corner, scale: scale, opacity: opacity)
                 return [
                     .line(
                         Line(
                             identity: layer.identity,
-                            drawing: line.drawing(at: moment, inputs, scale: scale.factor, place: space.point),
+                            drawing: line.drawing(at: moment, inputs, scale: scale.factor, place: inner.point),
                             color: value(line.color), width: value(line.width).scaled(scale), cap: line.cap,
                             opacity: opacity))
                 ]
+            case .shape(let shape):
+                let paint: Shape.Paint =
+                    switch shape.paint {
+                    case .fill(let color): .fill(value(color))
+                    case .stroke(let stroke):
+                        {
+                            func clamped(_ fraction: Double) -> Double {
+                                fraction.isFinite ? min(1, max(0, fraction)) : 0
+                            }
+                            let (from, to) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
+                            return .stroke(
+                                value(stroke.color), width: value(stroke.width).scaled(scale), cap: stroke.cap,
+                                from: min(from, to), to: max(from, to))
+                        }()
+                    }
+                return [
+                    .shape(
+                        Shape(
+                            identity: layer.identity, path: shape.path.map(inner.point), paint: paint, opacity: opacity)
+                    )
+                ]
+            case .image(let image):
+                return [
+                    .image(
+                        Image(
+                            identity: layer.identity, asset: image.asset,
+                            center: inner.point(
+                                Point(
+                                    x: image.origin.x + image.size.width.points / 2,
+                                    y: image.origin.y + image.size.height.points / 2)),
+                            size: image.size.scaled(scale), rotation: rotation, opacity: opacity))
+                ]
             case .group(let layers):
-                return items(layers, at: moment, inputs, in: Space(origin: corner, scale: scale, opacity: opacity))
+                return items(layers, at: moment, inputs, in: inner)
+            case .masked(let layers, let mask):
+                // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
+                let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
+                return [
+                    .masked(
+                        Masked(
+                            identity: layer.identity, items: items(layers, at: moment, inputs, in: inner),
+                            mask: items(mask, at: moment, inputs, in: masking)))
+                ]
             case .run(let window, let layers):
                 guard let local = window.moment(at: moment) else { return [] }
-                return items(layers, at: local, inputs, in: Space(origin: corner, scale: scale, opacity: opacity))
+                return items(layers, at: local, inputs, in: inner)
             }
         }
     }

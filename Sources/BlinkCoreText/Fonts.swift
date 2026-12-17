@@ -20,7 +20,7 @@
                     lines(of: String(paragraph), in: font, width: width).map {
                         Line(
                             $0.string, size: Size(width: Distance(clamping: $0.width), height: height),
-                            baseline: baseline)
+                            baseline: baseline, offsets: $0.offsets)
                     }
                 }
             }
@@ -28,15 +28,15 @@
 
         /// A paragraph's lines, as Core Text's typesetter breaks them to fit a width; one line when there's none.
         private static func lines(of paragraph: String, in font: CTFont, width: Distance?) -> [(
-            string: String, width: Double
+            string: String, width: Double, offsets: [Double]
         )] {
             let units = Array(paragraph.utf16)
             guard !units.isEmpty,
                 let attributed = CFAttributedStringCreate(
                     nil, paragraph as CFString, [kCTFontAttributeName: font] as CFDictionary)
-            else { return [("", 0)] }
+            else { return [("", 0, [0])] }
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-            var lines: [(string: String, width: Double)] = []
+            var lines: [(string: String, width: Double, offsets: [Double])] = []
             var start = 0
             while start < units.count {
                 let suggested = width.map { CTTypesetterSuggestLineBreak(typesetter, start, $0.points) } ?? units.count
@@ -45,8 +45,15 @@
                 let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
                 var string = String(decoding: units[start..<start + count], as: UTF16.self)
                 while string.last?.isWhitespace == true { string.removeLast() }
-                lines.append(
-                    (string, CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)))
+                let width = CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)
+                // Where Core Text sets each character, by where it starts among the line's UTF-16 units.
+                var offsets = string.indices.map { index in
+                    Double(
+                        CTLineGetOffsetForStringIndex(
+                            line, start + string.utf16.distance(from: string.startIndex, to: index), nil))
+                }
+                offsets.append(width)
+                lines.append((string, width, offsets))
                 start += count
             }
             return lines

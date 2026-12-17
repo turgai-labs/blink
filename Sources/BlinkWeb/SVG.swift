@@ -27,7 +27,14 @@ public enum SVG {
         -> String
     {
         let scene = composition.scene
-        let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs)
+        // Each picture file embedded once, in the order of its name, and drawn where it's used.
+        let assets = images(in: composition.layers).sorted { ($0.name, $0.bytes.count) < ($1.name, $1.bytes.count) }
+        let imageIDs = Dictionary(uniqueKeysWithValues: assets.enumerated().map { ($1, "blink-image-\($0)") })
+        let pictures = assets.map { asset in
+            "<image id=\"\(imageIDs[asset]!)\" width=\"\(asset.pixels.width)\" height=\"\(asset.pixels.height)\" "
+                + "preserveAspectRatio=\"none\" href=\"\(Format.dataURL(asset))\"/>"
+        }
+        let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs)
         let filters = blurs(in: composition.layers).sorted().map {
             "<filter id=\"blink-blur-\($0)\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feGaussianBlur stdDeviation=\"\($0)\"/></filter>"
         }
@@ -35,31 +42,39 @@ public enum SVG {
         let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">"
-            + "<defs>\(style)\(filters.joined())</defs>"
+            + "<defs>\(style)\(filters.joined())\(pictures.joined())</defs>"
             + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
             + composition.layers.map { drawing.layer($0, start: .start) }.joined() + "</svg>"
     }
 
+    /// Every layer of a scene, each with every layer it holds.
+    private static func everyLayer(in layers: [Layer]) -> [Layer] {
+        layers.flatMap { [$0] + everyLayer(in: $0.sublayers) }
+    }
+
+    /// The picture files a scene draws, each embedded once.
+    static func images(in layers: [Layer]) -> Set<ImageAsset> {
+        Set(everyLayer(in: layers).compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })
+    }
+
     /// The blur radii a scene's glows need, each defined once as a filter.
     static func blurs(in layers: [Layer]) -> Set<Int> {
-        layers.reduce(into: Set<Int>()) { radii, layer in
-            switch layer.content {
-            case .box(let box): if let glow = box.glow { radii.insert(Int(glow.radius.points.rounded())) }
-            case .text, .line: break
-            case .group(let layers), .run(_, let layers): radii.formUnion(blurs(in: layers))
-            }
-        }
+        Set(
+            everyLayer(in: layers).compactMap {
+                if case .box(let box) = $0.content, let glow = box.glow {
+                    Int(glow.radius.points.rounded())
+                } else {
+                    nil
+                }
+            })
     }
 
     /// The typefaces of our own a scene's text is in, each embedded once.
     static func typefaces(in layers: [Layer]) -> Set<Typeface> {
-        layers.reduce(into: Set<Typeface>()) { faces, layer in
-            switch layer.content {
-            case .text(let text): if case .typeface(let face) = text.font.face { faces.insert(face) }
-            case .box, .line: break
-            case .group(let layers), .run(_, let layers): faces.formUnion(typefaces(in: layers))
-            }
-        }
+        Set(
+            everyLayer(in: layers).compactMap {
+                if case .text(let text) = $0.content, case .typeface(let face) = text.font.face { face } else { nil }
+            })
     }
 }
 
@@ -109,6 +124,8 @@ extension SVG {
         let length: Length
         let sampling: SamplesPerSecond
         let inputs: Inputs
+        /// The id each picture file is defined under, once for the scene.
+        let imageIDs: [ImageAsset: String]
         /// A step too short to see, to put two values at one moment: a jump.
         static var instant: Length { 0.0001 }
 
@@ -118,6 +135,7 @@ extension SVG {
             let anchor = layer.anchor
             let parts = [
                 ("translate", keys(layer.position, start: start).map(Format.point), "0,0"),
+                ("rotate", keys(layer.rotation, start: start).map { Format.number($0.degrees, decimals: 3) }, "0"),
                 ("scale", keys(layer.scale, start: start).map { Format.number($0.factor) }, "1"),
                 (
                     "translate",
@@ -147,10 +165,32 @@ extension SVG {
 
         private func content(_ layer: Layer, start: Moment) -> String {
             switch layer.content {
-            case .box(let box): return self.box(box, size: layer.size, start: start)
+            case .box(let box): return self.box(box, identity: layer.identity, size: layer.size, start: start)
             case .text(let text): return self.text(text, start: start)
             case .line(let line): return self.line(line, start: start)
+            case .shape(let shape): return self.shape(shape, start: start)
+            case .image(let image):
+                // The file's picture, a pixel a point, scaled to where it's drawn.
+                let (x, y) = (
+                    image.size.width.points / Double(image.asset.pixels.width),
+                    image.size.height.points / Double(image.asset.pixels.height)
+                )
+                return "<use href=\"#\(imageIDs[image.asset]!)\" transform=\"translate("
+                    + "\(Format.point(image.origin))) scale(\(Format.number(x, decimals: 6)),\(Format.number(y, decimals: 6)))\"/>"
             case .group(let layers): return layers.map { self.layer($0, start: start) }.joined()
+            case .masked(let layers, let mask):
+                // An alpha mask in this layer's own space, reaching past any frame: what it holds shows through it.
+                let id = Format.id("blink-mask", layer.identity)
+                return element(
+                    "mask",
+                    [
+                        .plain(
+                            "id=\"\(id)\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" "
+                                + "x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\"")
+                    ], holding: mask.map { self.layer($0, start: start) }.joined())
+                    + element(
+                        "g", [.plain("mask=\"url(#\(id))\"")],
+                        holding: layers.map { self.layer($0, start: start) }.joined())
             case .run(let window, let layers):
                 let runStart = start + window.start.sinceStart
                 let cut: Moment? =
@@ -165,16 +205,41 @@ extension SVG {
         }
 
         /// A box filling its frame.
-        private func box(_ box: Layer.Box, size animated: Animated<Size>, start: Moment) -> String {
+        private func box(_ box: Layer.Box, identity: Identity, size animated: Animated<Size>, start: Moment) -> String {
             let size = keys(animated, start: start)
             let shape = [
                 attribute("width", size.map { Format.number($0.width.points) }),
                 attribute("height", size.map { Format.number($0.height.points) }),
                 attribute("rx", keys(box.radius, start: start).map { Format.number($0.points) }),
             ]
+            var gradient = ""
             let paint: [Attribute] =
                 switch box.paint {
                 case .fill(let color): [attribute("fill", keys(color, start: start).map(Format.color))]
+                case .gradient(let fill):
+                    // In the box's own space, as the other renderers draw it: its ends are points of the box.
+                    {
+                        let id = Format.id("blink-gradient", identity)
+                        func end(_ anchor: Anchor, _ axis: String) -> [Attribute] {
+                            [
+                                attribute("x\(axis)", size.map { Format.number(anchor.x * $0.width.points) }),
+                                attribute("y\(axis)", size.map { Format.number(anchor.y * $0.height.points) }),
+                            ]
+                        }
+                        let stops = fill.stops.map { stop in
+                            element(
+                                "stop",
+                                [
+                                    .plain("offset=\"\(Format.number(stop.location))\""),
+                                    attribute("stop-color", keys(stop.color, start: start).map(Format.color)),
+                                ])
+                        }
+                        gradient = element(
+                            "linearGradient",
+                            [.plain("id=\"\(id)\" gradientUnits=\"userSpaceOnUse\"")] + end(fill.start, "1")
+                                + end(fill.end, "2"), holding: stops.joined())
+                        return [.plain("fill=\"url(#\(id))\"")]
+                    }()
                 case .stroke(let color, let width):
                     [
                         .plain("fill=\"none\""), attribute("stroke", keys(color, start: start).map(Format.color)),
@@ -190,7 +255,7 @@ extension SVG {
                         .plain("filter=\"url(#blink-blur-\(Int(light.radius.points.rounded())))\""),
                     ])
             }
-            return (glow ?? "") + element("rect", shape + paint)
+            return gradient + (glow ?? "") + element("rect", shape + paint)
         }
 
         /// Text in its frame: each line where layout put it, as a span of its own, so the page draws the lines the
@@ -208,13 +273,87 @@ extension SVG {
                         + "font-weight=\"\(Format.number(text.font.weight.value))\""),
                 attribute("fill", keys(text.color, start: start).map(Format.color)),
             ]
-            // Each line on the baseline the renderer's engine measured, so no browser has to guess where its middle is.
-            let lines = text.lines.map { line in
-                let baseline = line.center.y - line.size.height.points / 2 + line.baseline.points
-                return "<tspan x=\"\(Format.number(line.center.x))\" y=\"\(Format.number(baseline))\">"
-                    + Format.escaped(line.string) + "</tspan>"
+            // Each piece on the baseline the renderer's engine measured, so no browser has to guess where its middle is,
+            // and, while the text is revealed, as opaque as its share of the fraction shown.
+            let pieces = text.pieces
+            let spans = pieces.map { piece in
+                let baseline = piece.center.y - piece.size.height.points / 2 + piece.baseline.points
+                // Each piece's opacity bends where its share of the fraction begins and ends, which a track's own
+                // keys can't hold: followed moment by moment, sampled.
+                let shown = text.reveal.map { reveal in
+                    attribute(
+                        "fill-opacity",
+                        keys(
+                            Animated<Opacity>.function { moment in
+                                Layer.Text.opacity(
+                                    ofPieceAt: piece.place, of: pieces.count,
+                                    showing: reveal.fraction.value(at: moment, inputs))
+                            }, start: start
+                        ).map { Format.number($0.value) })
+                }
+                return element(
+                    "tspan",
+                    [.plain("x=\"\(Format.number(piece.center.x))\" y=\"\(Format.number(baseline))\"")]
+                        + (shown.map { [$0] } ?? []), holding: Format.escaped(piece.string))
             }
-            return element("text", look, holding: lines.joined())
+            return element("text", look, holding: spans.joined())
+        }
+
+        /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
+        /// length of 1 long with SVG's own dash, showing its part of the fractions shown, so its trim runs across all
+        /// its subpaths as the other renderers' does.
+        private func shape(_ shape: Layer.Shape, start: Moment) -> String {
+            let d = Format.path(shape.path)
+            switch shape.paint {
+            case .fill(let color):
+                return element(
+                    "path", [.plain("d=\"\(d)\""), attribute("fill", keys(color, start: start).map(Format.color))])
+            case .stroke(let stroke):
+                let cap =
+                    switch stroke.cap {
+                    case .butt: "butt"
+                    case .round: "round"
+                    case .square: "square"
+                    }
+                let look: [Attribute] = [
+                    .plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\""),
+                    attribute("stroke", keys(stroke.color, start: start).map(Format.color)),
+                    attribute("stroke-width", keys(stroke.width, start: start).map { Format.number($0.points) }),
+                ]
+                if case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to,
+                    from <= 0, to >= 1
+                {
+                    return element("path", look + [.plain("d=\"\(d)\"")])
+                }
+                func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
+                let subpaths = shape.path.subpaths
+                let lengths = subpaths.map(\.length)
+                let total = lengths.reduce(0, +)
+                var before = 0.0
+                return subpaths.indices.map { index in
+                    let (begins, length) = (before, lengths[index])
+                    before += length
+                    // The part of this subpath the trim shows, as fractions of it.
+                    func part(at moment: Moment) -> (from: Double, to: Double) {
+                        let (a, b) = (
+                            clamped(stroke.trim.from.value(at: moment, inputs)),
+                            clamped(stroke.trim.to.value(at: moment, inputs))
+                        )
+                        guard length > 0 else { return (0, 0) }
+                        func local(_ fraction: Double) -> Double { clamped((fraction * total - begins) / length) }
+                        return (local(min(a, b)), local(max(a, b)))
+                    }
+                    let from = keys(Animated<Double>.function { part(at: $0).from }, start: start)
+                    let shown = keys(Animated<Double>.function { part(at: $0).to - part(at: $0).from }, start: start)
+                    return element(
+                        "path",
+                        look + showing(shown) + [
+                            .plain("d=\"\(Format.path(subpaths[index]))\" pathLength=\"1\""),
+                            attribute("stroke-dasharray", shown.map { "\(Format.number($0, decimals: 4)) 1" }),
+                            attribute("stroke-dashoffset", from.map { Format.number(-$0, decimals: 4) }),
+                        ])
+                }.joined()
+            }
         }
 
         /// A line: its path, drawn on with SVG's own dash on a path a length of 1 long. Exact while its points hold still
@@ -460,13 +599,17 @@ extension SVG {
 
         static func point(_ point: Point) -> String { number(point.x) + "," + number(point.y) }
 
-        /// A line's path as SVG's path data: a move, then straight lines and quadratic curves.
+        /// A path as SVG's path data, every point absolute.
         static func path(_ path: Layer.Path) -> String {
             (["M " + point(path.start)]
                 + path.segments.map { segment in
                     switch segment {
-                    case .line(let end): "L " + point(end)
-                    case .curve(let control, let end): "Q " + point(control) + " " + point(end)
+                    case .move(let to): "M " + point(to)
+                    case .line(let to): "L " + point(to)
+                    case .quadratic(let control, let to): "Q " + point(control) + " " + point(to)
+                    case .cubic(let control1, let control2, let to):
+                        "C " + point(control1) + " " + point(control2) + " " + point(to)
+                    case .close: "Z"
                     }
                 })
                 .joined(separator: " ")
@@ -478,6 +621,16 @@ extension SVG {
 
         /// A colour in Display P3, as CSS writes it: browsers that show P3 show it exactly. Chromium draws a colour
         /// that animates in sRGB; one that doesn't change stays P3.
+        /// An id for an element's definition, from its identity: every character not a letter or digit spelled out, so
+        /// two identities never share one.
+        static func id(_ kind: String, _ identity: Identity) -> String {
+            kind + "-"
+                + identity.description.unicodeScalars.map {
+                    ($0.properties.isAlphabetic && $0.isASCII) || ("0"..."9").contains($0)
+                        ? String($0) : "_\(String($0.value, radix: 16))_"
+                }.joined()
+        }
+
         static func color(_ color: Blink.Color) -> String {
             let channels = [color.red, color.green, color.blue].map { number($0, decimals: 4) }.joined(separator: " ")
             return "color(display-p3 \(channels)"
@@ -493,6 +646,16 @@ extension SVG {
                 }
             return "@font-face{font-family:\"\(face.name)\";font-weight:1 1000;"
                 + "src:url(data:\(mime);base64,\(base64(face.bytes))) format(\"\(format)\")}"
+        }
+
+        /// A picture file as a data URL.
+        static func dataURL(_ asset: ImageAsset) -> String {
+            let mime =
+                switch asset.format {
+                case .png: "image/png"
+                case .jpeg: "image/jpeg"
+                }
+            return "data:\(mime);base64,\(base64(asset.bytes))"
         }
 
         /// Bytes as base64, as a data URL holds them.

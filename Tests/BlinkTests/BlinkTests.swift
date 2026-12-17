@@ -75,7 +75,8 @@ struct CompositionTests {
                 }
                 return (lines.isEmpty ? [""] : lines).map {
                     Measure.Line(
-                        $0, size: Size(width: Distance(clamping: Double($0.count) * 10), height: 20), baseline: 15)
+                        $0, size: Size(width: Distance(clamping: Double($0.count) * 10), height: 20), baseline: 15,
+                        offsets: (0...$0.count).map { Double($0) * 10 })
                 }
             }
         }
@@ -317,6 +318,279 @@ struct CompositionTests {
     }
 }
 
+struct ImageTests {
+    /// The start of a PNG: its signature and header chunk, enough to know its size.
+    static func png(width: Int, height: Int) -> [UInt8] {
+        func bigEndian(_ value: Int) -> [UInt8] { [24, 16, 8, 0].map { UInt8((value >> $0) & 0xFF) } }
+        return [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + bigEndian(13) + Array("IHDR".utf8)
+            + bigEndian(width) + bigEndian(height) + [8, 6, 0, 0, 0]
+    }
+
+    func image(_ element: some Element) -> Picture.Image? {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { element.at(Point(x: 500, y: 250)) }
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .image(let image) = $0 { image } else { nil }
+        }.first
+    }
+
+    @Test func anAssetKnowsItsSizeFromItsHeader() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
+        #expect(asset?.format == .png)
+        #expect(asset?.pixels.width == 400 && asset?.pixels.height == 200)
+    }
+
+    @Test func bytesThatArentAPictureOrANameAPageCantUseMakeNoAsset() {
+        #expect(ImageAsset(name: "photo", bytes: [1, 2, 3]) == nil)
+        #expect(ImageAsset(name: "a photo", bytes: Self.png(width: 1, height: 1)) == nil)
+    }
+
+    @Test func anImageIsDrawnAPointAPixel() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+        #expect(image(Image(asset))?.size == Size(width: 400, height: 200))
+    }
+
+    @Test func anImageFitsOrFillsItsSizeInTheMiddle() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+        #expect(image(Image(asset).size(Size(width: 100, height: 100)))?.size == Size(width: 100, height: 50))
+        #expect(
+            image(Image(asset).size(Size(width: 100, height: 100), contentMode: .fill))?.size
+                == Size(width: 200, height: 100))
+        #expect(image(Image(asset).size(Size(width: 100, height: 100)))?.center == Point(x: 500, y: 250))
+    }
+}
+
+struct MaskTests {
+    func masked(_ element: some Element) -> Picture.Masked? {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { element.at(Point(x: 500, y: 250)) }
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .masked(let masked) = $0 { masked } else { nil }
+        }.first
+    }
+
+    @Test func aClippedElementShowsThroughABoxFillingItsFrame() {
+        let clipped = masked(Box(size: Size(width: 100, height: 50)).clipped())
+        guard case .box(let mask) = clipped?.mask.first, case .box(let box) = clipped?.items.first else {
+            Issue.record("not a box through a box")
+            return
+        }
+        #expect(mask.center == box.center && mask.size == box.size)
+    }
+
+    @Test func aMasksElementsAreLaidOutInTheFramesMiddleAndMove() {
+        let wipe = masked(
+            Box(size: Size(width: 200, height: 100))
+                .mask { Box(size: Size(width: 50, height: 100)).at(Track(Point(x: 25, y: 50))) })
+        guard case .box(let mask) = wipe?.mask.first else {
+            Issue.record("no mask")
+            return
+        }
+        // At the frame's left: the frame spans 400...600.
+        #expect(mask.center == Point(x: 425, y: 250))
+    }
+
+    @Test func aMaskDoesntTakeTheOpacityOfWhatItsOver() {
+        let faded = masked(Box(size: Size(width: 100, height: 100)).clipped().opacity(0.5))
+        guard case .box(let mask) = faded?.mask.first, case .box(let box) = faded?.items.first else {
+            Issue.record("not a box through a box")
+            return
+        }
+        #expect(mask.opacity == 1 && box.opacity == 0.5)
+    }
+}
+
+struct PathTests {
+    func shape(_ path: some Element) -> Picture.Shape? {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) { path.at(Point(x: 500, y: 250)) }
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .shape(let shape) = $0 { shape } else { nil }
+        }.first
+    }
+
+    @Test func pathDataReadsEveryKindOfCommand() {
+        let path = Path(
+            "M2 2h4v4H2zm10 0l2 2-2 2q-2 0 -2-2t2-2c1 0 2 1 2 2s-1 2-2 2a2 2 0 0 1-2-2", in: Size(width: 24, height: 24)
+        )
+        #expect(path.start == Point(x: 2, y: 2))
+        #expect(
+            path.segments.prefix(6) == [
+                .line(to: Point(x: 6, y: 2)), .line(to: Point(x: 6, y: 6)), .line(to: Point(x: 2, y: 6)), .close,
+                .move(to: Point(x: 12, y: 2)), .line(to: Point(x: 14, y: 4)),
+            ])
+        // The arc ends where the data says, as curves.
+        guard case .cubic(_, _, let end) = path.segments.last else {
+            Issue.record("the arc isn't curves")
+            return
+        }
+        #expect(end == Point(x: 10, y: 4))
+    }
+
+    @Test func numbersRunTogetherAsSVGAllows() {
+        #expect(Path("M.5.5L-1e1,2", in: Size(width: 1, height: 1)).segments == [.line(to: Point(x: -10, y: 2))])
+    }
+
+    @Test func aHalfCircleArcIsHalfACircleLong() {
+        let path = Path("M0 10 A10 10 0 0 1 20 10", in: Size(width: 20, height: 20))
+        // Half of a circle of radius 10: 10π, as near as the curves come.
+        #expect(abs(Layer.Path(start: path.start, segments: path.segments).length - 10 * .pi) < 0.05)
+    }
+
+    @Test func aPathIsFittedIntoItsSizeInTheMiddle() {
+        // A 10 by 10 box drawn at 40 by 20: scaled twice, 10 in from each side.
+        let fitted = shape(Path("M0 0H10V10H0Z", in: Size(width: 10, height: 10)).size(Size(width: 40, height: 20)))
+        #expect(fitted?.path.start == Point(x: 490, y: 240))
+        #expect(fitted?.path.segments.first == .line(to: Point(x: 510, y: 240)))
+    }
+
+    @Test func aStrokedPathDrawsOnAsFarAsItsTrim() {
+        let drawn = shape(
+            Path("M0 0H10", in: Size(width: 10, height: 10)).stroke(.white, width: 2).trim(from: 0.25, to: 0.75))
+        #expect(drawn?.paint == .stroke(.white, width: 2, cap: .round, from: 0.25, to: 0.75))
+    }
+}
+
+struct RevealTests {
+    func texts(_ text: Text, at moment: Moment = .start) -> [Picture.Text] {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) { text.at(Point(x: 500, y: 250)) }
+        return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
+            if case .text(let text) = $0 { text } else { nil }
+        }
+    }
+
+    @Test func wordsAreDrawnWhereTheLineSetsThem() {
+        let words = texts(Text("ab cde").reveal(by: .words, 1))
+        #expect(words.map(\.string) == ["ab", "cde"])
+        // The line is 60 wide, around 500: "ab" spans 470...490 and "cde" 500...530.
+        #expect(words.map(\.center.x) == [480, 515])
+        #expect(words.map(\.size.width) == [20, 30])
+    }
+
+    @Test func eachPieceFadesInAsItsShareOfTheFractionPasses() {
+        let revealed = Text("ab cd ef").reveal(by: .words, Track(0).linear(to: 1, over: 2))
+        #expect(texts(revealed).map(\.opacity.value) == [0, 0, 0])
+        // Halfway, a word and a half of three show.
+        #expect(texts(revealed, at: Moment(seconds: 1)!).map(\.opacity.value) == [1, 0.5, 0])
+    }
+
+    @Test func charactersLeaveOutTheSpaces() {
+        #expect(texts(Text("a b").reveal(by: .characters, 1)).map(\.string) == ["a", "b"])
+    }
+
+    @Test func textNotRevealedIsDrawnByLine() {
+        #expect(texts(Text("ab cd")).map(\.string) == ["ab cd"])
+    }
+}
+
+struct GradientTests {
+    @Test func aGradientsStopsComeInOrderWithTheirColoursAtTheMoment() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Box(size: Size(width: 100, height: 100))
+                .fill(
+                    .linearGradient(
+                        stops: [
+                            .init(Color.white, at: 1), .init(Track(Color.black).linear(to: .white, over: 1), at: 0),
+                        ],
+                        from: .top, to: .bottom))
+        }
+        let box = Composition(scene, measure: CompositionTests.measure).picture(at: Moment(seconds: 1)!).items
+            .compactMap { if case .box(let box) = $0 { box } else { nil } }.first
+        guard case .gradient(let gradient) = box?.paint else {
+            Issue.record("not a gradient")
+            return
+        }
+        #expect(gradient.stops.map(\.location) == [0, 1])
+        #expect(gradient.stops.map(\.color) == [.white, .white])
+        #expect(gradient.start == .top && gradient.end == .bottom)
+    }
+}
+
+struct ElbowTests {
+    func path(_ elbow: Line.Elbow, radius: Distance = .zero) -> Layer.Path? {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Box(size: Size(width: 100, height: 50)).at(Point(x: 100, y: 100)).named("from")
+            Box(size: Size(width: 100, height: 50)).at(Point(x: 600, y: 400)).named("to")
+            Line(from: .place(of: "from", at: .trailing), to: .place(of: "to", at: .top), elbow: elbow).radius(radius)
+        }
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .line(let line) = $0 { line.drawing.path } else { nil }
+        }.first
+    }
+
+    func ends(_ path: Layer.Path?) -> [Point] {
+        path?.segments.compactMap {
+            switch $0 {
+            case .move(let to), .line(let to), .quadratic(_, let to), .cubic(_, _, let to): to
+            case .close: nil
+            }
+        } ?? []
+    }
+
+    @Test func anElbowGoesAcrossThenDownToItsEnd() {
+        #expect(path(.horizontalFirst)?.start == Point(x: 150, y: 100))
+        #expect(ends(path(.horizontalFirst)) == [Point(x: 600, y: 100), Point(x: 600, y: 375)])
+    }
+
+    @Test func anElbowCanGoDownFirst() {
+        #expect(ends(path(.verticalFirst)) == [Point(x: 150, y: 375), Point(x: 600, y: 375)])
+    }
+
+    @Test func aRoundedElbowCurvesAtItsTurn() {
+        #expect(
+            ends(path(.horizontalFirst, radius: 20)) == [
+                Point(x: 580, y: 100), Point(x: 600, y: 120), Point(x: 600, y: 375),
+            ])
+    }
+}
+
+struct RotationTests {
+    func boxes(_ scene: Scene) -> [Picture.Box] {
+        Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .box(let box) = $0 { box } else { nil }
+        }
+    }
+    func near(_ a: Point?, _ b: Point) -> Bool {
+        guard let a else { return false }
+        return abs(a.x - b.x) < 0.000_001 && abs(a.y - b.y) < 0.000_001
+    }
+
+    @Test func aTurnedBoxKeepsItsPlaceAndTurnsAroundIt() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Box(size: Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).rotation(.degrees(90))
+        }
+        #expect(boxes(scene).first?.rotation == .degrees(90))
+        #expect(near(boxes(scene).first?.center, Point(x: 200, y: 100)))
+    }
+
+    @Test func whatALayeredStackHoldsTurnsWithIt() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Stack(.layered) {
+                Box(size: Size(width: 100, height: 100))
+                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 50))
+            }
+            .at(Point(x: 500, y: 250))
+            .rotation(.degrees(90))
+        }
+        // The small box is 50 right of the stack's middle; a quarter turn clockwise puts it 50 below.
+        #expect(near(boxes(scene).last?.center, Point(x: 500, y: 300)))
+        #expect(boxes(scene).last?.rotation == .degrees(90))
+    }
+
+    @Test func aLineToATurnedElementsSideFollowsTheTurn() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Box(size: Size(width: 100, height: 50)).at(Point(x: 500, y: 250)).rotation(.degrees(90)).named("turned")
+            Line(from: .point(x: 0, y: 0), to: .place(of: "turned", at: .trailing))
+        }
+        // Its trailing side, 50 right of its middle, turns to 50 below it.
+        let line = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .line(let line) = $0 { line } else { nil }
+        }.first
+        guard case .line(let end) = line?.drawing.path.segments.first else {
+            Issue.record("no straight line")
+            return
+        }
+        #expect(near(end, Point(x: 500, y: 300)))
+    }
+}
+
 struct LineTests {
     func lines(_ scene: Scene, at moment: Moment = .start) -> [Picture.Line] {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
@@ -325,9 +599,10 @@ struct LineTests {
     }
     func ends(_ line: Picture.Line) -> [Point] {
         [line.drawing.path.start]
-            + line.drawing.path.segments.map {
+            + line.drawing.path.segments.compactMap {
                 switch $0 {
-                case .line(let end), .curve(_, let end): end
+                case .move(let end), .line(let end), .quadratic(_, let end), .cubic(_, _, let end): end
+                case .close: nil
                 }
             }
     }
@@ -377,7 +652,7 @@ struct LineTests {
         let scene = Scene(length: 1) {
             Line(from: .point(x: 0, y: 0), through: .point(x: 50, y: -100), to: .point(x: 100, y: 0))
         }
-        guard case .curve(let control, let end) = lines(scene).first?.drawing.path.segments.first else {
+        guard case .quadratic(let control, let end) = lines(scene).first?.drawing.path.segments.first else {
             Issue.record("the line isn't a curve")
             return
         }
