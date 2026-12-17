@@ -1,0 +1,35 @@
+import Blink
+import BlinkLayout
+import BlinkWebCanvas
+import JavaScriptKit
+import WebCanvasScenes
+
+/// A scene in a page: laid out once from Core Text's recorded measures, and drawn on a canvas at any moment the page
+/// asks for. The page owns the clock.
+@JS class Player {
+    private let composition: Composition
+    private let renderer: CanvasRenderer
+
+    /// A player drawing a scene on the page's canvas of this id. The showcase needs its picture's file.
+    @JS init(canvas: String, scene: String, horizon: [UInt8]) throws(JSException) {
+        if scene == "showcase" {
+            guard let asset = ImageAsset(name: "horizon", bytes: horizon) else {
+                preconditionFailure("the horizon isn't a picture")
+            }
+            composition = Composition(Showcase(horizon: asset).scene, measure: .replaying(Measured.showcase))
+        } else {
+            composition = Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
+        }
+        renderer = try CanvasRenderer(canvas: canvas)
+    }
+
+    /// How long the scene lasts, in seconds.
+    @JS var length: Double { composition.scene.length.seconds }
+    @JS var width: Double { composition.scene.size.width.points }
+    @JS var height: Double { composition.scene.size.height.points }
+
+    /// Draws the scene as it is this many seconds in.
+    @JS func draw(seconds: Double) throws(JSException) {
+        try renderer.draw(composition.picture(at: Moment(seconds: seconds) ?? .start))
+    }
+}

@@ -1,0 +1,68 @@
+import Blink
+import BlinkCoreText
+import BlinkLayout
+import Foundation
+import WebCanvasScenes
+
+// Lays each scene out with Core Text, writing down what layout asked and what Core Text answered, as Swift the demo
+// is built with: `swift run MeasureScenes`, before the demo is built for the web.
+func literal(_ distance: Distance?) -> String { distance.map { "Distance(clamping: \($0.points))" } ?? "nil" }
+
+func source(of answers: [Measure.Answer], named name: String) -> String {
+    let entries = answers.map { answer in
+        let lines = answer.lines.map { line in
+            """
+                            Measure.Line(
+                                \(String(reflecting: line.string)),
+                                size: Size(width: Distance(clamping: \(line.size.width.points)), height: Distance(clamping: \(line.size.height.points))),
+                                baseline: Distance(clamping: \(line.baseline.points)), offsets: \(line.offsets)),
+            """
+        }.joined(separator: "\n")
+        return """
+                    Measure.Answer(
+                        string: \(String(reflecting: answer.string)), typeface: \(answer.typeface.map { String(reflecting: $0) } ?? "nil"),
+                        size: Distance(clamping: \(answer.size.points)), weight: Font.Weight(clamping: \(answer.weight.value)),
+                        width: \(literal(answer.width)),
+                        lines: [
+            \(lines)
+                        ]),
+            """
+    }.joined(separator: "\n")
+    return """
+            /// \(name)'s text, as Core Text measured it.
+            static var \(name): [Measure.Answer] {
+                [
+        \(entries)
+                ]
+            }
+        """
+}
+
+// WebCanvas/Sources/MeasureScenes/main.swift, three folders down from the package.
+let package = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+guard
+    let horizon = ImageAsset(
+        name: "horizon", bytes: [UInt8](try Data(contentsOf: package.appending(path: "web/horizon.png"))))
+else { fatalError("web/horizon.png isn't a picture") }
+
+func measured(_ scene: Blink.Scene) -> [Measure.Answer] {
+    let record = Measure.Record()
+    _ = Composition(scene, measure: Measure.coreText.recording(into: record))
+    return record.answers
+}
+let (lineFollowing, showcase) = (measured(LineFollowing().scene), measured(Showcase(horizon: horizon).scene))
+let file = """
+    // Written by `swift run MeasureScenes`: don't edit.
+    import Blink
+    import BlinkLayout
+
+    enum Measured {
+    \(source(of: lineFollowing, named: "lineFollowing"))
+
+    \(source(of: showcase, named: "showcase"))
+    }
+
+    """
+let sources = package.appending(path: "Sources")
+try file.write(to: sources.appending(path: "WebCanvasDemo/Measured.swift"), atomically: true, encoding: .utf8)
+print("measured \(lineFollowing.count + showcase.count) texts into WebCanvasDemo/Measured.swift")

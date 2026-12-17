@@ -459,6 +459,8 @@ public struct Picture {
         /// The middle of the line, which is as big as `size`.
         public let center: Point
         public let size: Size
+        /// How far down it its baseline is, from its top: where the engine that measured it sets its letters.
+        public let baseline: Distance
         /// How far it's turned around its middle.
         public let rotation: Angle
         public let opacity: Opacity
@@ -543,7 +545,7 @@ public struct Picture {
                             identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
                             font: font,
                             color: color, center: inner.point(piece.center), size: piece.size.scaled(scale),
-                            rotation: rotation,
+                            baseline: piece.baseline.scaled(scale), rotation: rotation,
                             opacity: shown.map {
                                 opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: pieces.count, showing: $0)
                             } ?? opacity))

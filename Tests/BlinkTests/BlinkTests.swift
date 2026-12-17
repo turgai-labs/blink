@@ -477,6 +477,32 @@ struct VideoTests {
     }
 }
 
+struct RecordedMeasureTests {
+    @Test func aRecordedMeasureLaysTextOutAsTheOneItRecorded() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Text("ab cd ef").frame(width: 50)
+            Text("ab cd ef")
+        }
+        let record = Measure.Record()
+        let measured = Composition(scene, measure: CompositionTests.measure.recording(into: record))
+        let replayed = Composition(scene, measure: .replaying(record.answers))
+        func texts(_ composition: Composition) -> [Picture.Text] {
+            composition.picture(at: .start).items.compactMap { if case .text(let text) = $0 { text } else { nil } }
+        }
+        #expect(texts(replayed) == texts(measured))
+        // The same words at two widths are two questions.
+        #expect(record.answers.count == 2)
+    }
+
+    @Test func aTextsBaselineComesWithItsPicture() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { Text("ab") }
+        let text = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+            if case .text(let text) = $0 { text } else { nil }
+        }.first
+        #expect(text?.baseline == 15)
+    }
+}
+
 struct CameraTests {
     func picture(_ scene: Scene, at moment: Moment = .start) -> [Picture.Item] {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).items

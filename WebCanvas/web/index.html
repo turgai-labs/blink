@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blink on a canvas</title>
+<style>
+  a { color: #79a7ff; }
+  body { font: 15px/1.5 system-ui, sans-serif; background: #09151e; color: #eef4f3; margin: 24px; }
+  canvas { width: min(100%, 960px); display: block; border-radius: 8px; }
+  .controls { display: flex; gap: 12px; align-items: center; margin-top: 12px; max-width: 960px; }
+  input[type=range] { flex: 1; }
+  button { font: inherit; padding: 4px 12px; }
+</style>
+</head>
+<body>
+<h1>Blink on a canvas</h1>
+<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase</a></p>
+<canvas id="scene"></canvas>
+<div class="controls"><button id="toggle">Pause</button><input id="scrub" type="range" min="0" max="1" step="0.001" value="0"><span id="time"></span></div>
+<script type="module">
+import { instantiate } from "../.build/plugins/PackageToJS/outputs/Package/instantiate.js";
+
+// The one system call the player makes: random bytes, to seed its dictionaries.
+let instance;
+const wasi = {
+  wasiImport: { random_get(pointer, count) { crypto.getRandomValues(new Uint8Array(instance.exports.memory.buffer, pointer, count)); return 0; } },
+  initialize(made) { instance = made; made.exports._initialize?.(); },
+  setInstance(made) { instance = made; },
+};
+// The pictures scenes draw, fetched and decoded before a scene is made, and given to the renderer by name.
+const scene = new URLSearchParams(location.search).get("scene") ?? "line-following";
+const horizon = new Uint8Array(await (await fetch("horizon.png")).arrayBuffer());
+const images = { horizon: await createImageBitmap(new Blob([horizon], { type: "image/png" })) };
+const { exports } = await instantiate({
+  module: fetch(new URL("../.build/plugins/PackageToJS/outputs/Package/WebCanvasDemo.wasm", import.meta.url)), wasi,
+  getImports() { return { loadedImage: (name) => images[name] }; },
+});
+
+const player = new exports.Player("scene", scene, Array.from(horizon));
+const canvas = document.getElementById("scene"), scrub = document.getElementById("scrub");
+canvas.width = player.width; canvas.height = player.height;
+scrub.max = player.length;
+let playing = true, since = performance.now();
+const show = (seconds) => {
+  player.draw(seconds); scrub.value = seconds;
+  document.getElementById("time").textContent = seconds.toFixed(2) + " s";
+};
+window.drawAt = show;
+const tick = () => { if (playing) show(((performance.now() - since) / 1000) % player.length); requestAnimationFrame(tick); };
+document.getElementById("toggle").addEventListener("click", (event) => {
+  playing = !playing; event.target.textContent = playing ? "Pause" : "Play";
+  if (playing) since = performance.now() - Number(scrub.value) * 1000;
+});
+scrub.addEventListener("input", () => { playing = false; document.getElementById("toggle").textContent = "Play"; show(Number(scrub.value)); });
+document.body.dataset.ready = "yes";
+tick();
+</script>
+</body>
+</html>
