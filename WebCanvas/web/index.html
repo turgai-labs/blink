@@ -15,7 +15,7 @@
 </head>
 <body>
 <h1>Blink on a canvas</h1>
-<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase</a></p>
+<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its typeface by address</a> · <a href="?scene=showcase&font=data">by its bytes</a></p>
 <canvas id="scene"></canvas>
 <div class="controls"><button id="toggle">Pause</button><input id="scrub" type="range" min="0" max="1" step="0.001" value="0"><span id="time"></span></div>
 <script type="module">
@@ -28,16 +28,23 @@ const wasi = {
   initialize(made) { instance = made; made.exports._initialize?.(); },
   setInstance(made) { instance = made; },
 };
-// The pictures scenes draw, fetched and decoded before a scene is made, and given to the renderer by name.
-const scene = new URLSearchParams(location.search).get("scene") ?? "line-following";
-const horizon = new Uint8Array(await (await fetch("horizon.png")).arrayBuffer());
+// The files scenes draw with, from Blink's repository. A picture is decoded here and given to the renderer by name. A
+// typeface is the player's to register, from its address or, with ?font=data, from its bytes.
+const query = new URLSearchParams(location.search);
+const scene = query.get("scene") ?? "line-following";
+const bytes = async (path) => new Uint8Array(await (await fetch(new URL(path, import.meta.url))).arrayBuffer());
+const fontURL = new URL("../../Fonts/Geist/Geist%5Bwght%5D.ttf", import.meta.url).href;
+const fontBytes = query.get("font") === "data" ? Array.from(await bytes(fontURL)) : [];
+const horizon = await bytes("../../Examples/Assets/horizon.png");
 const images = { horizon: await createImageBitmap(new Blob([horizon], { type: "image/png" })) };
 const { exports } = await instantiate({
   module: fetch(new URL("../.build/plugins/PackageToJS/outputs/Package/WebCanvasDemo.wasm", import.meta.url)), wasi,
   getImports() { return { loadedImage: (name) => images[name] }; },
 });
 
-const player = new exports.Player("scene", scene, Array.from(horizon));
+const player = new exports.Player("scene", scene, fontURL, fontBytes, Array.from(horizon));
+// The typefaces the player registered are loaded before anything is drawn.
+await document.fonts.ready;
 const canvas = document.getElementById("scene"), scrub = document.getElementById("scrub");
 canvas.width = player.width; canvas.height = player.height;
 scrub.max = player.length;

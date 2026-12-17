@@ -28,20 +28,20 @@ public enum SVGRenderer {
     {
         let scene = composition.scene
         precondition(
-            !everyLayer(in: composition.layers).contains { if case .video = $0.content { true } else { false } },
+            !composition.everyLayer.contains { if case .video = $0.content { true } else { false } },
             "BlinkWeb doesn't draw video yet: how a page holds and times one is being researched")
         // Each picture file embedded once, in the order of its name, and drawn where it's used.
-        let assets = images(in: composition.layers).sorted { ($0.name, $0.bytes.count) < ($1.name, $1.bytes.count) }
+        let assets = images(in: composition.everyLayer).sorted { ($0.name, $0.bytes.count) < ($1.name, $1.bytes.count) }
         let imageIDs = Dictionary(uniqueKeysWithValues: assets.enumerated().map { ($1, "blink-image-\($0)") })
         let pictures = assets.map { asset in
             "<image id=\"\(imageIDs[asset]!)\" width=\"\(asset.pixels.width)\" height=\"\(asset.pixels.height)\" "
                 + "preserveAspectRatio=\"none\" href=\"\(Format.dataURL(asset))\"/>"
         }
         let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs)
-        let filters = blurs(in: composition.layers).sorted().map {
+        let filters = blurs(in: composition.everyLayer).sorted().map {
             "<filter id=\"blink-blur-\($0)\" x=\"-50%\" y=\"-50%\" width=\"200%\" height=\"200%\"><feGaussianBlur stdDeviation=\"\($0)\"/></filter>"
         }
-        let faces = typefaces(in: composition.layers).sorted { $0.name < $1.name }.map(Format.fontFace)
+        let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
         let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">"
@@ -50,33 +50,20 @@ public enum SVGRenderer {
             + composition.layers.map { drawing.layer($0, start: .start) }.joined() + "</svg>"
     }
 
-    /// Every layer of a scene, each with every layer it holds.
-    private static func everyLayer(in layers: [Layer]) -> [Layer] {
-        layers.flatMap { [$0] + everyLayer(in: $0.sublayers) }
-    }
-
     /// The picture files a scene draws, each embedded once.
     static func images(in layers: [Layer]) -> Set<ImageAsset> {
-        Set(everyLayer(in: layers).compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })
+        Set(layers.compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })
     }
 
     /// The blur radii a scene's glows need, each defined once as a filter.
     static func blurs(in layers: [Layer]) -> Set<Int> {
         Set(
-            everyLayer(in: layers).compactMap {
+            layers.compactMap {
                 if case .box(let box) = $0.content, let glow = box.glow {
                     Int(glow.radius.points.rounded())
                 } else {
                     nil
                 }
-            })
-    }
-
-    /// The typefaces of our own a scene's text is in, each embedded once.
-    static func typefaces(in layers: [Layer]) -> Set<Typeface> {
-        Set(
-            everyLayer(in: layers).compactMap {
-                if case .text(let text) = $0.content, case .typeface(let face) = text.font.face { face } else { nil }
             })
     }
 }
@@ -638,15 +625,16 @@ extension SVGRenderer {
                 + (color.alpha.value < 1 ? " / \(number(color.alpha.value, decimals: 4)))" : ")")
         }
 
-        /// A typeface embedded in the drawing, every weight a variable file has.
+        /// A typeface for the drawing, every weight a variable file has: its file embedded, or its address for the
+        /// page to load it from.
         static func fontFace(_ face: Typeface) -> String {
-            let (mime, format) =
-                switch face.format {
-                case .trueType: ("font/ttf", "truetype")
-                case .openType: ("font/otf", "opentype")
+            let source =
+                switch face.source {
+                case .file(.trueType, let bytes): "url(data:font/ttf;base64,\(base64(bytes))) format(\"truetype\")"
+                case .file(.openType, let bytes): "url(data:font/otf;base64,\(base64(bytes))) format(\"opentype\")"
+                case .url(let url): "url(\"\(escaped(url))\")"
                 }
-            return "@font-face{font-family:\"\(face.name)\";font-weight:1 1000;"
-                + "src:url(data:\(mime);base64,\(base64(face.bytes))) format(\"\(format)\")}"
+            return "@font-face{font-family:\"\(face.name)\";font-weight:1 1000;src:\(source)}"
         }
 
         /// A picture file as a data URL.

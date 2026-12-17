@@ -38,19 +38,23 @@ func source(of answers: [Measure.Answer], named name: String) -> String {
         """
 }
 
-// WebCanvas/Sources/MeasureScenes/main.swift, three folders down from the package.
-let package = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+// WebCanvas/Sources/<target>/main.swift, four folders down from Blink's repository, whose font and picture these are.
+let blink = (0..<4).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
 guard
+    let geist = Typeface(
+        name: "Geist", bytes: [UInt8](try Data(contentsOf: blink.appending(path: "Fonts/Geist/Geist[wght].ttf")))),
     let horizon = ImageAsset(
-        name: "horizon", bytes: [UInt8](try Data(contentsOf: package.appending(path: "web/horizon.png"))))
-else { fatalError("web/horizon.png isn't a picture") }
+        name: "horizon", bytes: [UInt8](try Data(contentsOf: blink.appending(path: "Examples/Assets/horizon.png"))))
+else { fatalError("the font or the picture couldn't be read") }
 
 func measured(_ scene: Blink.Scene) -> [Measure.Answer] {
     let record = Measure.Record()
     _ = Composition(scene, measure: Measure.coreText.recording(into: record))
     return record.answers
 }
-let (lineFollowing, showcase) = (measured(LineFollowing().scene), measured(Showcase(horizon: horizon).scene))
+let (lineFollowing, showcase) = (
+    measured(LineFollowing().scene), measured(Showcase(typeface: geist, horizon: horizon).scene)
+)
 let file = """
     // Written by `swift run MeasureScenes`: don't edit.
     import Blink
@@ -63,6 +67,6 @@ let file = """
     }
 
     """
-let sources = package.appending(path: "Sources")
+let sources = blink.appending(path: "WebCanvas/Sources")
 try file.write(to: sources.appending(path: "WebCanvasDemo/Measured.swift"), atomically: true, encoding: .utf8)
 print("measured \(lineFollowing.count + showcase.count) texts into WebCanvasDemo/Measured.swift")

@@ -19,6 +19,8 @@ let package = Package(
                 .product(name: "Blink", package: "blink"), .product(name: "BlinkLayout", package: "blink"),
                 "JavaScriptKit",
             ],
+            // The few lines of JavaScript the bindings ship with: BridgeJS copies them, SwiftPM doesn't build them.
+            exclude: ["JavaScript"],
             swiftSettings: [.enableExperimentalFeature("Extern")],
             plugins: [.plugin(name: "BridgeJS", package: "JavaScriptKit")]),
         // The demo's scenes: plain Swift, built both where they're measured and where they're drawn.

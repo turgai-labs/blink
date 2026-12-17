@@ -1,11 +1,12 @@
 public import Blink
 
-/// What the canvas has to draw the same as every other output, a cell each: a gradient that turns, paths drawn on and
-/// filled, a picture shown through a shape, and a wipe.
+/// What the canvas has to draw the same as every other output, a cell each, in a typeface of our own: a gradient that
+/// turns, paths drawn on and filled, a picture shown through a shape, and a wipe.
 public struct Showcase {
+    public let typeface: Typeface
     public let horizon: ImageAsset
 
-    public init(horizon: ImageAsset) { self.horizon = horizon }
+    public init(typeface: Typeface, horizon: ImageAsset) { (self.typeface, self.horizon) = (typeface, horizon) }
 
     static var surface: Color { Color(sRGB: 0x112530) }
     static var ink: Color { Color(sRGB: 0xeef4f3) }
@@ -46,7 +47,7 @@ public struct Showcase {
                     Stack(.layered) {
                         Box(size: Size(width: 300, height: 220)).radius(24)
                             .fill(.linearGradient([Self.blue, Self.yellow], from: .leading, to: .trailing))
-                        Text("Wipe").font(.system(size: 72, weight: .bold)).color(Self.ink)
+                        Text("Wipe").font(.custom(typeface, size: 72).weight(.bold)).color(Self.ink)
                     }
                     .mask {
                         Box()
@@ -58,7 +59,7 @@ public struct Showcase {
                     }
                 }
             }
-            .font(.system(size: 30, weight: .semibold))
+            .font(.custom(typeface, size: 30).weight(.semibold))
             .at(Point(x: 960, y: 540))
         }
     }

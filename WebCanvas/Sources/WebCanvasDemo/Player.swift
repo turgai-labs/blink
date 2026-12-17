@@ -10,17 +10,24 @@ import WebCanvasScenes
     private let composition: Composition
     private let renderer: CanvasRenderer
 
-    /// A player drawing a scene on the page's canvas of this id. The showcase needs its picture's file.
-    @JS init(canvas: String, scene: String, horizon: [UInt8]) throws(JSException) {
+    /// A player drawing a scene on the page's canvas of this id. The showcase is given its picture's file, and its
+    /// typeface either way a typeface can be given: the file's bytes, or when there are none, the file's address.
+    @JS init(canvas: String, scene: String, fontURL: String, fontBytes: [UInt8], horizon: [UInt8])
+        throws(JSException)
+    {
         if scene == "showcase" {
-            guard let asset = ImageAsset(name: "horizon", bytes: horizon) else {
-                preconditionFailure("the horizon isn't a picture")
+            let font =
+                fontBytes.isEmpty ? Typeface(name: "Geist", url: fontURL) : Typeface(name: "Geist", bytes: fontBytes)
+            guard let font, let picture = ImageAsset(name: "horizon", bytes: horizon) else {
+                preconditionFailure("the showcase's font or picture couldn't be read")
             }
-            composition = Composition(Showcase(horizon: asset).scene, measure: .replaying(Measured.showcase))
+            composition = Composition(
+                Showcase(typeface: font, horizon: picture).scene, measure: .replaying(Measured.showcase))
         } else {
             composition = Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
         }
         renderer = try CanvasRenderer(canvas: canvas)
+        try renderer.register(composition.typefaces)
     }
 
     /// How long the scene lasts, in seconds.

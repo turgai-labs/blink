@@ -54,9 +54,10 @@ public struct Font: Hashable {
     public func scaled(_ scale: Scale) -> Font { Font(face: face, size: size.scaled(scale), weight: weight) }
 }
 
-/// A font file of our own, under a name we give it. Renderers draw with the file itself; nothing else reads inside it.
+/// A font of our own, under a name we give it, and where its file is: the file's bytes, which every output can draw
+/// with and carry, or the address of the file, for a page that loads it. Nothing else reads inside the file.
 public struct Typeface: Hashable {
-    /// How the file's outlines are stored.
+    /// How a file's outlines are stored.
     public enum Format: Hashable {
         /// TrueType outlines: a `.ttf`.
         case trueType
@@ -64,25 +65,42 @@ public struct Typeface: Hashable {
         case openType
     }
 
+    /// Where a typeface's file is.
+    public enum Source: Hashable {
+        /// The file itself.
+        case file(Format, bytes: [UInt8])
+        /// The file's address, as a page would write it: only outputs shown in a browser can draw with it.
+        case url(String)
+    }
+
     /// The name renderers know it by, such as `Geist`.
     public let name: String
-    public let format: Format
-    public let bytes: [UInt8]
+    public let source: Source
 
-    /// A typeface, if the bytes begin as a TrueType or OpenType font does and the name can name a font family.
+    /// A typeface from its file, if the bytes begin as a TrueType or OpenType font does and the name can name a font
+    /// family.
     public init?(name: String, bytes: [UInt8]) {
-        guard !name.isEmpty, !name.contains(where: { "\"'\\;{}<>&".contains($0) }), bytes.count > 4 else { return nil }
+        guard Self.names(name), bytes.count > 4 else { return nil }
+        let format: Format
         switch Array(bytes.prefix(4)) {
         case [0x00, 0x01, 0x00, 0x00], [0x74, 0x72, 0x75, 0x65]: format = .trueType  // 1.0, or Apple's "true"
         case [0x4F, 0x54, 0x54, 0x4F]: format = .openType  // "OTTO"
         default: return nil
         }
-        (self.name, self.bytes) = (name, bytes)
+        (self.name, source) = (name, .file(format, bytes: bytes))
     }
 
-    public static func == (a: Typeface, b: Typeface) -> Bool { a.name == b.name && a.bytes == b.bytes }
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(name)
-        hasher.combine(bytes.count)
+    /// A typeface a page loads from an address, if the name can name a font family and the address can be written
+    /// in a page: no spaces, quotes, backslashes or angle brackets.
+    public init?(name: String, url: String) {
+        guard Self.names(name), !url.isEmpty, !url.contains(where: { $0.isWhitespace || "\"'\\<>".contains($0) })
+        else { return nil }
+        (self.name, source) = (name, .url(url))
     }
+
+    private static func names(_ name: String) -> Bool {
+        !name.isEmpty && !name.contains(where: { "\"'\\;{}<>&".contains($0) })
+    }
+
+    public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }

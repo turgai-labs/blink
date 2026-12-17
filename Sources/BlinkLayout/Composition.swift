@@ -621,3 +621,19 @@ public struct Picture {
         }
     }
 }
+
+extension Composition {
+    /// Every layer, those inside others too.
+    public var everyLayer: [Layer] {
+        func every(in layers: [Layer]) -> [Layer] { layers.flatMap { [$0] + every(in: $0.sublayers) } }
+        return every(in: layers)
+    }
+
+    /// The typefaces of our own the scene's text is in, each once: what an output has to have before it draws.
+    public var typefaces: Set<Typeface> {
+        Set(
+            everyLayer.compactMap {
+                if case .text(let text) = $0.content, case .typeface(let face) = text.font.face { face } else { nil }
+            })
+    }
+}

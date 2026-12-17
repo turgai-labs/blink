@@ -477,6 +477,30 @@ struct VideoTests {
     }
 }
 
+struct TypefaceTests {
+    @Test func aTypefaceIsItsFileOrItsAddress() {
+        let file = Typeface(name: "Mine", bytes: [0x00, 0x01, 0x00, 0x00, 0x00])
+        #expect(file?.source == .file(.trueType, bytes: [0x00, 0x01, 0x00, 0x00, 0x00]))
+        #expect(Typeface(name: "Mine", url: "/fonts/mine.woff2?v=2")?.source == .url("/fonts/mine.woff2?v=2"))
+        // An address a page couldn't write isn't one.
+        #expect(Typeface(name: "Mine", url: "") == nil)
+        #expect(Typeface(name: "Mine", url: "/fonts/my font.ttf") == nil)
+        #expect(Typeface(name: "Mine", url: "x\")") == nil)
+    }
+
+    @Test func aCompositionKnowsItsTypefaces() throws {
+        let mine = try #require(Typeface(name: "Mine", url: "/fonts/mine.woff2"))
+        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+            Stack(.vertical) {
+                Text("a").font(.custom(mine, size: 20))
+                Text("b").font(.custom(mine, size: 30))
+                Text("c")
+            }
+        }
+        #expect(Composition(scene, measure: CompositionTests.measure).typefaces == [mine])
+    }
+}
+
 struct RecordedMeasureTests {
     @Test func aRecordedMeasureLaysTextOutAsTheOneItRecorded() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {

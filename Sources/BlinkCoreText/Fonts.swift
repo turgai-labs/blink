@@ -111,9 +111,14 @@
 
         private static let loaded = Mutex<[Key: CGFont]>([:])
 
-        /// The typeface as Core Text reads it; none when the file begins like a font but isn't one it can read.
+        /// The typeface as Core Text reads it; none when the file begins like a font but isn't one it can read. Core
+        /// Text draws with a file it's given: a typeface known only by its address is a page's to load.
         static func graphicsFont(_ typeface: Typeface) -> CGFont? {
-            let key = Key(name: typeface.name, bytes: typeface.bytes)
+            guard case .file(_, let bytes) = typeface.source else {
+                preconditionFailure(
+                    "Core Text draws a typeface from its file: \(typeface.name) has only an address, for a page")
+            }
+            let key = Key(name: typeface.name, bytes: bytes)
             return loaded.withLock { fonts in
                 if let font = fonts[key] { return font }
                 guard let font = CGDataProvider(data: Data(key.bytes) as CFData).flatMap(CGFont.init) else {

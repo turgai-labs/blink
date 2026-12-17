@@ -27,111 +27,117 @@ enum Measured {
     static var showcase: [Measure.Answer] {
         [
             Measure.Answer(
-                string: "turn", typeface: nil,
+                string: "turn", typeface: "Geist",
                 size: Distance(clamping: 30.0), weight: Font.Weight(clamping: 600.0),
                 width: nil,
                 lines: [
                     Measure.Line(
                         "turn",
                         size: Size(
-                            width: Distance(clamping: 55.421916246414185), height: Distance(clamping: 35.33203125)),
-                        baseline: Distance(clamping: 29.00390625),
-                        offsets: [0.0, 10.458687543869019, 27.59218454360962, 38.288419246673584, 55.421916246414185])
+                            width: Distance(clamping: 59.982216796875), height: Distance(clamping: 39.000091552734375)),
+                        baseline: Distance(clamping: 30.150146484375),
+                        offsets: [0.0, 12.7740673828125, 30.63010986328125, 42.4321728515625, 59.982216796875])
                 ]),
             Measure.Answer(
-                string: "Gradients", typeface: nil,
+                string: "Gradients", typeface: "Geist",
                 size: Distance(clamping: 30.0), weight: Font.Weight(clamping: 600.0),
                 width: nil,
                 lines: [
                     Measure.Line(
                         "Gradients",
                         size: Size(
-                            width: Distance(clamping: 133.1397557258606), height: Distance(clamping: 35.33203125)),
-                        baseline: Distance(clamping: 29.00390625),
+                            width: Distance(clamping: 139.35048339843755),
+                            height: Distance(clamping: 39.000091552734375)),
+                        baseline: Distance(clamping: 30.150146484375),
                         offsets: [
-                            0.0, 21.976786851882935, 32.503345012664795, 48.64588022232056, 66.44588828086853,
-                            73.6816942691803, 90.25513887405396, 107.38863587379456, 117.84732341766357,
-                            133.1397557258606,
+                            0.0, 21.768046875, 33.51010620117188, 50.238160400390626, 68.50220947265626,
+                            76.1762585449219, 93.59431274414064, 110.9223522949219, 122.97042114257813,
+                            139.35048339843755,
                         ])
                 ]),
             Measure.Answer(
-                string: "Paths", typeface: nil,
+                string: "Paths", typeface: "Geist",
                 size: Distance(clamping: 30.0), weight: Font.Weight(clamping: 600.0),
                 width: nil,
                 lines: [
                     Measure.Line(
                         "Paths",
                         size: Size(
-                            width: Distance(clamping: 76.83667659759521), height: Distance(clamping: 35.33203125)),
-                        baseline: Distance(clamping: 29.00390625),
+                            width: Distance(clamping: 81.96025268554686), height: Distance(clamping: 39.000091552734375)
+                        ),
+                        baseline: Distance(clamping: 30.150146484375),
                         offsets: [
-                            0.0, 17.914263010025024, 33.66006374359131, 44.11875128746033, 61.54424428939819,
-                            76.83667659759521,
+                            0.0, 19.6020263671875, 35.976082763671876, 47.91015380859375, 65.55619262695312,
+                            81.96025268554686,
                         ])
                 ]),
             Measure.Answer(
-                string: "Images", typeface: nil,
+                string: "Images", typeface: "Geist",
                 size: Distance(clamping: 30.0), weight: Font.Weight(clamping: 600.0),
                 width: nil,
                 lines: [
                     Measure.Line(
                         "Images",
                         size: Size(
-                            width: Distance(clamping: 99.4057309627533), height: Distance(clamping: 35.33203125)),
-                        baseline: Distance(clamping: 29.00390625),
+                            width: Distance(clamping: 104.75427246093751),
+                            height: Distance(clamping: 39.000091552734375)),
+                        baseline: Distance(clamping: 30.150146484375),
                         offsets: [
-                            0.0, 7.894492149353027, 33.52773427963257, 49.839946031570435, 67.53985404968262,
-                            84.11329865455627, 99.4057309627533,
+                            0.0, 8.79003662109375, 35.46606262207031, 52.554111328124996, 70.89015747070312,
+                            88.30821166992186, 104.75427246093751,
                         ])
                 ]),
             Measure.Answer(
-                string: "Wipe", typeface: nil,
+                string: "Wipe", typeface: "Geist",
                 size: Distance(clamping: 72.0), weight: Font.Weight(clamping: 700.0),
                 width: nil,
                 lines: [
                     Measure.Line(
                         "Wipe",
-                        size: Size(width: Distance(clamping: 169.927734375), height: Distance(clamping: 84.796875)),
-                        baseline: Distance(clamping: 69.609375),
-                        offsets: [0.0, 69.609375, 87.046875, 129.8671875, 169.927734375])
+                        size: Size(
+                            width: Distance(clamping: 180.31625683593745), height: Distance(clamping: 93.6002197265625)),
+                        baseline: Distance(clamping: 72.3603515625),
+                        offsets: [0.0, 72.086203125, 91.58370117187499, 137.08758691406248, 180.31625683593745])
                 ]),
             Measure.Answer(
-                string: "Masks", typeface: nil,
+                string: "Masks", typeface: "Geist",
                 size: Distance(clamping: 30.0), weight: Font.Weight(clamping: 600.0),
                 width: nil,
                 lines: [
                     Measure.Line(
                         "Masks",
                         size: Size(
-                            width: Distance(clamping: 87.97779321670532), height: Distance(clamping: 35.33203125)),
-                        baseline: Distance(clamping: 29.00390625),
+                            width: Distance(clamping: 93.70825927734377), height: Distance(clamping: 39.000091552734375)
+                        ),
+                        baseline: Distance(clamping: 30.150146484375),
                         offsets: [
-                            0.0, 25.712737441062927, 41.84001088142395, 57.13244318962097, 72.88556098937988,
-                            87.97779321670532,
+                            0.0, 26.916046142578125, 44.034096679687494, 60.3541552734375, 78.07821166992187,
+                            93.70825927734377,
                         ])
                 ]),
             Measure.Answer(
-                string: "turn", typeface: nil,
+                string: "turn", typeface: "Geist",
                 size: Distance(clamping: 30.0), weight: Font.Weight(clamping: 600.0),
                 width: Distance(clamping: 180.0),
                 lines: [
                     Measure.Line(
                         "turn",
                         size: Size(
-                            width: Distance(clamping: 55.421916246414185), height: Distance(clamping: 35.33203125)),
-                        baseline: Distance(clamping: 29.00390625),
-                        offsets: [0.0, 10.458687543869019, 27.59218454360962, 38.288419246673584, 55.421916246414185])
+                            width: Distance(clamping: 59.982216796875), height: Distance(clamping: 39.000091552734375)),
+                        baseline: Distance(clamping: 30.150146484375),
+                        offsets: [0.0, 12.7740673828125, 30.63010986328125, 42.4321728515625, 59.982216796875])
                 ]),
             Measure.Answer(
-                string: "Wipe", typeface: nil,
+                string: "Wipe", typeface: "Geist",
                 size: Distance(clamping: 72.0), weight: Font.Weight(clamping: 700.0),
                 width: Distance(clamping: 300.0),
                 lines: [
                     Measure.Line(
                         "Wipe",
-                        size: Size(width: Distance(clamping: 169.927734375), height: Distance(clamping: 84.796875)),
-                        baseline: Distance(clamping: 69.609375),
-                        offsets: [0.0, 69.609375, 87.046875, 129.8671875, 169.927734375])
+                        size: Size(
+                            width: Distance(clamping: 180.31625683593745), height: Distance(clamping: 93.6002197265625)),
+                        baseline: Distance(clamping: 72.3603515625),
+                        offsets: [0.0, 72.086203125, 91.58370117187499, 137.08758691406248, 180.31625683593745])
                 ]),
         ]
     }

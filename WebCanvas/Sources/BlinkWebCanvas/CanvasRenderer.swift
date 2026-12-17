@@ -17,6 +17,18 @@ public final class CanvasRenderer {
         context = try pageDocument.getElementById(id).getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))
     }
 
+    /// Registers typefaces with the page under their names, from their files or their addresses, and starts loading
+    /// them: text drawn before the page's `document.fonts.ready` is in another typeface. A typeface the page already
+    /// has under the same name stays as it is.
+    public func register(_ typefaces: Set<Typeface>) throws(JSException) {
+        for typeface in typefaces {
+            switch typeface.source {
+            case .file(_, let bytes): try registerTypefaceFile(typeface.name, bytes)
+            case .url(let url): try registerTypefaceURL(typeface.name, url)
+            }
+        }
+    }
+
     /// Draws a picture over the whole canvas, in the scene's points.
     public func draw(_ picture: Picture) throws(JSException) {
         if picture.size != size {

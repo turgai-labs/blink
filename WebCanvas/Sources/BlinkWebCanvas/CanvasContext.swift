@@ -75,3 +75,9 @@ public import JavaScriptKit
 }
 
 @JSGetter(jsName: "document", from: .global) var pageDocument: PageDocument
+
+@JSFunction(from: .snippet("/JavaScript/Typefaces.js"))
+func registerTypefaceFile(_ name: String, _ bytes: [UInt8]) throws(JSException)
+
+@JSFunction(from: .snippet("/JavaScript/Typefaces.js"))
+func registerTypefaceURL(_ name: String, _ url: String) throws(JSException)
