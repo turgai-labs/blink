@@ -9,6 +9,8 @@ import JavaScriptKit
 /// frames later.
 final class DecodedVideo {
     private let name: String
+    /// The file's bytes, once they're here: its sound is decoded from them too.
+    private(set) var bytes: [UInt8]?
     /// The file's bytes and the samples in it, once it's here.
     private var file: (bytes: [UInt8], picture: VideoAsset.Samples)?
     private var decoder: VideoDecoder?
@@ -27,7 +29,6 @@ final class DecodedVideo {
     private var places: [Int: Int] = [:]
     /// The sample last asked for: the frames nearest it are the ones kept.
     private var asked = 0
-    private var failed = false
     // Functions the page calls, kept as long as the video is.
     private var callbacks: [JSObject] = []
     private var errors: [JSTypedClosure<(JSObject) -> Void>] = []
@@ -61,9 +62,6 @@ final class DecodedVideo {
         }
     }
 
-    /// Whether the file is here and unpacked, or never will be.
-    var isLoaded: Bool { file != nil || failed }
-
     /// The frame showing at a moment of the clip, and whether it's that moment's own or, while that one decodes,
     /// the nearest there is. None before the file is here.
     func frame(at moment: Video.Moment) throws(JSException) -> (frame: VideoFrame, isExact: Bool)? {
@@ -90,6 +88,7 @@ final class DecodedVideo {
     }
 
     private func unpack(_ bytes: [UInt8]) {
+        self.bytes = bytes
         guard let picture = VideoAsset.Samples(bytes) else {
             return fail("isn't a video Blink unpacks: H.264 in an MP4 or QuickTime file without fragments")
         }
@@ -182,7 +181,6 @@ final class DecodedVideo {
     }
 
     private func fail(_ what: String) {
-        failed = true
         do {
             try pageConsole.error("Blink: the video \(name) \(what)")
         } catch {

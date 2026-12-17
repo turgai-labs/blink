@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [.library(name: "BlinkWebCanvas", targets: ["BlinkWebCanvas"])],
     dependencies: [
-        .package(path: ".."),
+        .package(name: "blink", path: ".."),
         .package(url: "https://github.com/swiftwasm/JavaScriptKit.git", exact: "0.65.0"),
     ],
     targets: [

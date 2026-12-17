@@ -49,3 +49,8 @@ jobs:
       - name: core and layout, Embedded
         timeout-minutes: 30
         run: swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target BlinkLayout
+      - name: the canvas player, Embedded
+        timeout-minutes: 30
+        run: >-
+          swift package --package-path WebCanvas --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
+          js -c release --product WebCanvasDemo

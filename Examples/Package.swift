@@ -11,7 +11,7 @@ let package = Package(
         .library(name: "DemoScenes", targets: ["DemoScenes"])
     ],
     dependencies: [
-        .package(path: ".."),
+        .package(name: "blink", path: ".."),
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.8.2"),
     ],

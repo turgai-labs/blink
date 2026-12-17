@@ -4,24 +4,24 @@ import BlinkWebCanvas
 import JavaScriptKit
 import WebCanvasScenes
 
-/// A scene in a page: laid out once from Core Text's recorded measures, and drawn on a canvas at any moment the page
-/// asks for. The page owns the clock.
+/// The demo's scenes in a page, each played by a `CanvasPlayer`: what the page's buttons call.
 @JS class Player {
-    private let composition: Composition
-    private let renderer: CanvasRenderer
+    private let player: CanvasPlayer
 
-    /// A player drawing a scene on the page's canvas of this id. The showcase's typeface and picture are given by
-    /// their URLs, and with bytes for any, by its file instead; the clip scene's video the same.
+    /// A player of a scene on the page's canvas of this id. The showcase's typeface and picture are given by their
+    /// URLs, and with bytes for any, by its file instead; the clip scenes' video the same.
     @JS init(
         canvas: String, scene: String, fontURL: String, fontBytes: [UInt8], horizonURL: String, horizonBytes: [UInt8],
         clipURL: String, clipBytes: [UInt8]
     ) throws(JSException) {
-        if scene == "clip" {
+        let composition: Composition
+        if scene == "clip" || scene == "sound" {
             let clip =
                 clipBytes.isEmpty
                 ? URL(string: clipURL).flatMap { Measured.clip(at: $0) } : VideoAsset(name: "demo", bytes: clipBytes)
             guard let clip else { preconditionFailure("the clip couldn't be read") }
-            composition = Composition(Clip(clip: clip).scene, measure: .replaying([]))
+            composition = Composition(
+                (scene == "clip" ? Clip(clip: clip).scene : Sounding(clip: clip).scene), measure: .replaying([]))
         } else if scene == "showcase" {
             let font =
                 fontBytes.isEmpty
@@ -37,22 +37,30 @@ import WebCanvasScenes
         } else {
             composition = Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
         }
-        renderer = try CanvasRenderer(canvas: canvas)
+        player = try CanvasPlayer(composition, canvas: canvas)
     }
 
-    /// Loads the scene's files: the page waits for it before drawing.
-    @JS func load() async throws(JSException) { try await renderer.load(composition) }
+    /// Loads the scene's files and its sound: the page waits for it before playing.
+    @JS func load() async throws(JSException) { try await player.load() }
 
-    /// Whether the scene's files have loaded.
-    @JS func isReady() throws(JSException) -> Bool { try renderer.isReady }
+    @JS var length: Double { player.composition.scene.length.seconds }
+    @JS var width: Double { player.composition.scene.size.width.points }
+    @JS var height: Double { player.composition.scene.size.height.points }
 
-    /// How long the scene lasts, in seconds.
-    @JS var length: Double { composition.scene.length.seconds }
-    @JS var width: Double { composition.scene.size.width.points }
-    @JS var height: Double { composition.scene.size.height.points }
-
-    /// Draws the scene as it is this many seconds in.
-    @JS func draw(seconds: Double) throws(JSException) {
-        try renderer.draw(composition.picture(at: Moment(seconds: seconds) ?? .start))
+    @JS func play() throws(JSException) { try player.play() }
+    @JS func pause() throws(JSException) { try player.pause() }
+    /// Shows the scene as it is this many seconds in.
+    @JS func seek(seconds: Double) throws(JSException) { try player.seek(to: Moment(seconds: seconds) ?? .start) }
+    /// How many seconds in the scene is.
+    @JS func seconds() throws(JSException) -> Double { try player.moment.seconds }
+    @JS func isPlaying() -> Bool { player.isPlaying }
+    /// Whether the picture last drawn was the scene's own, with every video's frame for its moment.
+    @JS func isReady() -> Bool { player.isReady }
+    /// Lets the scene's sound play: the page calls it from within a click or a key.
+    @JS func allowSound() throws(JSException) { try player.allowSound() }
+    /// What the scene's sound would start from so many seconds in, four numbers each: when, from where in the clip,
+    /// for how long of it, how fast.
+    @JS func soundSchedule(seconds: Double) -> [Double] {
+        player.soundSchedule(from: Moment(seconds: seconds) ?? .start).flatMap { $0 }
     }
 }

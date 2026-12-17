@@ -26,10 +26,12 @@ public final class CanvasRenderer {
         JavaScriptEventLoop.installGlobalExecutor()
     }
 
-    /// Starts loading what a scene draws with, in the page: its typefaces, registered under their names with every
-    /// weight a variable file has, and its pictures, each from its file or its address. What the browser already
-    /// has comes from its cache. Until `isReady`, text is in another typeface and pictures are missing.
+    /// Loads what a scene draws with, in the page, and waits for it: its typefaces, registered under their names with
+    /// every weight a variable file has, its pictures and its videos, each from its file or its URL. What the
+    /// browser already has comes from its cache. One that can't be loaded is logged, and isn't drawn.
     public func load(_ composition: Composition) async throws(JSException) {
+        // Everything starts loading before anything is waited for.
+        var loading: [(name: String, loaded: JSObject)] = []
         for typeface in composition.typefaces {
             let address =
                 switch typeface.source {
@@ -39,8 +41,9 @@ public final class CanvasRenderer {
                 }
             let face = try FontFace(typeface.name, "url(\"\(address)\")", FontFaceDescriptors(weight: "1 1000"))
             try pageDocument.fonts.add(face)
-            try face.load()
+            loading.append((typeface.name, try face.load()))
         }
+        var decoding: [(name: String, image: CanvasImage, decoded: JSObject)] = []
         for asset in composition.images where images[asset.name] == nil {
             let address: String
             switch asset.source {
@@ -57,24 +60,43 @@ public final class CanvasRenderer {
             }
             let image = try CanvasImage()
             try image.setSrc(address)
-            images[asset.name] = image
+            decoding.append((asset.name, image, try image.decode()))
         }
+        var unpacking: [DecodedVideo] = []
         for asset in composition.videos where videos[asset.name] == nil {
             let video = DecodedVideo(asset)
             videos[asset.name] = video
-            await video.load()
+            unpacking.append(video)
+        }
+        for typeface in loading where await !Self.arrived(typeface.loaded) {
+            try pageConsole.error("Blink: the typeface \(typeface.name) couldn't be loaded")
+        }
+        for picture in decoding {
+            if await Self.arrived(picture.decoded) {
+                images[picture.name] = picture.image
+            } else {
+                try pageConsole.error("Blink: the picture \(picture.name) couldn't be loaded")
+            }
+        }
+        for video in unpacking { await video.load() }
+    }
+
+    /// A video's file, once loaded: its sound is decoded from the same bytes.
+    func fileBytes(of asset: VideoAsset) -> [UInt8]? { videos[asset.name]?.bytes }
+
+    /// Whether what the page promised came.
+    private static func arrived(_ promise: JSObject) async -> Bool {
+        do {
+            _ = try await JSPromise(promise)?.value
+            return true
+        } catch {
+            return false
         }
     }
 
-    /// Whether everything loading has loaded and the picture last drawn showed every video's own frame, so it's the
-    /// scene's own: what a still waits for, drawing again until it is.
-    public var isReady: Bool {
-        get throws(JSException) {
-            guard try pageDocument.fonts.status == "loaded" else { return false }
-            for image in images.values where !(try image.complete) { return false }
-            return drewEveryFrame && videos.values.allSatisfy { $0.isLoaded }
-        }
-    }
+    /// Whether the picture last drawn showed every video's own frame for its moment, which may still be decoding:
+    /// what a still waits for, drawing again until it is.
+    public var isReady: Bool { drewEveryFrame }
 
     /// An address the page gives a file's bytes, so it loads them as it loads any file.
     private static func address(of bytes: [UInt8], type: String) throws(JSException) -> String {

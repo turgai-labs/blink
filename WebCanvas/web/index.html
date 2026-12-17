@@ -15,7 +15,7 @@
 </head>
 <body>
 <h1>Blink on a canvas</h1>
-<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its files by address</a> · <a href="?scene=showcase&files=data">by their bytes</a> · <a href="?scene=clip">A clip, by its URL</a> · <a href="?scene=clip&files=data">by its bytes</a></p>
+<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its files by address</a> · <a href="?scene=showcase&files=data">by their bytes</a> · <a href="?scene=clip">A clip, by its URL</a> · <a href="?scene=clip&files=data">by its bytes</a> · <a href="?scene=sound">A clip with its sound</a> (click anywhere for the sound)</p>
 <canvas id="scene"></canvas>
 <div class="controls"><button id="toggle">Pause</button><input id="scrub" type="range" min="0" max="1" step="0.001" value="0"><span id="time"></span></div>
 <script type="module">
@@ -60,47 +60,45 @@ const { exports } = await instantiate({
 const player = new exports.Player(
   "scene", scene, fontURL, await bytes(fontURL), horizonURL, await bytes(horizonURL), clipURL, await bytes(clipURL));
 await player.load();
-const canvas = document.getElementById("scene"), scrub = document.getElementById("scrub");
+const canvas = document.getElementById("scene"), scrub = document.getElementById("scrub"), toggle = document.getElementById("toggle");
 canvas.width = player.width; canvas.height = player.height;
 scrub.max = player.length;
-let playing = true, since = performance.now();
-const show = (seconds) => {
-  player.draw(seconds); scrub.value = seconds;
-  document.getElementById("time").textContent = seconds.toFixed(2) + " s";
+window.player = player;
+// The player draws and keeps time itself: the page only shows where it is, and passes on what the viewer does.
+const follow = () => {
+  if (player.isPlaying()) { scrub.value = player.seconds(); document.getElementById("time").textContent = player.seconds().toFixed(2) + " s"; }
+  requestAnimationFrame(follow);
 };
-window.drawAt = show;
-// The whole scene played once in real time: how many frames were drawn, and how many showed a video's nearest frame
-// because its own wasn't decoded yet.
-window.playthrough = async () => {
-  playing = false;
-  let frames = 0, late = 0;
-  const started = performance.now();
-  for (;;) {
-    const seconds = (performance.now() - started) / 1000;
-    if (seconds >= player.length) break;
-    show(seconds); frames++; if (!player.isReady()) late++;
-    await new Promise(requestAnimationFrame);
-  }
-  return JSON.stringify({ frames, late, framesPerSecond: +(frames / player.length).toFixed(1) });
-};
+toggle.addEventListener("click", () => {
+  if (player.isPlaying()) player.pause(); else player.play();
+  toggle.textContent = player.isPlaying() ? "Pause" : "Play";
+});
+scrub.addEventListener("input", () => { player.seek(Number(scrub.value)); document.getElementById("time").textContent = Number(scrub.value).toFixed(2) + " s"; });
+// A page may make sound once its viewer has done something in it: anything they press lets the scene's sound play.
+for (const kind of ["pointerdown", "keydown"]) document.addEventListener(kind, () => player.allowSound());
+
 // A moment drawn again each frame until it's the scene's own, then the canvas's pixels: what a still is.
 window.still = async (seconds) => {
-  playing = false;
-  for (;;) { show(seconds); if (player.isReady()) return canvas.toDataURL("image/png"); await new Promise(requestAnimationFrame); }
+  player.pause(); toggle.textContent = "Play";
+  for (;;) { player.seek(seconds); if (player.isReady()) return canvas.toDataURL("image/png"); await new Promise(requestAnimationFrame); }
 };
-// Drawn every frame while playing; once the scene's files have loaded, the page says so and what's showing is drawn again.
-let ready = false;
-const tick = () => {
-  if (playing) show(((performance.now() - since) / 1000) % player.length);
-  if (!ready && player.isReady()) { ready = true; show(Number(scrub.value)); document.body.dataset.ready = "yes"; }
-  requestAnimationFrame(tick);
+// The whole scene played once: how many frames the page drew, and how many showed a video's nearest frame because
+// its own wasn't decoded yet.
+window.playthrough = async () => {
+  player.pause(); player.seek(0); player.play();
+  let frames = 0, late = 0, last = 0;
+  for (;;) {
+    await new Promise(requestAnimationFrame);
+    const seconds = player.seconds();
+    if (seconds < last) break;
+    last = seconds; frames++; if (!player.isReady()) late++;
+  }
+  player.pause();
+  return JSON.stringify({ frames, late, framesPerSecond: +(frames / player.length).toFixed(1) });
 };
-document.getElementById("toggle").addEventListener("click", (event) => {
-  playing = !playing; event.target.textContent = playing ? "Pause" : "Play";
-  if (playing) since = performance.now() - Number(scrub.value) * 1000;
-});
-scrub.addEventListener("input", () => { playing = false; document.getElementById("toggle").textContent = "Play"; show(Number(scrub.value)); });
-tick();
+player.play();
+follow();
+document.body.dataset.ready = "yes";
 </script>
 </body>
 </html>

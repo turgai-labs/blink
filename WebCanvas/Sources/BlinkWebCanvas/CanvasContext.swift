@@ -77,8 +77,8 @@ public import JavaScriptKit
 /// A typeface under a name, from an address written as CSS does: `url("…")`.
 @JSClass(from: .global) struct FontFace {
     @JSFunction init(_ family: String, _ source: String, _ descriptors: FontFaceDescriptors) throws(JSException)
-    /// Starts loading it; the page's `fonts` say when it's done.
-    @JSFunction func load() throws(JSException)
+    /// Starts loading it, answering with a promise of it loaded.
+    @JSFunction func load() throws(JSException) -> JSObject
 }
 
 @JS struct FontFaceDescriptors {
@@ -88,15 +88,14 @@ public import JavaScriptKit
 
 @JSClass struct FontFaceSet {
     @JSFunction func add(_ face: FontFace) throws(JSException)
-    /// `loading` while any typeface is, `loaded` otherwise.
-    @JSGetter var status: String
 }
 
-/// A picture the page loads: an `<img>` that's in no page. One that hasn't loaded yet draws nothing.
+/// A picture the page loads: an `<img>` that's in no page.
 @JSClass(jsName: "Image", from: .global) struct CanvasImage {
     @JSFunction init() throws(JSException)
     @JSSetter func setSrc(_ value: String) throws(JSException)
-    @JSGetter var complete: Bool
+    /// Answers with a promise of it loaded and decoded, which fails when it isn't a picture.
+    @JSFunction func decode() throws(JSException) -> JSObject
 }
 
 /// A file's bytes as the page holds them, and the address the page gives them, to load them as it loads any file.

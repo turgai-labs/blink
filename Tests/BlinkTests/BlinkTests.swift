@@ -477,6 +477,28 @@ struct VideoTests {
     }
 }
 
+struct StretchesTests {
+    @Test func aSoundIsHeardWhereItsClipMovesForward() throws {
+        let clip = try #require(try VideoTests.clip())
+        // Plays, holds a second, runs back, plays on at twice the speed.
+        let scene = Scene(size: Size(width: 400, height: 200), length: 6) {
+            Video(clip)
+                .currentTime(Track(0).linear(to: 2, over: 2).hold(for: 1).linear(to: 1, over: 1).linear(to: 5, over: 2))
+                .volume(Track(1).hold(for: 5).linear(to: 0, over: 1))
+        }
+        let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
+        let stretches = sound.stretches(in: scene)
+        #expect(stretches.count == 2)
+        #expect(stretches[0].scene == 0...2 && stretches[0].clip == 0...2 && abs(stretches[0].rate - 1) < 0.000_1)
+        #expect(abs(stretches[1].scene.lowerBound - 4) < 0.000_1 && abs(stretches[1].scene.upperBound - 6) < 0.000_1)
+        #expect(abs(stretches[1].clip.lowerBound - 1) < 0.000_1 && abs(stretches[1].rate - 2) < 0.000_1)
+        // Only as much as the clip's sound has.
+        #expect(stretches[1].within(0...3)?.scene.upperBound == stretches[1].scene.lowerBound + 1)
+        let volumes = sound.volumes(in: scene)
+        #expect(volumes.count == scene.frames.count + 1 && volumes.first == .full && volumes.last == .silent)
+    }
+}
+
 struct VideoSamplesTests {
     /// The example clip: H.264 with frames stored out of the order they show in, as ffprobe reads it.
     static func picture() throws -> VideoAsset.Samples {
