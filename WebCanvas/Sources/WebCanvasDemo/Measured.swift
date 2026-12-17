@@ -3,7 +3,17 @@ import Blink
 import BlinkLayout
 
 enum Measured {
-    /// The horizon picture at an address, with what its file says.
+    /// The clip at a URL, with what its file says.
+    static func clip(at url: URL) -> VideoAsset? {
+        Length(seconds: 6.0).flatMap {
+            VideoAsset(
+                name: "demo", url: url, container: .mp4,
+                pixels: (width: 960, height: 540), length: $0,
+                hasSound: true)
+        }
+    }
+
+    /// The horizon picture at a URL, with what its file says.
     static func horizon(at url: URL) -> ImageAsset? {
         ImageAsset(
             name: "horizon", url: url, format: .png,

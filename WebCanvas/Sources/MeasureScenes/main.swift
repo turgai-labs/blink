@@ -47,6 +47,11 @@ guard
         name: "horizon", bytes: [UInt8](try Data(contentsOf: blink.appending(path: "Examples/Assets/horizon.png"))))
 else { fatalError("the font or the picture couldn't be read") }
 
+guard
+    let clip = VideoAsset(
+        name: "demo", bytes: [UInt8](try Data(contentsOf: blink.appending(path: "Examples/Assets/Clips/demo.mp4"))))
+else { fatalError("the clip couldn't be read") }
+
 func measured(_ scene: Blink.Scene) -> [Measure.Answer] {
     let record = Measure.Record()
     _ = Composition(scene, measure: Measure.coreText.recording(into: record))
@@ -61,7 +66,17 @@ let file = """
     import BlinkLayout
 
     enum Measured {
-        /// The horizon picture at an address, with what its file says.
+        /// The clip at a URL, with what its file says.
+        static func clip(at url: URL) -> VideoAsset? {
+            Length(seconds: \(clip.length.seconds)).flatMap {
+                VideoAsset(
+                    name: "demo", url: url, container: .\(clip.container),
+                    pixels: (width: \(clip.pixels.width), height: \(clip.pixels.height)), length: $0,
+                    hasSound: \(clip.hasSound))
+            }
+        }
+
+        /// The horizon picture at a URL, with what its file says.
         static func horizon(at url: URL) -> ImageAsset? {
             ImageAsset(
                 name: "horizon", url: url, format: .\(horizon.format),

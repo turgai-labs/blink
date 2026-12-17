@@ -11,11 +11,18 @@ import WebCanvasScenes
     private let renderer: CanvasRenderer
 
     /// A player drawing a scene on the page's canvas of this id. The showcase's typeface and picture are given by
-    /// their addresses, and with bytes for either, by its file instead.
+    /// their URLs, and with bytes for any, by its file instead; the clip scene's video the same.
     @JS init(
-        canvas: String, scene: String, fontURL: String, fontBytes: [UInt8], horizonURL: String, horizonBytes: [UInt8]
+        canvas: String, scene: String, fontURL: String, fontBytes: [UInt8], horizonURL: String, horizonBytes: [UInt8],
+        clipURL: String, clipBytes: [UInt8]
     ) throws(JSException) {
-        if scene == "showcase" {
+        if scene == "clip" {
+            let clip =
+                clipBytes.isEmpty
+                ? URL(string: clipURL).flatMap { Measured.clip(at: $0) } : VideoAsset(name: "demo", bytes: clipBytes)
+            guard let clip else { preconditionFailure("the clip couldn't be read") }
+            composition = Composition(Clip(clip: clip).scene, measure: .replaying([]))
+        } else if scene == "showcase" {
             let font =
                 fontBytes.isEmpty
                 ? URL(string: fontURL).flatMap { Typeface(name: "Geist", url: $0) }
@@ -31,8 +38,10 @@ import WebCanvasScenes
             composition = Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
         }
         renderer = try CanvasRenderer(canvas: canvas)
-        try renderer.load(composition)
     }
+
+    /// Loads the scene's files: the page waits for it before drawing.
+    @JS func load() async throws(JSException) { try await renderer.load(composition) }
 
     /// Whether the scene's files have loaded.
     @JS func isReady() throws(JSException) -> Bool { try renderer.isReady }

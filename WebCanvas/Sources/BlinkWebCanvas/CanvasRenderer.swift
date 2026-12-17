@@ -1,5 +1,6 @@
 public import Blink
 public import BlinkLayout
+internal import JavaScriptEventLoop
 public import JavaScriptKit
 
 /// Draws a scene's pictures on a browser's canvas, as `SceneView` draws them with SwiftUI: every position comes from
@@ -13,16 +14,22 @@ public final class CanvasRenderer {
     private var size = Size.zero
     /// The scene's pictures as the page loads them, by their names.
     private var images: [String: CanvasImage] = [:]
+    /// The scene's videos as the page decodes them, by their names.
+    private var videos: [String: DecodedVideo] = [:]
+    /// Whether the picture last drawn showed every video's own frame for its moment.
+    private var drewEveryFrame = true
 
     /// A renderer for the page's canvas of this id, keeping colours in Display P3 as Blink's are.
     public init(canvas id: String) throws(JSException) {
         context = try pageDocument.getElementById(id).getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))
+        // What waits for the page, a fetch for one, runs on the page's own loop.
+        JavaScriptEventLoop.installGlobalExecutor()
     }
 
     /// Starts loading what a scene draws with, in the page: its typefaces, registered under their names with every
     /// weight a variable file has, and its pictures, each from its file or its address. What the browser already
     /// has comes from its cache. Until `isReady`, text is in another typeface and pictures are missing.
-    public func load(_ composition: Composition) throws(JSException) {
+    public func load(_ composition: Composition) async throws(JSException) {
         for typeface in composition.typefaces {
             let address =
                 switch typeface.source {
@@ -52,14 +59,20 @@ public final class CanvasRenderer {
             try image.setSrc(address)
             images[asset.name] = image
         }
+        for asset in composition.videos where videos[asset.name] == nil {
+            let video = DecodedVideo(asset)
+            videos[asset.name] = video
+            await video.load()
+        }
     }
 
-    /// Whether everything loading has loaded, so a picture drawn now is the scene's own: what a still waits for.
+    /// Whether everything loading has loaded and the picture last drawn showed every video's own frame, so it's the
+    /// scene's own: what a still waits for, drawing again until it is.
     public var isReady: Bool {
         get throws(JSException) {
             guard try pageDocument.fonts.status == "loaded" else { return false }
             for image in images.values where !(try image.complete) { return false }
-            return true
+            return drewEveryFrame && videos.values.allSatisfy { $0.isLoaded }
         }
     }
 
@@ -78,6 +91,7 @@ public final class CanvasRenderer {
         try context.setGlobalAlpha(1)
         try context.setFillStyle(Self.css(picture.background))
         try context.fillRect(0, 0, size.width.points, size.height.points)
+        drewEveryFrame = true
         try draw(picture.items, on: context, depth: 0)
     }
 
@@ -91,7 +105,7 @@ public final class CanvasRenderer {
             case .shape(let shape): try draw(shape, on: context)
             case .image(let image): try draw(image, on: context)
             case .masked(let masked): try draw(masked, on: context, depth: depth)
-            case .video: preconditionFailure("BlinkWebCanvas doesn't draw video yet")
+            case .video(let video): try draw(video, on: context)
             }
         }
     }
@@ -171,6 +185,18 @@ public final class CanvasRenderer {
         let (width, height) = (image.size.width.points, image.size.height.points)
         guard let picture = images[image.asset.name] else { return }
         try context.drawImage(picture, -width / 2, -height / 2, width, height)
+    }
+
+    /// A video's frame for its moment of the clip; while that one decodes, the nearest there is.
+    private func draw(_ video: Picture.Video, on context: CanvasContext) throws(JSException) {
+        guard let shown = try videos[video.asset.name]?.frame(at: video.moment) else {
+            drewEveryFrame = false
+            return
+        }
+        if !shown.isExact { drewEveryFrame = false }
+        try around(video.center, turned: video.rotation, opacity: video.opacity, on: context)
+        let (width, height) = (video.size.width.points, video.size.height.points)
+        try context.drawFrame(shown.frame, -width / 2, -height / 2, width, height)
     }
 
     /// A line: its path stroked as far as it's drawn on, with the canvas's own dash, and its arrowheads.

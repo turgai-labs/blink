@@ -30,6 +30,9 @@ public import JavaScriptKit
     @JSFunction(jsName: "drawImage") func drawImage(
         _ image: CanvasImage, _ x: Double, _ y: Double, _ width: Double, _ height: Double
     ) throws(JSException)
+    @JSFunction(jsName: "drawImage") func drawFrame(
+        _ frame: VideoFrame, _ x: Double, _ y: Double, _ width: Double, _ height: Double
+    ) throws(JSException)
     @JSFunction(jsName: "drawImage") func drawCanvas(_ canvas: CanvasElement, _ x: Double, _ y: Double)
         throws(JSException)
     @JSSetter public func setGlobalCompositeOperation(_ value: String) throws(JSException)

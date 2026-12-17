@@ -629,6 +629,11 @@ extension Composition {
         return every(in: layers)
     }
 
+    /// The video files the scene plays, each once.
+    public var videos: Set<VideoAsset> {
+        Set(everyLayer.compactMap { if case .video(let video) = $0.content { video.video.asset } else { nil } })
+    }
+
     /// The picture files the scene draws, each once.
     public var images: Set<ImageAsset> {
         Set(everyLayer.compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })

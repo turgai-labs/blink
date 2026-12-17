@@ -17,7 +17,7 @@ let package = Package(
             name: "BlinkWebCanvas",
             dependencies: [
                 .product(name: "Blink", package: "blink"), .product(name: "BlinkLayout", package: "blink"),
-                "JavaScriptKit",
+                "JavaScriptKit", .product(name: "JavaScriptEventLoop", package: "JavaScriptKit"),
             ],
             swiftSettings: [.enableExperimentalFeature("Extern")],
             plugins: [.plugin(name: "BridgeJS", package: "JavaScriptKit")]),

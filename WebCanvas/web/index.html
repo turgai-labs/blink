@@ -15,16 +15,32 @@
 </head>
 <body>
 <h1>Blink on a canvas</h1>
-<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its files by address</a> · <a href="?scene=showcase&files=data">by their bytes</a></p>
+<p><a href="?scene=line-following">A line following a box</a> · <a href="?scene=showcase">Showcase, its files by address</a> · <a href="?scene=showcase&files=data">by their bytes</a> · <a href="?scene=clip">A clip, by its URL</a> · <a href="?scene=clip&files=data">by its bytes</a></p>
 <canvas id="scene"></canvas>
 <div class="controls"><button id="toggle">Pause</button><input id="scrub" type="range" min="0" max="1" step="0.001" value="0"><span id="time"></span></div>
 <script type="module">
 import { instantiate } from "../.build/plugins/PackageToJS/outputs/Package/instantiate.js";
 
-// The one system call the player makes: random bytes, to seed its dictionaries.
+// The system calls the player makes, answered by the page: random bytes to seed its dictionaries, the clock Swift's
+// tasks keep time by, and writing, which goes to the console.
 let instance;
+const memory = () => new DataView(instance.exports.memory.buffer);
 const wasi = {
-  wasiImport: { random_get(pointer, count) { crypto.getRandomValues(new Uint8Array(instance.exports.memory.buffer, pointer, count)); return 0; } },
+  wasiImport: {
+    random_get(pointer, count) { crypto.getRandomValues(new Uint8Array(instance.exports.memory.buffer, pointer, count)); return 0; },
+    clock_time_get(clock, precision, pointer) { memory().setBigUint64(pointer, BigInt(Math.round(performance.now() * 1e6)), true); return 0; },
+    fd_write(file, vectors, count, written) {
+      let text = "", total = 0;
+      for (let i = 0; i < count; i++) {
+        const at = memory().getUint32(vectors + i * 8, true), length = memory().getUint32(vectors + i * 8 + 4, true);
+        text += new TextDecoder().decode(new Uint8Array(instance.exports.memory.buffer, at, length)); total += length;
+      }
+      if (text.trim()) console.log(text);
+      memory().setUint32(written, total, true); return 0;
+    },
+    // No files: every other call on one answers "bad file".
+    fd_close() { return 8; }, fd_seek() { return 8; }, fd_fdstat_get() { return 8; },
+  },
   initialize(made) { instance = made; made.exports._initialize?.(); },
   setInstance(made) { instance = made; },
 };
@@ -34,13 +50,16 @@ const query = new URLSearchParams(location.search);
 const scene = query.get("scene") ?? "line-following";
 const fontURL = new URL("../../Fonts/Geist/Geist%5Bwght%5D.ttf", import.meta.url).href;
 const horizonURL = new URL("../../Examples/Assets/horizon.png", import.meta.url).href;
+const clipURL = query.get("clip") ?? new URL("../../Examples/Assets/Clips/demo.mp4", import.meta.url).href;
 const bytes = async (url) => (query.get("files") === "data" ? Array.from(new Uint8Array(await (await fetch(url)).arrayBuffer())) : []);
 const { exports } = await instantiate({
   module: fetch(new URL("../.build/plugins/PackageToJS/outputs/Package/WebCanvasDemo.wasm", import.meta.url)), wasi,
   getImports() { return {}; },
 });
 
-const player = new exports.Player("scene", scene, fontURL, await bytes(fontURL), horizonURL, await bytes(horizonURL));
+const player = new exports.Player(
+  "scene", scene, fontURL, await bytes(fontURL), horizonURL, await bytes(horizonURL), clipURL, await bytes(clipURL));
+await player.load();
 const canvas = document.getElementById("scene"), scrub = document.getElementById("scrub");
 canvas.width = player.width; canvas.height = player.height;
 scrub.max = player.length;
@@ -50,6 +69,25 @@ const show = (seconds) => {
   document.getElementById("time").textContent = seconds.toFixed(2) + " s";
 };
 window.drawAt = show;
+// The whole scene played once in real time: how many frames were drawn, and how many showed a video's nearest frame
+// because its own wasn't decoded yet.
+window.playthrough = async () => {
+  playing = false;
+  let frames = 0, late = 0;
+  const started = performance.now();
+  for (;;) {
+    const seconds = (performance.now() - started) / 1000;
+    if (seconds >= player.length) break;
+    show(seconds); frames++; if (!player.isReady()) late++;
+    await new Promise(requestAnimationFrame);
+  }
+  return JSON.stringify({ frames, late, framesPerSecond: +(frames / player.length).toFixed(1) });
+};
+// A moment drawn again each frame until it's the scene's own, then the canvas's pixels: what a still is.
+window.still = async (seconds) => {
+  playing = false;
+  for (;;) { show(seconds); if (player.isReady()) return canvas.toDataURL("image/png"); await new Promise(requestAnimationFrame); }
+};
 // Drawn every frame while playing; once the scene's files have loaded, the page says so and what's showing is drawn again.
 let ready = false;
 const tick = () => {
