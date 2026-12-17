@@ -205,7 +205,8 @@ extension Composition {
                 case .trailing: width - lineWidth / 2
                 }
             defer { top += height + text.lineSpacing.points }
-            return Layer.Text.Line(string: line.string, center: Point(x: x, y: top + height / 2), size: line.size)
+            return Layer.Text.Line(
+                string: line.string, center: Point(x: x, y: top + height / 2), size: line.size, baseline: line.baseline)
         }
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (

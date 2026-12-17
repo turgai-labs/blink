@@ -74,7 +74,8 @@ struct CompositionTests {
                     }
                 }
                 return (lines.isEmpty ? [""] : lines).map {
-                    Measure.Line($0, size: Size(width: Distance(clamping: Double($0.count) * 10), height: 20))
+                    Measure.Line(
+                        $0, size: Size(width: Distance(clamping: Double($0.count) * 10), height: 20), baseline: 15)
                 }
             }
         }

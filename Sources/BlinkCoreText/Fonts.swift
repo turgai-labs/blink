@@ -14,9 +14,13 @@
                 let font = font.coreText
                 let height = Distance(
                     clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
+                // Core Text sets a line's letters its ascent down from its top.
+                let baseline = Distance(clamping: CTFontGetAscent(font))
                 return string.split(separator: "\n", omittingEmptySubsequences: false).flatMap { paragraph in
                     lines(of: String(paragraph), in: font, width: width).map {
-                        Line($0.string, size: Size(width: Distance(clamping: $0.width), height: height))
+                        Line(
+                            $0.string, size: Size(width: Distance(clamping: $0.width), height: height),
+                            baseline: baseline)
                     }
                 }
             }

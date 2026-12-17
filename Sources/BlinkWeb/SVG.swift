@@ -202,14 +202,16 @@ extension SVG {
                 case .typeface(let face): face.name
                 }
             let look: [Attribute] = [
-                .plain("text-anchor=\"middle\" dominant-baseline=\"central\""),
+                .plain("text-anchor=\"middle\""),
                 .plain(
                     "font-family=\"\(family)\" font-size=\"\(Format.number(text.font.size.points))\" "
                         + "font-weight=\"\(Format.number(text.font.weight.value))\""),
                 attribute("fill", keys(text.color, start: start).map(Format.color)),
             ]
+            // Each line on the baseline the renderer's engine measured, so no browser has to guess where its middle is.
             let lines = text.lines.map { line in
-                "<tspan x=\"\(Format.number(line.center.x))\" y=\"\(Format.number(line.center.y))\">"
+                let baseline = line.center.y - line.size.height.points / 2 + line.baseline.points
+                return "<tspan x=\"\(Format.number(line.center.x))\" y=\"\(Format.number(baseline))\">"
                     + Format.escaped(line.string) + "</tspan>"
             }
             return element("text", look, holding: lines.joined())

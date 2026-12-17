@@ -10,8 +10,12 @@ public struct Measure {
     public struct Line: Hashable {
         public let string: String
         public let size: Size
+        /// How far down the line its baseline is, from its top: where the engine sets its letters.
+        public let baseline: Distance
 
-        public init(_ string: String, size: Size) { (self.string, self.size) = (string, size) }
+        public init(_ string: String, size: Size, baseline: Distance) {
+            (self.string, self.size, self.baseline) = (string, size, baseline)
+        }
     }
 
     public init(_ lines: @escaping (_ string: String, _ font: Font, _ width: Distance?) -> [Line]) {
@@ -112,6 +116,8 @@ public struct Layer {
             public let string: String
             public let center: Point
             public let size: Size
+            /// How far down the line its baseline is, from its top.
+            public let baseline: Distance
         }
     }
 }
