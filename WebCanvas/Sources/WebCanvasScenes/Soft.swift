@@ -13,7 +13,7 @@ public struct Soft {
     static var light: Color { Color(sRGB: 0x79a7ff) }
 
     public var scene: Scene {
-        Scene(size: Size(width: 1280, height: 720), length: 3, background: Color(sRGB: 0x09151e)) {
+        Scene(size: Size(width: 1280, height: 720), length: .seconds(3), background: Color(sRGB: 0x09151e)) {
             Stack(.horizontal, spacing: 40) {
                 // A glow: a shadow with no offset, in a light colour.
                 Box(size: Size(width: 160, height: 160)).radius(80).fill(Self.blue)
@@ -26,7 +26,7 @@ public struct Soft {
                 .shadow(color: Color.black.with(alpha: 0.7), radius: 12, x: 0, y: 14)
                 Image(horizon).size(Size(width: 240, height: 160)).blur(radius: 6)
                 Text("Soft").font(.custom(typeface, size: 72).weight(.bold)).color(Self.ink)
-                    .blur(radius: Track<Distance>(0).hold(for: 0.5).slowInOut(to: 8, over: 2))
+                    .blur(radius: Track<Distance>(0).hold(for: .milliseconds(500)).slowInOut(to: 8, over: .seconds(2)))
             }
             .at(Point(x: 640, y: 360))
         }

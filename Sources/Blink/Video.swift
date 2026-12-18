@@ -56,7 +56,7 @@ public struct VideoAsset: Hashable {
         let wide = bytes[start] == 1
         guard let timescale = Bytes.bigEndian(bytes, at: start + (wide ? 20 : 12), count: 4), timescale > 0,
             let duration = Bytes.bigEndian(bytes, at: start + (wide ? 24 : 16), count: wide ? 8 : 4),
-            let length = Length(seconds: Double(duration) / Double(timescale))
+            let length = Length(Duration.seconds(duration) / timescale)
         else { return nil }
         var (pixels, hasSound): ((width: Int, height: Int)?, Bool) = (nil, false)
         for trak in inMovie where trak.type == "trak" {

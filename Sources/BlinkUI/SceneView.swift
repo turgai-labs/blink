@@ -78,8 +78,7 @@
             case .playing:
                 let loop = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
                 return composition.picture(
-                    at: Moment(seconds: date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: loop))
-                        ?? .start, inputs)
+                    at: .seconds(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: loop)), inputs)
             }
         }
     }

@@ -49,18 +49,19 @@
                 Text(word)
                     .color(ink)
                     .opacity(
-                        Track<Opacity>(0).hold(until: shows).linear(to: 1, over: 0.25).hold(until: flies).linear(
-                            to: 0, over: 0.24)
+                        Track<Opacity>(0).hold(until: shows).linear(to: 1, over: .milliseconds(250)).hold(until: flies)
+                            .linear(
+                                to: 0, over: .milliseconds(240))
                     )
                     .padding(Insets(horizontal: 30, vertical: 14))
                     .background(
                         Box()
                             .size(
                                 Track(Extent.natural).hold(until: flies).slowInOut(
-                                    to: Extent(Size(width: 16, height: 16)), over: 0.4)
+                                    to: Extent(Size(width: 16, height: 16)), over: .milliseconds(400))
                             )
-                            .radius(Track<Distance>(22).hold(until: flies).slowInOut(to: 8, over: 0.4))
-                            .fill(Track(surface).hold(until: flies).slowInOut(to: ink, over: 0.4)))
+                            .radius(Track<Distance>(22).hold(until: flies).slowInOut(to: 8, over: .milliseconds(400)))
+                            .fill(Track(surface).hold(until: flies).slowInOut(to: ink, over: .milliseconds(400))))
             }
         }
 
@@ -68,28 +69,30 @@
         package var scene: Blink.Scene {
             SceneGroup(background: Self.ground) {
                 question
-                outputs.transition(.push(from: .trailing), over: 0.6, .slowInOut)
+                outputs.transition(.push(from: .trailing), over: .milliseconds(600), .slowInOut)
             }
             .scene
         }
 
         /// The question becoming a card.
         var question: Blink.Scene {
-            let tidy = Cue("tidy up", at: 3.2)
-            let card = Cue("card", at: 3.3)
+            let tidy = Cue("tidy up", at: .milliseconds(3200))
+            let card = Cue("card", at: .milliseconds(3300))
             let object = Placement.place(of: "object")
 
-            return Blink.Scene(length: 6, background: Self.ground) {
+            return Blink.Scene(length: .seconds(6), background: Self.ground) {
                 Box()
                     .size(
-                        Track(Size.zero).hold(for: 0.6).spring(
-                            to: Size(width: 240, height: 240), over: 0.7, bounce: 0.35
+                        Track(Size.zero).hold(for: .milliseconds(600)).spring(
+                            to: Size(width: 240, height: 240), over: .milliseconds(700), bounce: 0.35
                         )
-                        .hold(until: card).slowInOut(to: Size(width: 560, height: 200), over: 0.8)
+                        .hold(until: card).slowInOut(to: Size(width: 560, height: 200), over: .milliseconds(800))
                     )
                     .radius(
-                        Track<Distance>(0).hold(for: 0.6).spring(to: 120, over: 0.7, bounce: 0.35).hold(until: card)
-                            .slowInOut(to: 36, over: 0.8)
+                        Track<Distance>(0).hold(for: .milliseconds(600)).spring(
+                            to: 120, over: .milliseconds(700), bounce: 0.35
+                        ).hold(until: card)
+                            .slowInOut(to: 36, over: .milliseconds(800))
                     )
                     .fill(Self.blue)
                     .shadow(color: Self.light.with(alpha: 0.8), radius: glow)
@@ -98,20 +101,21 @@
 
                 Stack(.horizontal, spacing: 16) {
                     for (index, word) in Self.words.enumerated() {
-                        let pops = Cue("\(word) pops", at: Moment(seconds: 0.1 + 0.12 * Double(index)) ?? .start)
-                        let flies = Cue("\(word) flies", at: Moment(seconds: 1.6 + 0.25 * Double(index)) ?? .start)
+                        let pops = Cue("\(word) pops", at: .milliseconds(100 + 120 * index))
+                        let flies = Cue("\(word) flies", at: .milliseconds(1600 + 250 * index))
                         Chip(
-                            word: word, shows: Cue("\(word) shows", after: pops, by: 0.15), flies: flies
+                            word: word, shows: Cue("\(word) shows", after: pops, by: .milliseconds(150)), flies: flies
                         )
                         // From its place in the stack to the object, side by side, along an arc: the curve bends
                         // towards a point halfway there and 240 up, so it lifts 120.
                         .at(
                             Track(Placement.inLayout).hold(until: flies).move(
                                 to: object + .offset(x: (Double(index) - 1.5) * 36),
-                                through: .between(.inLayout, object) + .offset(y: -240), over: 0.8, .slowInOut)
+                                through: .between(.inLayout, object) + .offset(y: -240), over: .milliseconds(800),
+                                .slowInOut)
                         )
-                        .scale(Track<Scale>(0).hold(until: pops).spring(to: 1, over: 0.5, bounce: 0.4))
-                        .opacity(Track<Opacity>(1).hold(until: tidy).linear(to: 0, over: 0.4))
+                        .scale(Track<Scale>(0).hold(until: pops).spring(to: 1, over: .milliseconds(500), bounce: 0.4))
+                        .opacity(Track<Opacity>(1).hold(until: tidy).linear(to: 0, over: .milliseconds(400)))
                     }
                 }
                 .font(.custom(typeface, size: 40).weight(.semibold))
@@ -119,15 +123,19 @@
 
                 Text("Train 17:02").font(.custom(typeface, size: 44).weight(.semibold))
                     .color(Self.ink)
-                    .opacity(Track<Opacity>(0).hold(for: 3.8).slowInOut(to: 1, over: 0.6))
+                    .opacity(
+                        Track<Opacity>(0).hold(for: .milliseconds(3800)).slowInOut(to: 1, over: .milliseconds(600))
+                    )
                     .at(Point(x: 960, y: 652))
                 Text("12 min late").font(.custom(typeface, size: 34).weight(.medium))
                     .color(Self.yellow)
-                    .opacity(Track<Opacity>(0).hold(for: 3.9).slowInOut(to: 1, over: 0.6))
+                    .opacity(
+                        Track<Opacity>(0).hold(for: .milliseconds(3900)).slowInOut(to: 1, over: .milliseconds(600))
+                    )
                     .at(Point(x: 960, y: 716))
                 Text("Tokens go in. An object comes out.").font(.custom(typeface, size: 42).weight(.medium))
                     .color(Self.ink)
-                    .opacity(Track<Opacity>(0).hold(for: 0.2).slowInOut(to: 1, over: 0.4))
+                    .opacity(Track<Opacity>(0).hold(for: .milliseconds(200)).slowInOut(to: 1, over: .milliseconds(400)))
                     .at(Point(x: 960, y: 960))
                 Text("Demo · \(label)").font(.custom(typeface, size: 28).weight(.semibold))
                     .color(Self.muted)
@@ -137,7 +145,7 @@
 
         /// The same scene, every output.
         var outputs: Blink.Scene {
-            Blink.Scene(length: 3, background: Self.ground) {
+            Blink.Scene(length: .seconds(3), background: Self.ground) {
                 Text("One scene, every output.").font(.custom(typeface, size: 56).weight(.semibold))
                     .color(Self.ink)
                     .at(Point(x: 960, y: 420))
@@ -148,7 +156,7 @@
                     to: .place(of: "title", at: .bottomTrailing) + .offset(y: 10)
                 )
                 .stroke(Self.blue, width: 4)
-                .trim(to: Track(0).hold(for: 0.5).slowInOut(to: 1, over: 0.7))
+                .trim(to: Track(0).hold(for: .milliseconds(500)).slowInOut(to: 1, over: .milliseconds(700)))
                 Stack(.horizontal, spacing: 24) {
                     for name in ["Video", "Web", "SwiftUI"] {
                         Text(name)
@@ -166,8 +174,8 @@
                         .stroke(Self.light, width: 3)
                         .inset(start: 24, end: 8)
                         .trim(
-                            to: Track(0).hold(for: Length(seconds: 0.9 + 0.2 * Double(index)) ?? .zero).slowInOut(
-                                to: 1, over: 0.5)
+                            to: Track(0).hold(for: .milliseconds(900 + 200 * index)).slowInOut(
+                                to: 1, over: .milliseconds(500))
                         )
                         .arrow(at: .end, size: 14)
                 }

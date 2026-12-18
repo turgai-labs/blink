@@ -42,7 +42,7 @@
                         Slider(
                             value: Binding(
                                 get: { moment.seconds },
-                                set: { playback = .paused(at: Moment(seconds: $0) ?? .start) }),
+                                set: { playback = .paused(at: .seconds($0)) }),
                             in: 0...max(scene.length.seconds, 0.001))
                         Text(
                             "\(moment.seconds.formatted(.number.precision(.fractionLength(2)))) s · frame \(scene.frame(at: moment).index)"
@@ -85,7 +85,7 @@
             case .paused(let moment): return moment
             case .playing(let since):
                 let loop = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
-                return Moment(seconds: date.timeIntervalSince(since).truncatingRemainder(dividingBy: loop)) ?? .start
+                return .seconds(date.timeIntervalSince(since).truncatingRemainder(dividingBy: loop))
             }
         }
 

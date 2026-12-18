@@ -213,7 +213,7 @@ public struct Track<Value: Interpolatable> {
     public func hold(for length: Length) -> Track { move(to: end, over: length, .hold) }
     /// Holds until a cue. The cue can't come before the moves so far end: a track only runs forward.
     public func hold(until cue: Cue) -> Track {
-        guard let gap = cue.moment.since(length.fromStart) else {
+        guard let gap = Length(cue.moment.since(.start + length)) else {
             preconditionFailure("\(cue) comes before this track's moves end, at \(length)")
         }
         return hold(for: gap)
@@ -226,13 +226,15 @@ public struct Track<Value: Interpolatable> {
         move(to: value, over: length, .spring(bounce))
     }
 
-    /// The value at a moment measured from the track's start.
+    /// The value at a moment measured from the track's start: before it, what it starts with. Which move a moment
+    /// is in is found exactly; only how far through that move it is is a share.
     public func value(at moment: Moment) -> Value {
-        let found = moves.reduce((from: start, elapsed: Length.zero, value: Value?.none)) { course, move in
+        guard moment > .start else { return start }
+        let found = moves.reduce((from: start, begins: Moment.start, value: Value?.none)) { course, move in
             guard course.value == nil else { return course }
-            let ends = course.elapsed + move.length
-            guard moment < ends.fromStart else { return (move.to, ends, nil) }
-            let fraction = move.length.seconds > 0 ? (moment.seconds - course.elapsed.seconds) / move.length.seconds : 1
+            let ends = course.begins + move.length
+            guard moment < ends else { return (move.to, ends, nil) }
+            let fraction = moment.since(course.begins) / move.length.duration
             return (course.from, ends, move.value(from: course.from, at: move.curve.progress(fraction)))
         }
         return found.value ?? end

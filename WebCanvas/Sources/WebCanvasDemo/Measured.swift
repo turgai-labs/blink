@@ -5,7 +5,11 @@ import BlinkLayout
 enum Measured {
     /// The clip at a URL, with what its file says.
     static func clip(at url: URL) -> VideoAsset? {
-        Length(seconds: 6.0).flatMap {
+        Length(
+            Duration(
+                secondsComponent: 6,
+                attosecondsComponent: 0)
+        ).flatMap {
             VideoAsset(
                 name: "demo", url: url, container: .mp4,
                 pixels: (width: 960, height: 540), length: $0,

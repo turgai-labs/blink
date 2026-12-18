@@ -29,8 +29,9 @@ extension Composition.Sound {
 
     /// What plays at each of a scene's frames, and at its end: one more than it has frames.
     private func playing(in scene: Blink.Scene, _ inputs: Inputs) -> [(moment: Blink.Video.Moment, volume: Volume)?] {
-        let perSecond = Double(scene.rate.perSecond)
-        return (0...scene.frames.count).map { playing(at: Moment(seconds: Double($0) / perSecond) ?? .start, inputs) }
+        (0...scene.frames.count).map {
+            playing(at: Moment(sinceStart: .seconds($0) / scene.rate.perSecond), inputs)
+        }
     }
 
     /// Where the sound is heard: the stretches of a scene where its clip moves forward at one rate, from one frame

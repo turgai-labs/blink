@@ -13,8 +13,8 @@ public struct Timing {
     /// The timing of what's in a run held by what has this timing.
     public func inside(_ window: Run.Window) -> Timing {
         if let shift, window.isShift {
-            let start = shift + window.start.sinceStart
-            return Timing(shift: start, own: { $0.since(start)?.fromStart ?? .start })
+            let start = shift.advanced(by: window.start.sinceStart)
+            return Timing(shift: start, own: { Moment(sinceStart: $0.since(start)) })
         }
         return Timing(shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) })
     }

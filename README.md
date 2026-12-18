@@ -20,16 +20,16 @@ struct Chip: Element {
     }
 }
 
-let flies = Cue("flies", at: 1.6)
+let flies = Cue("flies", at: .milliseconds(1600))
 
-let scene = Scene(length: 4) {
+let scene = Scene(length: .seconds(4)) {
     Box(size: Size(width: 240, height: 240)).radius(120).fill(Color(sRGB: 0x2864e8))
         .at(Point(x: 960, y: 680))
         .named("object")
     Stack(.horizontal, spacing: 16) {
         for word in ["Is", "it", "on", "time?"] {
             Chip(word: word)
-                .at(Track(Placement.inLayout).hold(until: flies).slowInOut(to: .place(of: "object"), over: 0.8))
+                .at(Track(Placement.inLayout).hold(until: flies).slowInOut(to: .place(of: "object"), over: .milliseconds(800)))
         }
     }
     .at(Point(x: 960, y: 300))
@@ -85,7 +85,7 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   `spring`, any Bézier, bent through a point or smooth through stops. A `Cue` names a moment; moves that start from it
   move when it moves.
 - **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with SwiftUI's transitions,
-  `.transition(.push(from: .trailing), over: 0.6)`, overlapping the scene before.
+  `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before.
 - **Types keep it honest.** Moments and lengths are never negative, opacities stay between 0 and 1, distances never go
   below zero, and only a scene makes its frames.
 

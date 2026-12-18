@@ -72,7 +72,7 @@ public final class CanvasPlayer {
             if let paused { return paused }
             let length = max(composition.scene.length.seconds, 1 / Double(composition.scene.rate.perSecond))
             let played = anchor.moment.seconds + (try now(anchor.clock) - anchor.time)
-            return Moment(seconds: played.truncatingRemainder(dividingBy: length)) ?? .start
+            return .seconds(played.truncatingRemainder(dividingBy: length))
         }
     }
 

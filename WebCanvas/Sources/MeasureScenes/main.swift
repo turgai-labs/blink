@@ -69,7 +69,11 @@ let file = """
     enum Measured {
         /// The clip at a URL, with what its file says.
         static func clip(at url: URL) -> VideoAsset? {
-            Length(seconds: \(clip.length.seconds)).flatMap {
+            Length(
+                Duration(
+                    secondsComponent: \(clip.length.duration.components.seconds),
+                    attosecondsComponent: \(clip.length.duration.components.attoseconds))
+            ).flatMap {
                 VideoAsset(
                     name: "demo", url: url, container: .\(clip.container),
                     pixels: (width: \(clip.pixels.width), height: \(clip.pixels.height)), length: $0,

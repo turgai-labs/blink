@@ -35,13 +35,13 @@
         static var ink: Color { Color(sRGB: 0xeef4f3) }
 
         /// How long each picture shows, and how many cuts there are before the letters go solid.
-        static var cut: Length { 0.3 }
+        static var cut: Length { .milliseconds(300) }
         /// The pictures in the order they show, by their files' numbers: sky first, then the steppe, its larks and skies
         /// mixed, and the night sky last, under the letters as they go solid.
         static var order: [Int] { [13, 3, 5, 12, 1, 9, 8, 7, 2, 11, 6, 14, 4, 10, 15, 16] }
         static var cuts: Int { order.count }
         /// How long each picture fades in over the one before.
-        static var overlap: Length { 0.12 }
+        static var overlap: Length { .milliseconds(120) }
 
         package var scene: Blink.Scene {
             let size = Size(width: 1920, height: 1080)
@@ -57,9 +57,10 @@
             }
             // The camera holds a moment, then pulls back until the last picture, as the name settles; the name holds
             // for two seconds after.
-            let holds: Length = 0.3
-            let pullsBack = settles.moment.since(holds.fromStart) ?? .zero
-            return Blink.Scene(size: size, length: settles.moment.sinceStart + 2, background: Self.ground) {
+            let holds: Length = .milliseconds(300)
+            let pullsBack = Length(settles.moment.since(.start + holds)) ?? .zero
+            let length = (Length(settles.moment.sinceStart) ?? .zero) + .seconds(2)
+            return Blink.Scene(size: size, length: length, background: Self.ground) {
                 Stack(.layered) {
                     for place in 0..<Self.cuts {
                         // Each picture fades in over the one before, settling as it shows.
@@ -74,7 +75,7 @@
                     }
                     // The letters going solid.
                     Box(size: size).fill(Self.ink)
-                        .opacity(Track<Opacity>(0).hold(until: settles).slowInOut(to: 1, over: 0.5))
+                        .opacity(Track<Opacity>(0).hold(until: settles).slowInOut(to: 1, over: .milliseconds(500)))
                 }
                 // The camera films only the word: it starts so close on the left of the g that the word is all the
                 // screen, and pulls back to its own middle as the letters close in around the pictures.

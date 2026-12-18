@@ -24,9 +24,9 @@ public struct Scene {
         frames = (0..<count).map { Frame(index: $0) }
     }
 
-    /// The frame showing at a moment; past the end, the last.
+    /// The frame showing at a moment; before the start the first, past the end the last.
     public func frame(at moment: Moment) -> Frame {
-        frames[min(frames.count - 1, Int(moment.seconds * Double(rate.perSecond)))]
+        frames[min(frames.count - 1, max(0, rate.index(at: moment)))]
     }
 }
 

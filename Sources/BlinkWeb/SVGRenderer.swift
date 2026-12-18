@@ -97,12 +97,14 @@ extension SVGRenderer {
     /// Writes layers as SVG for one scene: how long it lasts, how finely to sample, and the inputs.
     struct Drawing {
         let length: Length
+        /// The scene's last moment.
+        var end: Moment { .start + length }
         let sampling: SamplesPerSecond
         let inputs: Inputs
         /// The id each picture file is defined under, once for the scene.
         let imageIDs: [ImageAsset: String]
         /// A step too short to see, to put two values at one moment: a jump.
-        static var instant: Length { 0.0001 }
+        static var instant: Length { .microseconds(100) }
 
         /// A layer, whose own time is read through `timing`: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
@@ -401,7 +403,7 @@ extension SVGRenderer {
                             "stroke-dashoffset", keys(from, timing: timing).map { Format.number(-$0, decimals: 4) }),
                     ])
             }
-            let drawings = sampled(from: .start, to: length.fromStart) { moment in
+            let drawings = sampled(from: .start, to: end) { moment in
                 line.drawing(at: timing.own(moment), scene: moment, inputs)
             }
             let stroke = element(
@@ -458,11 +460,11 @@ extension SVGRenderer {
         private func visibility(of window: Run.Window, in holder: Timing) -> [Attribute] {
             guard let shift = holder.shift else {
                 return showing(
-                    sampled(from: .start, to: length.fromStart) {
+                    sampled(from: .start, to: end) {
                         window.moment(at: holder.own($0), inputs) == nil ? 0 : 1
                     })
             }
-            let start = shift + window.start.sinceStart
+            let start = shift.advanced(by: window.start.sinceStart)
             let cut: Moment? =
                 switch window.end {
                 case .withHolder: nil
@@ -475,7 +477,7 @@ extension SVGRenderer {
         private func visibility(from start: Moment, until cut: Moment?) -> [Attribute] {
             let opening: [(Moment, String)] =
                 start > .start ? [(.start, "hidden"), (start, "visible")] : [(.start, "visible")]
-            let closing: [(Moment, String)] = cut.map { $0 < length.fromStart ? [($0, "hidden")] : [] } ?? []
+            let closing: [(Moment, String)] = cut.map { $0 < end ? [($0, "hidden")] : [] } ?? []
             let steps = opening + closing
             guard steps.count > 1 else { return [] }
             return [
@@ -530,7 +532,7 @@ extension SVGRenderer {
         func keys<Value>(_ course: Course<Value>, timing: Timing) -> Keys<Value> {
             switch course {
             case .own(let animated): keys(animated, timing: timing)
-            case .following(let follow): sampled(from: .start, to: length.fromStart) { follow($0) }
+            case .following(let follow): sampled(from: .start, to: end) { follow($0) }
             }
         }
 
@@ -540,26 +542,26 @@ extension SVGRenderer {
             case .constant(let value): return .constant(value)
             case .input(let key): return .constant(inputs[key])
             case .function(let function):
-                return sampled(from: .start, to: length.fromStart) { function(timing.own($0)) }
+                return sampled(from: .start, to: end) { function(timing.own($0)) }
             case .track(let track):
                 // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
                 // moment through the timing.
                 guard let start = timing.shift else {
-                    return sampled(from: .start, to: length.fromStart) { track.value(at: timing.own($0)) }
+                    return sampled(from: .start, to: end) { track.value(at: timing.own($0)) }
                 }
                 let opened =
                     start > .start
                     ? Keys.constant(track.start).adding(start, track.start, .linear) : .constant(track.start)
                 let course = track.moves.reduce((keys: opened, from: track.start, at: start)) { course, move in
                     (
-                        keys: course.at < length.fromStart
+                        keys: course.at < end
                             ? self.adding(
                                 move, from: course.from, at: course.at, of: track, start: start, to: course.keys)
                             : course.keys, from: move.to, at: course.at + move.length
                     )
                 }
                 let last = course.keys.moments[course.keys.moments.count - 1]
-                return last < length.fromStart ? course.keys.adding(length.fromStart, track.end, .linear) : course.keys
+                return last < end ? course.keys.adding(end, track.end, .linear) : course.keys
             }
         }
 
@@ -569,7 +571,7 @@ extension SVGRenderer {
             to keys: Keys<Value>
         ) -> Keys<Value> {
             let finish = moment + move.length
-            let fits = !(length.fromStart < finish)
+            let fits = !(end < finish)
             let straight: Bool =
                 switch move.route {
                 case .straight: true
@@ -580,7 +582,7 @@ extension SVGRenderer {
                 return keys.adding(moment + Self.instant, move.to, .linear)
             case .hold where fits:
                 return keys.adding(
-                    moment + (Length(seconds: move.length.seconds - Self.instant.seconds) ?? .zero), from, .linear
+                    moment + (move.length - Self.instant), from, .linear
                 )
                 .adding(finish, move.to, .linear)
             case .bezier(let curve) where fits && straight:
@@ -588,10 +590,10 @@ extension SVGRenderer {
             default:
                 // A spring, a bent or smooth move, which go beyond what one SVG timing curve can say, or a move the
                 // scene ends in the middle of.
-                let stop = fits ? finish : length.fromStart
+                let stop = fits ? finish : end
                 return (1...pieces(from: moment, to: stop)).reduce(keys) { keys, index in
                     let at = sampledMoment(index, from: moment, to: stop)
-                    return keys.adding(at, track.value(at: at.since(start)?.fromStart ?? .start), .linear)
+                    return keys.adding(at, track.value(at: Moment(sinceStart: at.since(start))), .linear)
                 }
             }
         }
@@ -605,12 +607,11 @@ extension SVGRenderer {
         }
 
         private func pieces(from: Moment, to: Moment) -> Int {
-            max(2, Int(((to.since(from) ?? .zero).seconds * Double(sampling.count)).rounded(.up)))
+            max(2, Int((Length(clamping: to.since(from)).seconds * Double(sampling.count)).rounded(.up)))
         }
 
         private func sampledMoment(_ index: Int, from: Moment, to: Moment) -> Moment {
-            let span = (to.since(from) ?? .zero).seconds
-            return from + (Length(seconds: span * Double(index) / Double(pieces(from: from, to: to))) ?? .zero)
+            from.advanced(by: max(.zero, to.since(from)) * index / pieces(from: from, to: to))
         }
     }
 

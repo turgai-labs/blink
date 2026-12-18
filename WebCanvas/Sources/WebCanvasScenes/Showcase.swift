@@ -20,7 +20,7 @@ public struct Showcase {
     static var star: String { "M12 2l2.9 6.2 6.8.7-5.1 4.6 1.5 6.7L12 16.8l-6.1 3.4 1.5-6.7-5.1-4.6 6.8-.7z" }
 
     public var scene: Scene {
-        Scene(size: Size(width: 1920, height: 1080), length: 4, background: Color(sRGB: 0x09151e)) {
+        Scene(size: Size(width: 1920, height: 1080), length: .seconds(4), background: Color(sRGB: 0x09151e)) {
             Stack(.horizontal, spacing: 40) {
                 Cell(title: "Gradients") {
                     Stack(.layered) {
@@ -28,20 +28,29 @@ public struct Showcase {
                             .fill(.linearGradient([Self.blue, Self.light], from: .topLeading, to: .bottomTrailing))
                         Text("turn").color(Self.ink)
                     }
-                    .rotation(Track(Angle.zero).hold(for: 0.5).slowInOut(to: .degrees(360), over: 2.5))
+                    .rotation(
+                        Track(Angle.zero).hold(for: .milliseconds(500)).slowInOut(
+                            to: .degrees(360), over: .milliseconds(2500)))
                 }
                 Cell(title: "Paths") {
                     Path(Self.clock, in: Size(width: 24, height: 24)).size(Size(width: 140, height: 140))
                         .stroke(Self.ink, width: 6)
-                        .trim(to: Track(0).hold(for: 0.3).slowInOut(to: 1, over: 2))
+                        .trim(to: Track(0).hold(for: .milliseconds(300)).slowInOut(to: 1, over: .seconds(2)))
                         .at(Point(x: 100, y: 180))
                     Path(Self.star, in: Size(width: 24, height: 24)).size(Size(width: 140, height: 140))
-                        .fill(Track(Self.blue).hold(for: 1).slowInOut(to: Self.yellow, over: 1.5))
+                        .fill(
+                            Track(Self.blue).hold(for: .seconds(1)).slowInOut(
+                                to: Self.yellow, over: .milliseconds(1500))
+                        )
                         .at(Point(x: 260, y: 180))
                 }
                 Cell(title: "Images") {
                     Image(horizon).size(Size(width: 300, height: 300), contentMode: .fill)
-                        .mask { Box().radius(Track<Distance>(24).hold(for: 1).slowInOut(to: 150, over: 1.5)) }
+                        .mask {
+                            Box().radius(
+                                Track<Distance>(24).hold(for: .seconds(1)).slowInOut(to: 150, over: .milliseconds(1500))
+                            )
+                        }
                 }
                 Cell(title: "Masks") {
                     Stack(.layered) {
@@ -52,8 +61,8 @@ public struct Showcase {
                     .mask {
                         Box()
                             .size(
-                                Track(Size(width: 0, height: 220)).hold(for: 0.5).slowInOut(
-                                    to: Size(width: 300, height: 220), over: 1.5)
+                                Track(Size(width: 0, height: 220)).hold(for: .milliseconds(500)).slowInOut(
+                                    to: Size(width: 300, height: 220), over: .milliseconds(1500))
                             )
                             .at(Point(x: 0, y: 110), anchor: .leading)
                     }

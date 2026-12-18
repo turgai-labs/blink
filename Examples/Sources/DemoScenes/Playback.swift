@@ -27,11 +27,14 @@
         static var muted: Color { Color(sRGB: 0xa0b7bf) }
 
         package var scene: Blink.Scene {
-            Blink.Scene(size: Size(width: 1920, height: 1080), length: 8, background: Self.ground) {
+            Blink.Scene(size: Size(width: 1920, height: 1080), length: .seconds(8), background: Self.ground) {
                 Stack(.vertical(alignment: .center), spacing: 36) {
                     Video(clip).size(Size(width: 1280, height: 720))
-                        .currentTime(Track(0).linear(to: 2.5, over: 2.5).hold(for: 1).linear(to: 6, over: 3.5))
-                        .volume(Track(1).hold(for: 6.5).linear(to: 0, over: 0.5))
+                        .currentTime(
+                            Track(0).linear(to: 2.5, over: .milliseconds(2500)).hold(for: .seconds(1)).linear(
+                                to: 6, over: .milliseconds(3500))
+                        )
+                        .volume(Track(1).hold(for: .milliseconds(6500)).linear(to: 0, over: .milliseconds(500)))
                         .mask { Box().radius(28) }
                     Text("Plays, holds a second, plays on").font(.custom(typeface, size: 34).weight(.medium))
                         .color(Self.muted)

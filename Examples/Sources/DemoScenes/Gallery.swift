@@ -35,7 +35,7 @@
         static var yellow: Color { Color(sRGB: 0xf7d66b) }
 
         package var scene: Blink.Scene {
-            Blink.Scene(size: Size(width: 1920, height: 1080), length: 4, background: Self.ground) {
+            Blink.Scene(size: Size(width: 1920, height: 1080), length: .seconds(4), background: Self.ground) {
                 Stack(.vertical(alignment: .center), spacing: 40) {
                     Stack(.horizontal, spacing: 40) { motion }
                     Stack(.horizontal, spacing: 40) { pictures }
@@ -53,15 +53,17 @@
                         .fill(.linearGradient([Self.blue, Self.light], from: .topLeading, to: .bottomTrailing))
                     Text("turn").color(Self.ink)
                 }
-                .rotation(Track(Angle.zero).hold(for: 0.5).slowInOut(to: .degrees(360), over: 2.5))
+                .rotation(
+                    Track(Angle.zero).hold(for: .milliseconds(500)).slowInOut(
+                        to: .degrees(360), over: .milliseconds(2500)))
             }
             Cell(title: "Elbows") {
                 Box(size: Size(width: 110, height: 64)).radius(14).fill(Self.blue).at(Point(x: 90, y: 80))
                     .named("from")
                 Box(size: Size(width: 110, height: 64)).radius(14).fill(Self.light)
                     .at(
-                        Track(Point(x: 300, y: 300)).hold(for: 1.5).slowInOut(
-                            to: Point(x: 220, y: 320), over: 1)
+                        Track(Point(x: 300, y: 300)).hold(for: .milliseconds(1500)).slowInOut(
+                            to: Point(x: 220, y: 320), over: .seconds(1))
                     )
                     .named("to")
                 Line(
@@ -69,7 +71,7 @@
                     elbow: .horizontalFirst
                 )
                 .stroke(Self.ink, width: 4).radius(20).inset(6).arrow(size: 16)
-                .trim(to: Track(0).hold(for: 0.3).slowInOut(to: 1, over: 0.8))
+                .trim(to: Track(0).hold(for: .milliseconds(300)).slowInOut(to: 1, over: .milliseconds(800)))
                 Line(
                     from: .place(of: "from", at: .bottom), to: .place(of: "to", at: .leading),
                     elbow: .verticalFirst
@@ -82,7 +84,8 @@
                         .linearGradient(
                             stops: [
                                 .init(
-                                    Track(Self.blue).hold(for: 1).slowInOut(to: Self.yellow, over: 1.5), at: 0),
+                                    Track(Self.blue).hold(for: .seconds(1)).slowInOut(
+                                        to: Self.yellow, over: .milliseconds(1500)), at: 0),
                                 .init(Self.light, at: 0.6),
                                 .init(Self.surface, at: 1),
                             ], from: .leading, to: .trailing)
@@ -97,10 +100,13 @@
                 Stack(.vertical(alignment: .leading), spacing: 28) {
                     Text("Tokens arrive one word at a time, and settle into lines.")
                         .font(.custom(typeface, size: 28).weight(.medium)).color(Self.ink)
-                        .reveal(by: .words, Track(0).hold(for: 0.3).linear(to: 1, over: 2.4))
+                        .reveal(
+                            by: .words, Track(0).hold(for: .milliseconds(300)).linear(to: 1, over: .milliseconds(2400))
+                        )
                         .frame(width: 300)
                     Text("typing…").font(.custom(typeface, size: 28).weight(.medium)).color(Self.yellow)
-                        .reveal(by: .characters, Track(0).hold(for: 1).linear(to: 1, over: 1.4))
+                        .reveal(
+                            by: .characters, Track(0).hold(for: .seconds(1)).linear(to: 1, over: .milliseconds(1400)))
                 }
             }
         }
@@ -110,15 +116,18 @@
             Cell(title: "Paths") {
                 Path(Self.clock, in: Size(width: 24, height: 24)).size(Size(width: 140, height: 140))
                     .stroke(Self.ink, width: 6)
-                    .trim(to: Track(0).hold(for: 0.3).slowInOut(to: 1, over: 2))
+                    .trim(to: Track(0).hold(for: .milliseconds(300)).slowInOut(to: 1, over: .seconds(2)))
                     .at(Point(x: 100, y: 180))
                 Path(Self.star, in: Size(width: 24, height: 24)).size(Size(width: 140, height: 140))
-                    .fill(Track(Self.blue).hold(for: 1).slowInOut(to: Self.yellow, over: 1.5))
+                    .fill(Track(Self.blue).hold(for: .seconds(1)).slowInOut(to: Self.yellow, over: .milliseconds(1500)))
                     .at(Point(x: 260, y: 180))
             }
             Cell(title: "Images") {
                 Image(horizon).size(Size(width: 300, height: 300), contentMode: .fill)
-                    .mask { Box().radius(Track<Distance>(24).hold(for: 1).slowInOut(to: 150, over: 1.5)) }
+                    .mask {
+                        Box().radius(
+                            Track<Distance>(24).hold(for: .seconds(1)).slowInOut(to: 150, over: .milliseconds(1500)))
+                    }
             }
             Cell(title: "Masks") {
                 Stack(.layered) {
@@ -129,8 +138,8 @@
                 .mask {
                     Box()
                         .size(
-                            Track(Size(width: 0, height: 220)).hold(for: 0.5).slowInOut(
-                                to: Size(width: 300, height: 220), over: 1.5)
+                            Track(Size(width: 0, height: 220)).hold(for: .milliseconds(500)).slowInOut(
+                                to: Size(width: 300, height: 220), over: .milliseconds(1500))
                         )
                         .at(Point(x: 0, y: 110), anchor: .leading)
                 }

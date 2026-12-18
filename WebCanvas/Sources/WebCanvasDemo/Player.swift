@@ -53,7 +53,7 @@ import WebCanvasScenes
     @JS func play() throws(JSException) { try player.play() }
     @JS func pause() throws(JSException) { try player.pause() }
     /// Shows the scene as it is this many seconds in.
-    @JS func seek(seconds: Double) throws(JSException) { try player.seek(to: Moment(seconds: seconds) ?? .start) }
+    @JS func seek(seconds: Double) throws(JSException) { try player.seek(to: .seconds(seconds)) }
     /// How many seconds in the scene is.
     @JS func seconds() throws(JSException) -> Double { try player.moment.seconds }
     @JS func isPlaying() -> Bool { player.isPlaying }
@@ -64,6 +64,6 @@ import WebCanvasScenes
     /// What the scene's sound would start from so many seconds in, four numbers each: when, from where in the clip,
     /// for how long of it, how fast.
     @JS func soundSchedule(seconds: Double) -> [Double] {
-        player.soundSchedule(from: Moment(seconds: seconds) ?? .start).flatMap { $0 }
+        player.soundSchedule(from: .seconds(seconds)).flatMap { $0 }
     }
 }

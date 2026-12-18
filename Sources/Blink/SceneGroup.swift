@@ -16,16 +16,17 @@ public struct SceneGroup {
         let starts = scenes.indices.reduce(into: [Moment]()) { starts, index in
             guard index > 0 else { return starts.append(.start) }
             let before = scenes[index - 1]
-            let overlap = min(scenes[index].transition?.length.seconds ?? 0, before.length.seconds)
-            starts.append(starts[index - 1] + (Length(seconds: before.length.seconds - overlap) ?? .zero))
+            let overlap = min(scenes[index].transition?.length ?? .zero, before.length)
+            starts.append(starts[index - 1] + (before.length - overlap))
         }
-        let length = zip(scenes, starts).map { $1 + $0.length }.max() ?? .start
+        let end = zip(scenes, starts).map { $1 + $0.length }.max() ?? .start
         let nodes = scenes.indices.map { index in
             Self.node(
                 scenes[index], at: starts[index], in: size,
                 removal: index + 1 < scenes.count ? scenes[index + 1].transition : nil)
         }
-        scene = Scene(size: size, rate: rate, length: length.sinceStart, background: background, nodes: nodes)
+        scene = Scene(
+            size: size, rate: rate, length: Length(clamping: end.sinceStart), background: background, nodes: nodes)
     }
 
     /// A scene in the group: a run from its start for its length, holding its background and its elements in a frame
@@ -34,9 +35,7 @@ public struct SceneGroup {
     static func node(_ scene: Scene, at start: Moment, in size: Size, removal: Scene.Transitioned?) -> Node {
         let insertion = scene.transition
         let held =
-            Length(
-                seconds: scene.length.seconds - (insertion?.length.seconds ?? 0) - (removal?.length.seconds ?? 0))
-            ?? .zero
+            scene.length - (insertion?.length ?? .zero) - (removal?.length ?? .zero)
         func course<Value: Interpolatable & Equatable>(
             _ identity: Value, insertion insertionValue: (Transition) -> Value,
             removal removalValue: (Transition) -> Value

@@ -423,25 +423,27 @@ public struct Run: Element {
 
         /// The run's own moment at a moment of what holds it; none when it isn't showing then.
         public func moment(at holderMoment: Moment, _ inputs: Inputs = .none) -> Moment? {
-            guard let since = holderMoment.since(start) else { return nil }
-            if case .after(let length) = end, !(since < length) { return nil }
+            let since = holderMoment.since(start)
+            guard since >= .zero else { return nil }
+            if case .after(let length) = end, !(since < length.duration) { return nil }
             return own(since, inputs)
         }
 
-        /// The run's own moment at a moment of what holds it, shown or not: before it starts, its first.
+        /// The run's own moment at a moment of what holds it, shown or not: before it starts, a moment before its
+        /// first.
         public func heldMoment(at holderMoment: Moment, _ inputs: Inputs = .none) -> Moment {
-            own(holderMoment.since(start) ?? .zero, inputs)
+            own(holderMoment.since(start), inputs)
         }
 
         /// Its own moment so long after it started.
-        private func own(_ since: Length, _ inputs: Inputs) -> Moment {
-            let seconds: Double =
+        private func own(_ since: Duration, _ inputs: Inputs) -> Moment {
+            let own: Duration =
                 switch pace {
-                case .rate(let rate): rate * since.seconds
-                case .course(let course): course.value(at: since.fromStart, inputs).seconds
+                case .rate(let rate): since.scaled(by: rate)
+                case .course(let course): course.value(at: Moment(sinceStart: since), inputs).sinceStart
                 }
-            guard let loop, loop.seconds > 0 else { return Moment(clamping: seconds) }
-            return Moment(clamping: seconds.truncatingRemainder(dividingBy: loop.seconds))
+            guard let loop, loop > .zero else { return Moment(sinceStart: own) }
+            return Moment(sinceStart: own.remainder(dividingBy: loop))
         }
     }
     /// How a run's time runs once it has started.
@@ -467,7 +469,9 @@ public struct Run: Element {
     }
     /// A run from one cue until another. The cut can't come before the start.
     public init(from start: Cue, until cut: Cue, @ElementBuilder _ elements: () -> Elements) {
-        guard let length = cut.moment.since(start.moment) else { preconditionFailure("\(cut) comes before \(start)") }
+        guard let length = Length(cut.moment.since(start.moment)) else {
+            preconditionFailure("\(cut) comes before \(start)")
+        }
         self.init(from: start.moment, end: .after(length), elements)
     }
     public init(from start: Cue, @ElementBuilder _ elements: () -> Elements) { self.init(from: start.moment, elements) }

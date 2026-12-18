@@ -32,7 +32,7 @@ for (name, scene, seconds) in [
     ("clip", Clip(clip: clip).scene, [1.0, 3.0, 4.5, 6.5]),
     ("soft", Soft(typeface: geist, horizon: horizon).scene, [0.2, 2.8]),
 ] {
-    let frames = seconds.map { scene.frame(at: Moment(seconds: $0) ?? .start) }
+    let frames = seconds.map { scene.frame(at: .seconds($0)) }
     try await renderer.stills(scene, at: frames, to: out.appending(path: name))
     // The same frames as SwiftUI draws them, and the scene as SVG in a page of its own.
     let composition = Composition(scene, measure: .coreText)

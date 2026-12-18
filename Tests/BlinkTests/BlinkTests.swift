@@ -4,57 +4,63 @@ import Foundation
 import Testing
 
 struct TrackTests {
-    let track = Track<Double>(0).hold(for: 1).linear(to: 10, over: 2).spring(to: 20, over: 1)
+    let track = Track<Double>(0).hold(for: .seconds(1)).linear(to: 10, over: .seconds(2)).spring(
+        to: 20, over: .seconds(1))
 
     @Test func holdsThenMoves() {
-        #expect(track.value(at: 0.5) == 0)
-        #expect(track.value(at: 2) == 5)
-        #expect(track.value(at: 3) == 10)
+        #expect(track.value(at: .milliseconds(500)) == 0)
+        #expect(track.value(at: .seconds(2)) == 5)
+        #expect(track.value(at: .seconds(3)) == 10)
     }
 
     @Test func endsAtItsLastValue() {
-        #expect(track.value(at: 4) == 20)
-        #expect(track.value(at: 99) == 20)
+        #expect(track.value(at: .seconds(4)) == 20)
+        #expect(track.value(at: .seconds(99)) == 20)
     }
 
     @Test func holdsUntilACue() {
-        let late = Track<Double>(1).hold(until: Cue("go", at: 5)).linear(to: 2, over: 1)
-        #expect(late.value(at: 4.9) == 1)
-        #expect(late.value(at: 5.5) == 1.5)
+        let late = Track<Double>(1).hold(until: Cue("go", at: .seconds(5))).linear(to: 2, over: .seconds(1))
+        #expect(late.value(at: .milliseconds(4900)) == 1)
+        #expect(late.value(at: .milliseconds(5500)) == 1.5)
     }
 
     @Test func aBentMoveGoesThroughTheMiddleOfItsCurve() {
-        let arc = Track(Point(x: 0, y: 0)).move(to: Point(x: 100, y: 0), through: Point(x: 50, y: 100), over: 1)
+        let arc = Track(Point(x: 0, y: 0)).move(
+            to: Point(x: 100, y: 0), through: Point(x: 50, y: 100), over: .seconds(1))
         // A quadratic Bézier is halfway between the middle of its two legs at its middle: (50, 50) here.
-        #expect(arc.value(at: 0.5) == Point(x: 50, y: 50))
-        #expect(arc.value(at: 1) == Point(x: 100, y: 0))
+        #expect(arc.value(at: .milliseconds(500)) == Point(x: 50, y: 50))
+        #expect(arc.value(at: .seconds(1)) == Point(x: 100, y: 0))
     }
 
     @Test func aSmoothCourseHitsEachStop() {
-        let course = Track<Double>(0).smooth(through: [.init(10, after: 1), .init(4, after: 2), .init(8, after: 1)])
-        #expect(course.value(at: 1) == 10)
-        #expect(course.value(at: 3) == 4)
-        #expect(course.value(at: 4) == 8)
+        let course = Track<Double>(0).smooth(through: [
+            .init(10, after: .seconds(1)), .init(4, after: .seconds(2)), .init(8, after: .seconds(1)),
+        ])
+        #expect(course.value(at: .seconds(1)) == 10)
+        #expect(course.value(at: .seconds(3)) == 4)
+        #expect(course.value(at: .seconds(4)) == 8)
     }
 
     @Test func speedCarriesAcrossASmoothCoursesStops() {
-        let course = Track<Double>(0).smooth(through: [.init(10, after: 1), .init(4, after: 2), .init(8, after: 1)])
+        let course = Track<Double>(0).smooth(through: [
+            .init(10, after: .seconds(1)), .init(4, after: .seconds(2)), .init(8, after: .seconds(1)),
+        ])
         let (h, joint) = (0.0001, 1.0)
         func speed(_ from: Double, _ to: Double) -> Double {
-            (course.value(at: Moment(seconds: to) ?? .start) - course.value(at: Moment(seconds: from) ?? .start))
+            (course.value(at: .seconds(to)) - course.value(at: .seconds(from)))
                 / (to - from)
         }
         // The same speed arriving at the stop as leaving it: no corner.
         #expect(abs(speed(joint - h, joint) - speed(joint, joint + h)) < 0.01)
         // A straight chain of moves turns a corner there instead.
-        let chain = Track<Double>(0).linear(to: 10, over: 1).linear(to: 4, over: 2)
-        let arriving = (chain.value(at: 1) - chain.value(at: Moment(seconds: 1 - h) ?? .start)) / h
-        let leaving = (chain.value(at: Moment(seconds: 1 + h) ?? .start) - chain.value(at: 1)) / h
+        let chain = Track<Double>(0).linear(to: 10, over: .seconds(1)).linear(to: 4, over: .seconds(2))
+        let arriving = (chain.value(at: .seconds(1)) - chain.value(at: .seconds(1 - h))) / h
+        let leaving = (chain.value(at: .seconds(1 + h)) - chain.value(at: .seconds(1))) / h
         #expect(abs(arriving - leaving) > 1)
     }
 
     @Test func springsOvershootThenSettle() {
-        let values = (0...100).map { track.value(at: Moment(seconds: 3 + Double($0) / 100) ?? .start) }
+        let values = (0...100).map { track.value(at: .seconds(3 + Double($0) / 100)) }
         #expect(values.contains { $0 > 20 })
         #expect(values.last == 20)
     }
@@ -94,7 +100,7 @@ struct CompositionTests {
     }
 
     @Test func aStackPlacesItsElementsSideBySideSpacedApartInTheMiddleOfTheScene() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.horizontal, spacing: 10) {
                 Text("ab")
                 Text("abcd")
@@ -106,7 +112,7 @@ struct CompositionTests {
     }
 
     @Test func aVerticalStackLinesItsElementsUpByItsAlignment() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.vertical(alignment: .leading), spacing: 10) {
                 Text("ab")
                 Text("abcd")
@@ -117,7 +123,7 @@ struct CompositionTests {
     }
 
     @Test func aGroupIsLaidOutAsWhatItHoldsAndGivesEachOfThemWhatItsGiven() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.horizontal, spacing: 10) {
                 Group {
                     Text("ab")
@@ -133,7 +139,7 @@ struct CompositionTests {
     }
 
     @Test func aLayeredStackPlacesWhatItHoldsByItsAlignment() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.layered(alignment: .topLeading)) {
                 Box(size: Size(width: 100, height: 50))
                 Text("ab")
@@ -144,7 +150,7 @@ struct CompositionTests {
     }
 
     @Test func aBackgroundFillsTheFrameItsPaddingMakes() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab").padding(5).background(Box().fill(.white))
         }
         #expect(boxes(scene).map(\.size) == [Size(width: 30, height: 30)])
@@ -153,36 +159,38 @@ struct CompositionTests {
     }
 
     @Test func aModifierAppliesToWhatComesBeforeIt() {
-        let faded = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let faded = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab").opacity(0.5).padding(5).background(Box())
         }
         #expect(boxes(faded).map(\.opacity) == [1])
         #expect(texts(faded).map(\.opacity) == [0.5])
 
-        let all = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let all = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab").padding(5).background(Box()).opacity(0.5)
         }
         #expect(boxes(all).map(\.opacity) == [0.5])
         #expect(texts(all).map(\.opacity) == [0.5])
 
-        let twice = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let twice = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab").padding(5).padding(5).background(Box())
         }
         #expect(boxes(twice).map(\.size) == [Size(width: 40, height: 40)])
     }
 
     @Test func anElementGoesWhereAnotherIsFromItsPlaceInAStackAlongATrack() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
             Stack(.horizontal) {
                 Text("ab")
-                    .at(Track(Placement.inLayout).hold(for: 1).linear(to: .place(of: "target"), over: 1))
+                    .at(
+                        Track(Placement.inLayout).hold(for: .seconds(1)).linear(
+                            to: .place(of: "target"), over: .seconds(1)))
             }
             .at(Point(x: 500, y: 250))
         }
-        #expect(texts(scene, at: 0).map(\.center) == [Point(x: 500, y: 250)])
-        #expect(texts(scene, at: 1.5).map(\.center) == [Point(x: 300, y: 175)])
-        #expect(texts(scene, at: 2).map(\.center) == [Point(x: 100, y: 100)])
+        #expect(texts(scene, at: .seconds(0)).map(\.center) == [Point(x: 500, y: 250)])
+        #expect(texts(scene, at: .milliseconds(1500)).map(\.center) == [Point(x: 300, y: 175)])
+        #expect(texts(scene, at: .seconds(2)).map(\.center) == [Point(x: 100, y: 100)])
 
         // Nothing between them moves, so the course stays a track, which the web draws exactly.
         let stack = Composition(scene, measure: Self.measure).layers[1]
@@ -193,31 +201,31 @@ struct CompositionTests {
     }
 
     @Test func anElementFollowsAnotherThroughAMovingParent() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
             // The second placement wraps the text in a parent that moves, as SwiftUI's modifiers wrap.
             Text("ab")
                 .at(.place(of: "target"))
-                .at(Track(Point(x: 500, y: 250)).linear(to: Point(x: 700, y: 250), over: 2))
+                .at(Track(Point(x: 500, y: 250)).linear(to: Point(x: 700, y: 250), over: .seconds(2)))
         }
         // The parent moves under the text, yet the text stays on the target.
-        #expect(texts(scene, at: 0).map(\.center) == [Point(x: 100, y: 100)])
-        #expect(texts(scene, at: 1).map(\.center) == [Point(x: 100, y: 100)])
+        #expect(texts(scene, at: .seconds(0)).map(\.center) == [Point(x: 100, y: 100)])
+        #expect(texts(scene, at: .seconds(1)).map(\.center) == [Point(x: 100, y: 100)])
     }
 
     @Test func aRunShowsFromItsStartUntilItsCutOnItsOwnTime() {
-        let scene = Scene(length: 4) {
-            Run(from: 1, end: .after(2)) {
-                Box().size(Track(Size.zero).linear(to: Size(width: 10, height: 10), over: 1))
+        let scene = Scene(length: .seconds(4)) {
+            Run(from: .seconds(1), end: .after(.seconds(2))) {
+                Box().size(Track(Size.zero).linear(to: Size(width: 10, height: 10), over: .seconds(1)))
             }
         }
-        #expect(boxes(scene, at: 0.5).isEmpty)
-        #expect(boxes(scene, at: 1.5).map(\.size) == [Size(width: 5, height: 5)])
-        #expect(boxes(scene, at: 3.5).isEmpty)
+        #expect(boxes(scene, at: .milliseconds(500)).isEmpty)
+        #expect(boxes(scene, at: .milliseconds(1500)).map(\.size) == [Size(width: 5, height: 5)])
+        #expect(boxes(scene, at: .milliseconds(3500)).isEmpty)
     }
 
     @Test func aLayeredStackMovesAndScalesWhatItHoldsAsOne() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.layered) {
                 Box(size: Size(width: 10, height: 20)).radius(4).at(Point(x: 5, y: 0))
             }
@@ -232,21 +240,21 @@ struct CompositionTests {
     }
 
     @Test func aFrameHasItsOwnSizeAndPlacesWhatItHoldsByItsAlignment() {
-        let centred = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let centred = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab").frame(width: 100, height: 50).background(Box())
         }
         #expect(boxes(centred).map(\.size) == [Size(width: 100, height: 50)])
         #expect(texts(centred).map(\.center) == [Point(x: 500, y: 250)])
 
         // The frame runs from 450 to 550 across; the 20-wide text sits at its leading edge.
-        let leading = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let leading = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab").frame(width: 100, height: 50, alignment: .leading)
         }
         #expect(texts(leading).map(\.center) == [Point(x: 460, y: 250)])
     }
 
     @Test func textWrapsToTheWidthItsOffered() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("aa bb cc").frame(width: 50)
         }
         // "aa bb" fills the 50 points; "cc" wraps. The text is 50 by 40, from (475, 230).
@@ -255,7 +263,7 @@ struct CompositionTests {
     }
 
     @Test func linesBreakAtNewlinesAndLineUpByTheTextsAlignment() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("abcd\nab").multilineTextAlignment(.center).lineSpacing(10)
         }
         // 40 wide and 20 + 10 + 20 = 50 high, from (480, 225); both lines centred across it.
@@ -263,7 +271,7 @@ struct CompositionTests {
     }
 
     @Test func paddingOffersWhatItHoldsTheRoomInsideIt() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("aa bb cc").padding(5).frame(width: 60).background(Box())
         }
         // The text is offered 60 less 10 of padding, so it wraps as at 50.
@@ -272,7 +280,7 @@ struct CompositionTests {
     }
 
     @Test func textTakesTheFontAroundItAndAFontOfItsOwnWins() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Stack(.vertical) {
                 Text("a")
                 Text("b").font(.system(size: 30))
@@ -284,7 +292,7 @@ struct CompositionTests {
     }
 
     @Test func theClosestFontWinsAndAWeightChangesOnlyTheWeight() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Group { Text("a") }.font(.system(size: 10)).font(.system(size: 30))
             Group { Text("b") }.font(.system(size: 20)).fontWeight(.bold)
         }
@@ -292,7 +300,9 @@ struct CompositionTests {
     }
 
     @Test func aBoxFillsTheFrameItsIn() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { Box().frame(width: 30, height: 20) }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
+            Box().frame(width: 30, height: 20)
+        }
         #expect(boxes(scene).map(\.size) == [Size(width: 30, height: 20)])
     }
 
@@ -302,7 +312,7 @@ struct CompositionTests {
     }
 
     @Test func aPartIsKnownByItsTypeAndPlace() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Chip(word: "a")
             Chip(word: "b")
         }
@@ -318,15 +328,15 @@ struct CompositionTests {
     }
 
     @Test func partsOfDifferentTypesInTheSamePlaceAreDifferentParts() {
-        let chip = texts(Scene(length: 1) { Chip(word: "b") }).first?.identity
-        let badge = texts(Scene(length: 1) { Badge() }).first?.identity
+        let chip = texts(Scene(length: .seconds(1)) { Chip(word: "b") }).first?.identity
+        let badge = texts(Scene(length: .seconds(1)) { Badge() }).first?.identity
         #expect(chip?.description == badge?.description)
         #expect(chip != badge)
-        #expect(chip == texts(Scene(length: 1) { Chip(word: "c") }).first?.identity)
+        #expect(chip == texts(Scene(length: .seconds(1)) { Chip(word: "c") }).first?.identity)
     }
 
     @Test func aRadiusNeverPassesHalfTheShorterSide() {
-        let scene = Scene(length: 1) { Box(size: Size(width: 100, height: 20)).radius(50) }
+        let scene = Scene(length: .seconds(1)) { Box(size: Size(width: 100, height: 20)).radius(50) }
         #expect(boxes(scene).first?.radius == 10)
     }
 }
@@ -340,7 +350,9 @@ struct ImageTests {
     }
 
     func image(_ element: some Element) -> Picture.Image? {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { element.at(Point(x: 500, y: 250)) }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
+            element.at(Point(x: 500, y: 250))
+        }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
             if case .image(let image) = $0 { image } else { nil }
         }.first
@@ -443,36 +455,37 @@ struct VideoTests {
 
     @Test func aClipPlaysFromItsStartAtItsOwnSpeedAndHoldsItsLastFrame() throws {
         let video = Video(try #require(try Self.clip()))
-        #expect(video.moment(at: 2).seconds == 2)
-        #expect(abs(video.moment(at: 9).seconds - 6) < 0.05)
+        #expect(video.moment(at: .seconds(2)).seconds == 2)
+        #expect(abs(video.moment(at: .seconds(9)).seconds - 6) < 0.05)
     }
 
     @Test func aClipCanPlayFasterAndRoundAndRound() throws {
         let video = Video(try #require(try Self.clip())).playbackRate(2).loop()
         // Twice as fast, 4 s in is 8 s of a 6 s clip: 2 s into it the second time round.
-        #expect(abs(video.moment(at: 4).seconds - 2) < 0.05)
+        #expect(abs(video.moment(at: .seconds(4)).seconds - 2) < 0.05)
     }
 
     @Test func aTrackCanFreezeAClip() throws {
-        let video = Video(try #require(try Self.clip())).currentTime(Track(0).linear(to: 2, over: 2).hold(for: 1))
-        #expect(video.moment(at: 2.5).seconds == 2)
+        let video = Video(try #require(try Self.clip())).currentTime(
+            Track(0).linear(to: 2, over: .seconds(2)).hold(for: .seconds(1)))
+        #expect(video.moment(at: .milliseconds(2500)).seconds == 2)
     }
 
     @Test func aVideosSoundFollowsTheRunItsIn() throws {
         let clip = try #require(try Self.clip())
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 10) {
-            Run(from: 3, end: .after(4)) { Video(clip).volume(0.5) }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(10)) {
+            Run(from: .seconds(3), end: .after(.seconds(4))) { Video(clip).volume(0.5) }
         }
         let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
-        #expect(sound.playing(at: 2) == nil)
-        #expect(sound.playing(at: 4)?.moment.seconds == 1)
-        #expect(sound.playing(at: 4)?.volume == 0.5)
-        #expect(sound.playing(at: 8) == nil)
+        #expect(sound.playing(at: .seconds(2)) == nil)
+        #expect(sound.playing(at: .seconds(4))?.moment.seconds == 1)
+        #expect(sound.playing(at: .seconds(4))?.volume == 0.5)
+        #expect(sound.playing(at: .seconds(8)) == nil)
     }
 
     @Test func aMutedVideoHasNoSound() throws {
         let clip = try #require(try Self.clip())
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { Video(clip).muted() }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { Video(clip).muted() }
         #expect(Composition(scene, measure: CompositionTests.measure).sounds.isEmpty)
     }
 }
@@ -481,7 +494,7 @@ struct TimingTests {
     /// A box that moves 100 points a second for four seconds.
     static var mover: some Element {
         Box(size: Size(width: 10, height: 10))
-            .at(Track(Point(x: 0, y: 50)).linear(to: Point(x: 400, y: 50), over: 4))
+            .at(Track(Point(x: 0, y: 50)).linear(to: Point(x: 400, y: 50), over: .seconds(4)))
     }
 
     static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
@@ -494,70 +507,85 @@ struct TimingTests {
     }
 
     static func scene(@ElementBuilder _ elements: () -> Elements) -> Scene {
-        Scene(size: Size(width: 400, height: 100), length: 8, elements)
+        Scene(size: Size(width: 400, height: 100), length: .seconds(8), elements)
     }
 
     @Test func aWindowReadsItsOwnTimeFromItsHolders() {
-        let half = Run.Window(start: 1, end: .withHolder, pace: .rate(0.5))
-        #expect(half.moment(at: 0.5) == nil && half.moment(at: 3) == 1 && !half.isShift)
-        #expect(Run.Window(start: 1, end: .withHolder).isShift)
+        let half = Run.Window(start: .seconds(1), end: .withHolder, pace: .rate(0.5))
+        #expect(
+            half.moment(at: .milliseconds(500)) == nil && half.moment(at: .seconds(3)) == .seconds(1) && !half.isShift)
+        #expect(Run.Window(start: .seconds(1), end: .withHolder).isShift)
         // Held from one to two seconds in, then back to its start.
         let course = Run.Window(
-            start: 0, end: .withHolder,
-            pace: .course(.track(Track(Moment.start).linear(to: 1, over: 1).hold(for: 1).linear(to: 0, over: 1))))
-        #expect(course.moment(at: 0.5) == 0.5 && course.moment(at: 1.5) == 1 && course.moment(at: 2.5) == 0.5)
-        let round = Run.Window(start: 0, end: .withHolder, loop: 2)
-        #expect(round.moment(at: 1.5) == 1.5 && round.moment(at: 2.5) == 0.5 && round.moment(at: 4) == 0)
+            start: .seconds(0), end: .withHolder,
+            pace: .course(
+                .track(
+                    Track(Moment.start).linear(to: .seconds(1), over: .seconds(1)).hold(for: .seconds(1)).linear(
+                        to: .seconds(0), over: .seconds(1)))))
+        #expect(
+            course.moment(at: .milliseconds(500)) == .milliseconds(500)
+                && course.moment(at: .milliseconds(1500)) == .seconds(1)
+                && course.moment(at: .milliseconds(2500)) == .milliseconds(500))
+        let round = Run.Window(start: .seconds(0), end: .withHolder, loop: .seconds(2))
+        #expect(
+            round.moment(at: .milliseconds(1500)) == .milliseconds(1500)
+                && round.moment(at: .milliseconds(2500)) == .milliseconds(500)
+                && round.moment(at: .seconds(4)) == .start)
     }
 
     @Test func whatIsInAnElementMovesAtItsPlaybackRate() {
         let scene = Self.scene { Self.mover.playbackRate(0.5) }
-        #expect(Self.boxes(scene, at: 2).first?.center.x == 100)
-        #expect(Self.boxes(scene, at: 6).first?.center.x == 300)
+        #expect(Self.boxes(scene, at: .seconds(2)).first?.center.x == 100)
+        #expect(Self.boxes(scene, at: .seconds(6)).first?.center.x == 300)
     }
 
     @Test func whatIsInAnElementFollowsItsCurrentTimeHeldAndBack() {
         let scene = Self.scene {
-            Self.mover.currentTime(Track(Moment.start).linear(to: 2, over: 2).hold(for: 2).linear(to: 1, over: 1))
+            Self.mover.currentTime(
+                Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(2)).linear(
+                    to: .seconds(1), over: .seconds(1)))
         }
-        #expect(Self.boxes(scene, at: 1).first?.center.x == 100)
+        #expect(Self.boxes(scene, at: .seconds(1)).first?.center.x == 100)
         // Held at its second second from two to four, then run back.
-        #expect(Self.boxes(scene, at: 3).first?.center.x == 200)
-        #expect(Self.boxes(scene, at: 4.5).first?.center.x == 150)
+        #expect(Self.boxes(scene, at: .seconds(3)).first?.center.x == 200)
+        #expect(Self.boxes(scene, at: .milliseconds(4500)).first?.center.x == 150)
     }
 
     @Test func whatIsInAnElementStartsAgainEveryLoop() {
-        let scene = Self.scene { Self.mover.loop(every: 2) }
-        #expect(Self.boxes(scene, at: 1).first?.center.x == 100 && Self.boxes(scene, at: 3).first?.center.x == 100)
+        let scene = Self.scene { Self.mover.loop(every: .seconds(2)) }
+        #expect(
+            Self.boxes(scene, at: .seconds(1)).first?.center.x == 100
+                && Self.boxes(scene, at: .seconds(3)).first?.center.x == 100)
     }
 
     @Test func timesInsideOneAnotherAreReadGoingDown() {
         // Twice as fast, inside a run that starts a second in: where the same run has it a second later.
-        let fast = Self.scene { Run(from: 1) { Self.mover.playbackRate(2) } }
-        let plain = Self.scene { Run(from: 1) { Self.mover } }
-        #expect(Self.boxes(fast, at: 0.5).isEmpty)
-        #expect(Self.boxes(fast, at: 2).first?.center == Self.boxes(plain, at: 3).first?.center)
-        #expect(Self.boxes(fast, at: 2).first?.center != Self.boxes(plain, at: 2).first?.center)
+        let fast = Self.scene { Run(from: .seconds(1)) { Self.mover.playbackRate(2) } }
+        let plain = Self.scene { Run(from: .seconds(1)) { Self.mover } }
+        #expect(Self.boxes(fast, at: .milliseconds(500)).isEmpty)
+        #expect(Self.boxes(fast, at: .seconds(2)).first?.center == Self.boxes(plain, at: .seconds(3)).first?.center)
+        #expect(Self.boxes(fast, at: .seconds(2)).first?.center != Self.boxes(plain, at: .seconds(2)).first?.center)
     }
 
     @Test func whatFollowsSomethingInAHeldTimeFindsItWhereItIsHeld() {
         // A marker outside follows a box whose time is held at its second second: it stays over it.
         let scene = Self.scene {
-            Self.mover.named("mover").currentTime(Track(Moment.start).linear(to: 2, over: 2).hold(for: 4))
+            Self.mover.named("mover").currentTime(
+                Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(4)))
             Box(size: Size(width: 4, height: 4)).at(.place(of: "mover", at: .center)).named("marker")
         }
-        for moment: Moment in [1, 3, 5] {
+        for moment: Moment in [.seconds(1), .seconds(3), .seconds(5)] {
             let boxes = Self.boxes(scene, at: moment)
             #expect(boxes.count == 2 && boxes[0].center == boxes[1].center)
         }
-        #expect(Self.boxes(scene, at: 5).first?.center.x == 200)
+        #expect(Self.boxes(scene, at: .seconds(5)).first?.center.x == 200)
     }
 
     @Test func aClipInARetimedElementPlaysAtItsTimeAndSoDoesItsSound() throws {
         let clip = try #require(try VideoTests.clip())
-        let scene = Scene(size: Size(width: 400, height: 200), length: 6) { Video(clip).playbackRate(0.5) }
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) { Video(clip).playbackRate(0.5) }
         let composition = Composition(scene, measure: CompositionTests.measure)
-        let video = composition.picture(at: 2).items.compactMap { item -> Picture.Video? in
+        let video = composition.picture(at: .seconds(2)).items.compactMap { item -> Picture.Video? in
             if case .video(let video) = item { video } else { nil }
         }.first
         #expect(video?.moment.seconds == 1)
@@ -583,7 +611,7 @@ struct FilterTests {
     }
 
     @Test func anElementsFiltersApplyInTheOrderGivenTheLastOutermost() {
-        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Box(size: Size(width: 40, height: 40)).blur(radius: 3).shadow(color: .white, radius: 8, x: 2, y: 4)
         }
         let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
@@ -597,7 +625,7 @@ struct FilterTests {
     }
 
     @Test func anEffectYouMakeIsItsBodysFilters() {
-        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Text("a").effect(Glow(color: .white))
         }
         let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
@@ -605,16 +633,17 @@ struct FilterTests {
     }
 
     @Test func aFiltersRadiusFollowsItsTrackAndTheElementsScale() {
-        let scene = Scene(size: Size(width: 400, height: 200), length: 2) {
-            Box(size: Size(width: 40, height: 40)).blur(radius: Track<Distance>(0).linear(to: 10, over: 2)).scale(2)
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(2)) {
+            Box(size: Size(width: 40, height: 40)).blur(radius: Track<Distance>(0).linear(to: 10, over: .seconds(2)))
+                .scale(2)
         }
         let composition = Composition(scene, measure: CompositionTests.measure)
-        #expect(Self.filtered(composition.picture(at: 1).items).map(\.filter) == [.blur(radius: 10)])
+        #expect(Self.filtered(composition.picture(at: .seconds(1)).items).map(\.filter) == [.blur(radius: 10)])
     }
 
     @Test func aFilterGivenAfterAPlacementIsOnTheElementWhereItIs() {
         // A filter is on the element's finished picture: given after a placement, it doesn't move the element.
-        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Box(size: Size(width: 40, height: 40)).at(Point(x: 100, y: 50)).blur(radius: 4)
         }
         let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
@@ -627,10 +656,13 @@ struct StretchesTests {
     @Test func aSoundIsHeardWhereItsClipMovesForward() throws {
         let clip = try #require(try VideoTests.clip())
         // Plays, holds a second, runs back, plays on at twice the speed.
-        let scene = Scene(size: Size(width: 400, height: 200), length: 6) {
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) {
             Video(clip)
-                .currentTime(Track(0).linear(to: 2, over: 2).hold(for: 1).linear(to: 1, over: 1).linear(to: 5, over: 2))
-                .volume(Track(1).hold(for: 5).linear(to: 0, over: 1))
+                .currentTime(
+                    Track(0).linear(to: 2, over: .seconds(2)).hold(for: .seconds(1)).linear(to: 1, over: .seconds(1))
+                        .linear(to: 5, over: .seconds(2))
+                )
+                .volume(Track(1).hold(for: .seconds(5)).linear(to: 0, over: .seconds(1)))
         }
         let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
         let stretches = sound.stretches(in: scene)
@@ -670,7 +702,7 @@ struct VideoSamplesTests {
         #expect(picture.index(at: Video.Moment(clamping: 2.5 / 60)) == 2)
         #expect(picture.index(at: .start) == 0)
         // A hair short of the frame at 23/60, as sixtieths added up are, is that frame.
-        let short = stride(from: 0.0, to: 0.39, by: 1.0 / 60).map { $0 }[23]
+        let short = stride(from: 0.0, to: 0.39, by: .seconds(1) / .seconds(60)).map { $0 }[23]
         #expect(
             short < 23.0 / 60
                 && picture.samples[picture.index(at: Video.Moment(clamping: short))].time.seconds == 23.0 / 60)
@@ -699,7 +731,7 @@ struct TypefaceTests {
                 hasSound: file.hasSound))
         #expect(clip.pixels == file.pixels && clip.length == file.length && clip.source == .url(clips))
         let picture = try #require(ImageAsset(name: "sky", url: sky, format: .avif, pixels: (1280, 720)))
-        let scene = Scene(size: Size(width: 400, height: 200), length: 1) { Image(picture) }
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) { Image(picture) }
         #expect(Composition(scene, measure: CompositionTests.measure).images == [picture])
         #expect(ImageAsset(name: "sky", url: sky, format: .avif, pixels: (0, 720)) == nil)
     }
@@ -707,7 +739,7 @@ struct TypefaceTests {
     @Test func aCompositionKnowsItsTypefaces() throws {
         let url = try #require(URL(string: "/fonts/mine.woff2"))
         let mine = try #require(Typeface(name: "Mine", url: url))
-        let scene = Scene(size: Size(width: 400, height: 200), length: 1) {
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Stack(.vertical) {
                 Text("a").font(.custom(mine, size: 20))
                 Text("b").font(.custom(mine, size: 30))
@@ -720,7 +752,7 @@ struct TypefaceTests {
 
 struct RecordedMeasureTests {
     @Test func aRecordedMeasureLaysTextOutAsTheOneItRecorded() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("ab cd ef").frame(width: 50)
             Text("ab cd ef")
         }
@@ -736,7 +768,7 @@ struct RecordedMeasureTests {
     }
 
     @Test func aTextsBaselineComesWithItsPicture() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { Text("ab") }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { Text("ab") }
         let text = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
             if case .text(let text) = $0 { text } else { nil }
         }.first
@@ -760,7 +792,7 @@ struct CameraTests {
 
     @Test func aCharacterIsAPlace() {
         // "abc" is 30 wide around 500: its second character spans 495...505, its line 240...260.
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("abc").at(Point(x: 500, y: 250)).named("word")
             Box(size: Size(width: 2, height: 2)).at(.place(of: "word", character: 1, at: .top))
         }
@@ -768,7 +800,7 @@ struct CameraTests {
     }
 
     @Test func aCameraPutsItsPointInTheMiddleAndScalesAroundIt() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Camera(zoom: Scale(2), on: .place(of: "seen")) {
                 Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("seen")
                 Box(size: Size(width: 10, height: 10)).at(Point(x: 110, y: 100))
@@ -780,27 +812,29 @@ struct CameraTests {
     }
 
     @Test func aCameraOnItsMiddleAtAZoomOfOneShowsWhatItHoldsAsLaidOut() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Camera(zoom: Scale(1), on: .inLayout) { Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)) }
         }
         #expect(boxes(picture(scene)).first?.center == Point(x: 100, y: 100))
     }
 
     @Test func aCameraGlidesFromOnePlaceToAnother() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
-            Camera(zoom: Scale(1), on: Track(Placement.place(of: "a")).linear(to: .place(of: "b"), over: 2)) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
+            Camera(zoom: Scale(1), on: Track(Placement.place(of: "a")).linear(to: .place(of: "b"), over: .seconds(2))) {
                 Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("a")
                 Box(size: Size(width: 10, height: 10)).at(Point(x: 300, y: 100)).named("b")
             }
         }
         // Halfway, it's on the point between them: 200, 100 comes to the middle.
-        #expect(boxes(picture(scene, at: Moment(seconds: 1)!)).first?.center == Point(x: 400, y: 250))
+        #expect(boxes(picture(scene, at: .seconds(1))).first?.center == Point(x: 400, y: 250))
     }
 }
 
 struct MaskTests {
     func masked(_ element: some Element) -> Picture.Masked? {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) { element.at(Point(x: 500, y: 250)) }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
+            element.at(Point(x: 500, y: 250))
+        }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
             if case .masked(let masked) = $0 { masked } else { nil }
         }.first
@@ -839,7 +873,7 @@ struct MaskTests {
 
 struct PathTests {
     func shape(_ path: some Element) -> Picture.Shape? {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) { path.at(Point(x: 500, y: 250)) }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) { path.at(Point(x: 500, y: 250)) }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
             if case .shape(let shape) = $0 { shape } else { nil }
         }.first
@@ -889,7 +923,7 @@ struct PathTests {
 
 struct RevealTests {
     func texts(_ text: Text, at moment: Moment = .start) -> [Picture.Text] {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) { text.at(Point(x: 500, y: 250)) }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) { text.at(Point(x: 500, y: 250)) }
         return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
             if case .text(let text) = $0 { text } else { nil }
         }
@@ -904,10 +938,10 @@ struct RevealTests {
     }
 
     @Test func eachPieceFadesInAsItsShareOfTheFractionPasses() {
-        let revealed = Text("ab cd ef").reveal(by: .words, Track(0).linear(to: 1, over: 2))
+        let revealed = Text("ab cd ef").reveal(by: .words, Track(0).linear(to: 1, over: .seconds(2)))
         #expect(texts(revealed).map(\.opacity.value) == [0, 0, 0])
         // Halfway, a word and a half of three show.
-        #expect(texts(revealed, at: Moment(seconds: 1)!).map(\.opacity.value) == [1, 0.5, 0])
+        #expect(texts(revealed, at: .seconds(1)).map(\.opacity.value) == [1, 0.5, 0])
     }
 
     @Test func charactersLeaveOutTheSpaces() {
@@ -921,16 +955,17 @@ struct RevealTests {
 
 struct GradientTests {
     @Test func aGradientsStopsComeInOrderWithTheirColoursAtTheMoment() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Box(size: Size(width: 100, height: 100))
                 .fill(
                     .linearGradient(
                         stops: [
-                            .init(Color.white, at: 1), .init(Track(Color.black).linear(to: .white, over: 1), at: 0),
+                            .init(Color.white, at: 1),
+                            .init(Track(Color.black).linear(to: .white, over: .seconds(1)), at: 0),
                         ],
                         from: .top, to: .bottom))
         }
-        let box = Composition(scene, measure: CompositionTests.measure).picture(at: Moment(seconds: 1)!).items
+        let box = Composition(scene, measure: CompositionTests.measure).picture(at: .seconds(1)).items
             .compactMap { if case .box(let box) = $0 { box } else { nil } }.first
         guard case .gradient(let gradient) = box?.paint else {
             Issue.record("not a gradient")
@@ -944,7 +979,7 @@ struct GradientTests {
 
 struct ElbowTests {
     func path(_ elbow: Line.Elbow, radius: Distance = .zero) -> Layer.Path? {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Box(size: Size(width: 100, height: 50)).at(Point(x: 100, y: 100)).named("from")
             Box(size: Size(width: 100, height: 50)).at(Point(x: 600, y: 400)).named("to")
             Line(from: .place(of: "from", at: .trailing), to: .place(of: "to", at: .top), elbow: elbow).radius(radius)
@@ -992,7 +1027,7 @@ struct RotationTests {
     }
 
     @Test func aTurnedBoxKeepsItsPlaceAndTurnsAroundIt() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Box(size: Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).rotation(.degrees(90))
         }
         #expect(boxes(scene).first?.rotation == .degrees(90))
@@ -1000,7 +1035,7 @@ struct RotationTests {
     }
 
     @Test func whatALayeredStackHoldsTurnsWithIt() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.layered) {
                 Box(size: Size(width: 100, height: 100))
                 Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 50))
@@ -1014,7 +1049,7 @@ struct RotationTests {
     }
 
     @Test func aLineToATurnedElementsSideFollowsTheTurn() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Box(size: Size(width: 100, height: 50)).at(Point(x: 500, y: 250)).rotation(.degrees(90)).named("turned")
             Line(from: .point(x: 0, y: 0), to: .place(of: "turned", at: .trailing))
         }
@@ -1047,7 +1082,7 @@ struct LineTests {
     }
 
     @Test func aLineRunsBetweenTheSidesOfTheElementsItJoins() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 1) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Box(size: Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).named("a")
             Box(size: Size(width: 100, height: 50)).at(Point(x: 600, y: 100)).named("b")
             Line(from: .place(of: "a", at: .trailing), to: .place(of: "b", at: .leading))
@@ -1056,7 +1091,7 @@ struct LineTests {
     }
 
     @Test func insetsAndTrimShowPartOfIt() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).inset(10).trim(to: 0.5)
         }
         // 80 of its 100 points can show; half of them does, from 10 to 50.
@@ -1066,7 +1101,7 @@ struct LineTests {
     }
 
     @Test func anArrowheadSitsAtTheEndOfWhatShows() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).arrow(at: .end, size: 10)
         }
         // Its tip at the end, its base 10 back, where the stroke stops.
@@ -1077,18 +1112,18 @@ struct LineTests {
     }
 
     @Test func aLineFollowsTheElementItJoins() {
-        let scene = Scene(size: Size(width: 1000, height: 500), length: 2) {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             Box(size: Size(width: 10, height: 10)).at(
-                Track(Point(x: 100, y: 100)).linear(to: Point(x: 300, y: 100), over: 2)
+                Track(Point(x: 100, y: 100)).linear(to: Point(x: 300, y: 100), over: .seconds(2))
             )
             .named("moving")
             Line(from: .point(x: 0, y: 0), to: .place(of: "moving"))
         }
-        #expect(lines(scene, at: 1).map(ends) == [[Point(x: 0, y: 0), Point(x: 200, y: 100)]])
+        #expect(lines(scene, at: .seconds(1)).map(ends) == [[Point(x: 0, y: 0), Point(x: 200, y: 100)]])
     }
 
     @Test func aBentLineCurvesTowardsItsControl() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Line(from: .point(x: 0, y: 0), through: .point(x: 50, y: -100), to: .point(x: 100, y: 0))
         }
         guard case .quadratic(let control, let end) = lines(scene).first?.drawing.path.segments.first else {
@@ -1100,7 +1135,7 @@ struct LineTests {
     }
 
     @Test func aCornerIsRoundedByItsRadius() {
-        let scene = Scene(length: 1) {
+        let scene = Scene(length: .seconds(1)) {
             Line(points: [.point(x: 0, y: 0), .point(x: 100, y: 0), .point(x: 100, y: 100)]).radius(10)
         }
         // Straight to 10 short of the corner, bent across it, then straight on.
@@ -1126,45 +1161,45 @@ struct SceneGroupTests {
 
     @Test func scenesFollowEachOtherOverlappingByTheirTransitions() {
         let group = SceneGroup(size: Size(width: 1000, height: 500)) {
-            scene(4)
-            scene(6).transition(.opacity, over: 1)
-            scene(3)
+            scene(.seconds(4))
+            scene(.seconds(6)).transition(.opacity, over: .seconds(1))
+            scene(.seconds(3))
         }
-        #expect(group.scene.length == 12)
+        #expect(group.scene.length == .seconds(12))
         // Each scene is its background and its box: one scene before the dissolve, two during it.
-        #expect(boxes(group.scene, at: 2).count == 2)
-        #expect(boxes(group.scene, at: 3.5).count == 4)
-        #expect(boxes(group.scene, at: 10).count == 2)
+        #expect(boxes(group.scene, at: .seconds(2)).count == 2)
+        #expect(boxes(group.scene, at: .milliseconds(3500)).count == 4)
+        #expect(boxes(group.scene, at: .seconds(10)).count == 2)
     }
 
     @Test func aDissolveFadesTheSceneComingInOverTheOneGoingOut() {
         let group = SceneGroup(size: Size(width: 1000, height: 500)) {
-            scene(4)
-            scene(6).transition(.opacity, over: 1, .linear)
+            scene(.seconds(4))
+            scene(.seconds(6)).transition(.opacity, over: .seconds(1), .linear)
         }
-        let opacities = boxes(group.scene, at: 3.5).map(\.opacity)
+        let opacities = boxes(group.scene, at: .milliseconds(3500)).map(\.opacity)
         #expect(opacities == [1, 1, 0.5, 0.5])
     }
 
     @Test func aPushSlidesOneSceneInAndTheOtherOut() {
         let group = SceneGroup(size: Size(width: 1000, height: 500)) {
-            scene(4)
-            scene(6).transition(.push(from: .trailing), over: 1, .linear)
+            scene(.seconds(4))
+            scene(.seconds(6)).transition(.push(from: .trailing), over: .seconds(1), .linear)
         }
         // Halfway, the scene going out is half off to the left, the one coming in half on from the right.
-        let centers = boxes(group.scene, at: 3.5).map(\.center)
+        let centers = boxes(group.scene, at: .milliseconds(3500)).map(\.center)
         #expect(
             centers == [Point(x: 0, y: 250), Point(x: -400, y: 100), Point(x: 1000, y: 250), Point(x: 600, y: 100)])
     }
 
     @Test func anElementBiggerThanItsSceneDoesntMoveTheScenesPoints() {
         let group = SceneGroup(size: Size(width: 1000, height: 500)) {
-            Scene(size: Size(width: 1000, height: 500), length: 1) {
+            Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
                 Box(size: Size(width: 3000, height: 3000))
                 Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100))
             }
         }
-        #expect(boxes(group.scene, at: 0.5).last?.center == Point(x: 100, y: 100))
+        #expect(boxes(group.scene, at: .milliseconds(500)).last?.center == Point(x: 100, y: 100))
     }
 
     @Test func aRemovalGoesToTheLookItsTransitionWouldComeInFrom() {
@@ -1176,11 +1211,13 @@ struct SceneGroupTests {
 
     @Test func aSceneKeepsItsOwnPointsAndASmallerOneSitsInTheMiddle() {
         let group = SceneGroup(size: Size(width: 1000, height: 500)) {
-            scene(1)
-            scene(1, size: Size(width: 100, height: 100), at: Point(x: 0, y: 0))
+            scene(.seconds(1))
+            scene(.seconds(1), size: Size(width: 100, height: 100), at: Point(x: 0, y: 0))
         }
-        #expect(boxes(group.scene, at: 0.5).map(\.center) == [Point(x: 500, y: 250), Point(x: 100, y: 100)])
-        #expect(boxes(group.scene, at: 1.5).map(\.center) == [Point(x: 500, y: 250), Point(x: 450, y: 200)])
+        #expect(
+            boxes(group.scene, at: .milliseconds(500)).map(\.center) == [Point(x: 500, y: 250), Point(x: 100, y: 100)])
+        #expect(
+            boxes(group.scene, at: .milliseconds(1500)).map(\.center) == [Point(x: 500, y: 250), Point(x: 450, y: 200)])
     }
 }
 
@@ -1212,5 +1249,46 @@ struct SeedTests {
         // SplitMix64's published first output for seed 0, so the numbers are the algorithm's, not merely repeatable.
         var random = Seed(0).generator
         #expect(random.next() == 0xE220_A839_7B1D_CDAF)
+    }
+}
+
+@Suite struct ExactTimeTests {
+    @Test func timesAddUpExactly() {
+        // A tenth and two tenths are three tenths, and that's frame 18 of 60 a second: none a hair apart.
+        let sum = Moment.start + .milliseconds(100) + .milliseconds(200)
+        #expect(sum == .milliseconds(300))
+        #expect(sum == .seconds(0.3))
+        #expect(sum == Moment.seconds(0.1) + .seconds(0.2))
+        #expect(FrameRate.fps60.index(at: sum) == 18)
+    }
+
+    @Test func aFramesOwnMomentIsInThatFrame() {
+        for rate in [FrameRate.fps24, .fps30, .fps60, .fps120] {
+            let scene = Scene(rate: rate, length: .seconds(60)) {}
+            #expect(scene.frames.allSatisfy { scene.frame(at: rate.moment(of: $0)) == $0 })
+        }
+    }
+
+    @Test func aMomentWrittenInSecondsFallsInItsFrame() {
+        // The `Double` nearest 2.8 is a hair short of it: taken as it is, it would be in frame 167.
+        #expect(FrameRate.fps60.index(at: .seconds(2.8)) == 168)
+    }
+
+    @Test func aMoveEndsExactlyWhenItsTimeIsUp() {
+        // Held for three tenths, then a jump: the frame at three tenths has jumped, the one before hasn't.
+        let track = Track(0.0).hold(for: .milliseconds(300)).move(to: 1, over: .zero, .linear)
+        #expect(track.value(at: FrameRate.fps60.moment(of: Scene(length: .seconds(1)) {}.frames[18])) == 1)
+        #expect(track.value(at: FrameRate.fps60.moment(of: Scene(length: .seconds(1)) {}.frames[17])) == 0)
+    }
+
+    @Test func beforeTheStartIsAMoment() {
+        let before = Moment.start - .seconds(1)
+        #expect(before < .start && before.sinceStart == .seconds(-1))
+        // A track holds what it starts with there, and a moment's frame is the first.
+        #expect(Track(2.0).linear(to: 4, over: .seconds(1)).value(at: before) == 2)
+        #expect(Scene(length: .seconds(1)) {}.frame(at: before).index == 0)
+        // A gap between moments can be negative; a length can't.
+        #expect(Length(before.since(.start)) == nil && Length(Moment.start.since(before)) == .seconds(1))
+        #expect(Length.seconds(1) - .seconds(3) == .zero)
     }
 }
