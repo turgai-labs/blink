@@ -63,9 +63,11 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Box` is a rounded
   rectangle, filled or outlined, with an optional glow. `Stack` lines elements up side by side, one under another, or
   layered on top of each other, moving as one. `Path` draws SVG path data, as icon sets ship it, filled or stroked and
-  drawn on with `.trim`. `Image` draws a PNG, JPEG, WebP or AVIF `ImageAsset`, fitted into its size or filling it. `Video` plays an MP4 or QuickTime `VideoAsset` the same way, from when its layer's time starts:
-  `.currentTime` is a track of which moment of the clip shows (freezes, ramps, playing backwards),
-  `.playbackRate` and `.loop` its common cases, and its sound, `.volume` and `.muted`, mixed into the video. `Camera` holds what it
+  drawn on with `.trim`. `Image` draws a PNG, JPEG, WebP or AVIF `ImageAsset`, fitted into its size or filling it. `Video` plays an MP4 or QuickTime `VideoAsset` the same way, and `Audio` an M4A, WAV or MP3 `AudioAsset`, which
+  has no picture and takes no room. Neither has a playback of its own: each plays its file at its own moment, the
+  time every element has, with its sound, `.volume` and `.muted`, mixed into the video. Any element's time can be
+  changed: `.playbackRate` runs it faster or slower, `.currentTime` is a track of which moment of it shows (freezes,
+  ramps, running backwards), and `.loop(every:)` starts it again, with everything given before on that time. `Camera` holds what it
   films, as Motion Canvas' camera does: how close it is, and the point it's on, which comes to its middle; both can
   move, and a camera can sit anywhere, even inside a mask. `Group` groups elements with no layout of its own and gives each of
   them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time. A part is a struct whose

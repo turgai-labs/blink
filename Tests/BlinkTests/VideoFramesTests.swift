@@ -32,7 +32,7 @@
             let inOrder = VideoFrames()
             var (different, read) = (0, 0)
             for seconds in course {
-                let moment = Video.Moment(clamping: seconds)
+                let moment = Moment(sinceStart: .seconds(seconds))
                 let together = try await inOrder.frame(of: clip, at: moment)
                 // A reader of its own for each: nothing before it to read on from.
                 let alone = try await VideoFrames().frame(of: clip, at: moment)

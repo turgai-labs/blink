@@ -36,7 +36,7 @@ extension VideoAsset {
             /// Where it is in the file.
             public let bytes: Range<Int>
             /// When it shows, in the clip's own time.
-            public let time: Video.Moment
+            public let time: Moment
             /// Whether it decodes on its own: any other needs every sample from the one before it that does.
             public let isSync: Bool
         }
@@ -61,7 +61,7 @@ extension VideoAsset {
 
         /// The place in `samples` of the one showing at a moment of the clip, to its nearest tick: the last to start
         /// at or before it. Before the first, the first; past the last, the last.
-        public func index(at moment: Video.Moment) -> Int {
+        public func index(at moment: Moment) -> Int {
             let moment = moment.nearestTick
             var (low, high) = (0, shown.count - 1)
             while low < high {
@@ -123,7 +123,7 @@ extension VideoAsset {
                     let ticks = clock + offsets[index] - start
                     samples.append(
                         Sample(
-                            bytes: range, time: Video.Moment(clamping: Double(ticks) / Double(timescale)),
+                            bytes: range, time: Moment(sinceStart: .seconds(max(0, ticks)) / timescale),
                             isSync: sync?.contains(index + 1) ?? true))
                     clock += decoded[index]
                 }

@@ -20,7 +20,7 @@ final class DecodedVideo {
     private var (start, next) = (0, 0)
     /// The latest moment the decoder has given a frame for since it started: frames come in the order they show,
     /// so one before it that isn't kept was let go.
-    private var decodedThrough: Video.Moment?
+    private var decodedThrough: Moment?
     /// Whether the decoder was told the samples have ended, after which it starts again from a sample that decodes
     /// on its own.
     private var ended = false
@@ -64,7 +64,7 @@ final class DecodedVideo {
 
     /// The frame showing at a moment of the clip, and whether it's that moment's own or, while that one decodes,
     /// the nearest there is. None before the file is here.
-    func frame(at moment: Video.Moment) throws(JSException) -> (frame: VideoFrame, isExact: Bool)? {
+    func frame(at moment: Moment) throws(JSException) -> (frame: VideoFrame, isExact: Bool)? {
         guard let file else { return nil }
         let samples = file.picture.samples
         let index = file.picture.index(at: moment)

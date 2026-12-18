@@ -454,21 +454,33 @@ struct VideoTests {
     }
 
     @Test func aClipPlaysFromItsStartAtItsOwnSpeedAndHoldsItsLastFrame() throws {
-        let video = Video(try #require(try Self.clip()))
-        #expect(video.moment(at: .seconds(2)).seconds == 2)
-        #expect(abs(video.moment(at: .seconds(9)).seconds - 6) < 0.05)
+        let clip = try #require(try Self.clip())
+        #expect(try Self.showing(at: .seconds(2)) { Video(clip) } == .seconds(2))
+        #expect(try Self.showing(at: .seconds(9)) { Video(clip) } == .start + clip.length)
+        // Before its time starts, in a time that runs back to before it, its first frame.
+        let back = Track(Moment.start).linear(to: .start - .seconds(1), over: .seconds(1))
+        #expect(try Self.showing(at: .seconds(1)) { Video(clip).currentTime(back) } == .start)
+    }
+
+    /// The moment of its clip a video in a scene shows at a moment of the scene.
+    static func showing(at moment: Moment, @ElementBuilder _ elements: () -> Elements) throws -> Moment {
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(12), elements)
+        let items = Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
+        return try #require(items.compactMap { if case .video(let video) = $0 { video.moment } else { nil } }.first)
     }
 
     @Test func aClipCanPlayFasterAndRoundAndRound() throws {
-        let video = Video(try #require(try Self.clip())).playbackRate(2).loop()
-        // Twice as fast, 4 s in is 8 s of a 6 s clip: 2 s into it the second time round.
-        #expect(abs(video.moment(at: .seconds(4)).seconds - 2) < 0.05)
+        let clip = try #require(try Self.clip())
+        // Starting again each time it ends, then twice as fast: 4 s in is 8 s of a 6 s clip, 2 s into it the
+        // second time round.
+        let shows = try Self.showing(at: .seconds(4)) { Video(clip).loop(every: clip.length).playbackRate(2) }
+        #expect(shows == Moment(sinceStart: .seconds(8) - clip.length.duration))
     }
 
     @Test func aTrackCanFreezeAClip() throws {
-        let video = Video(try #require(try Self.clip())).currentTime(
-            Track(0).linear(to: 2, over: .seconds(2)).hold(for: .seconds(1)))
-        #expect(video.moment(at: .milliseconds(2500)).seconds == 2)
+        let clip = try #require(try Self.clip())
+        let course = Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(1))
+        #expect(try Self.showing(at: .milliseconds(2500)) { Video(clip).currentTime(course) } == .seconds(2))
     }
 
     @Test func aVideosSoundFollowsTheRunItsIn() throws {
@@ -657,12 +669,12 @@ struct StretchesTests {
         let clip = try #require(try VideoTests.clip())
         // Plays, holds a second, runs back, plays on at twice the speed.
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) {
-            Video(clip)
+            // Its volume is on its own time, the clip's: it fades from 3 s of the clip to 5, the scene's last second.
+            Video(clip).volume(Track(1).hold(for: .seconds(3)).linear(to: 0, over: .seconds(2)))
                 .currentTime(
-                    Track(0).linear(to: 2, over: .seconds(2)).hold(for: .seconds(1)).linear(to: 1, over: .seconds(1))
-                        .linear(to: 5, over: .seconds(2))
+                    Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(1))
+                        .linear(to: .seconds(1), over: .seconds(1)).linear(to: .seconds(5), over: .seconds(2))
                 )
-                .volume(Track(1).hold(for: .seconds(5)).linear(to: 0, over: .seconds(1)))
         }
         let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
         let stretches = sound.stretches(in: scene)
@@ -699,14 +711,16 @@ struct VideoSamplesTests {
     @Test func aMomentFindsTheSampleShowingAndWhereDecodingStarts() throws {
         let picture = try Self.picture()
         // The frame showing a little after 2/60 is the third stored.
-        #expect(picture.index(at: Video.Moment(clamping: 2.5 / 60)) == 2)
+        #expect(picture.index(at: Moment(sinceStart: .seconds(2.5 / 60))) == 2)
         #expect(picture.index(at: .start) == 0)
         // A hair short of the frame at 23/60, as sixtieths added up are, is that frame.
-        let short = stride(from: 0.0, to: 0.39, by: .seconds(1) / .seconds(60)).map { $0 }[23]
+        let short = stride(from: 0.0, to: 0.39, by: 1.0 / 60).map { $0 }[23]
         #expect(
             short < 23.0 / 60
-                && picture.samples[picture.index(at: Video.Moment(clamping: short))].time.seconds == 23.0 / 60)
-        let last = picture.index(at: 100)
+                && picture.samples[picture.index(at: Moment(sinceStart: .seconds(short)))].time
+                    == Moment(sinceStart: .seconds(23) / 60)
+        )
+        let last = picture.index(at: .seconds(100))
         #expect(picture.samples.allSatisfy { $0.time <= picture.samples[last].time })
         let start = picture.syncIndex(for: last)
         #expect(picture.samples[start].isSync && !picture.samples[(start + 1)...last].contains { $0.isSync })

@@ -76,9 +76,7 @@ extension Composition {
         case .video(let video) where video.asset.hasSound && !video.isMuted:
             tree.sounds.append(
                 Composition.Sound(identity: identity, file: .video(video.asset)) { scene, inputs in
-                    timing.shown(scene, inputs).map {
-                        (.seconds(video.moment(at: $0, inputs).seconds), video.volume.value(at: $0, inputs))
-                    }
+                    timing.shown(scene, inputs).flatMap { video.playing(at: $0, inputs) }
                 })
         default: break
         }

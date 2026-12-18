@@ -12,7 +12,7 @@
         private(set) var shown: [Identity: CGImage]
         @ObservationIgnored private let decoder = VideoFrames()
         /// The moment each video was last asked for, and whether one of its frames is being decoded.
-        @ObservationIgnored private var wanted: [Identity: Video.Moment] = [:]
+        @ObservationIgnored private var wanted: [Identity: Moment] = [:]
         @ObservationIgnored private var decoding: Set<Identity> = []
         @ObservationIgnored private let log = Logger(subsystem: "Blink", category: "video")
 

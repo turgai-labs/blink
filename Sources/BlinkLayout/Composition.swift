@@ -418,7 +418,7 @@ public struct Picture {
     public struct Video {
         public let identity: Identity
         public let asset: VideoAsset
-        public let moment: Blink.Video.Moment
+        public let moment: Moment
         public let center: Point
         public let size: Size
         public let rotation: Angle
@@ -642,7 +642,7 @@ public struct Picture {
                     .video(
                         Video(
                             identity: layer.identity, asset: video.video.asset,
-                            moment: video.video.moment(at: moment, inputs),
+                            moment: video.video.showing(at: moment),
                             center: inner.point(
                                 Point(
                                     x: video.origin.x + video.size.width.points / 2,

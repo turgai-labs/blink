@@ -13,17 +13,18 @@
     /// for a while is decoded once. Used in the isolation of whoever asks.
     public final class VideoFrames {
         private var assets: [VideoAsset: AVURLAsset] = [:]
-        private var last: [VideoAsset: (moment: Video.Moment, image: CGImage)] = [:]
+        private var last: [VideoAsset: (moment: Moment, image: CGImage)] = [:]
         /// Each clip being read in order, from where it was last looked for.
         private var readings: [VideoAsset: Reading] = [:]
 
         public init() {}
 
         /// The frame of a clip showing at a moment of it.
-        public func frame(of asset: VideoAsset, at moment: Video.Moment) async throws -> CGImage {
+        public func frame(of asset: VideoAsset, at moment: Moment) async throws -> CGImage {
             if let last = last[asset], last.moment == moment { return last.image }
             // A clip's end is the moment after its last frame: at or past it, the last frame shows.
-            let seconds = min(moment.nearestTick.seconds, max(0, asset.length.seconds - 0.001))
+            // In seconds as its tick's own, not through the moment: an attosecond below is the frame before.
+            let seconds = min(Double(moment.tick) / 6000, max(0, asset.length.seconds - 0.001))
             if let image = try readings[asset]?.frame(at: seconds) {
                 last[asset] = (moment, image)
                 return image

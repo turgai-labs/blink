@@ -88,44 +88,16 @@ public struct Volume: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerL
 }
 
 /// A video playing, as Motion Canvas' and Remotion's `Video` play one: drawn as an `Image` is, at a point a pixel or
-/// fitted into a size of its own, and played from its start, at its own speed, from when its layer's time starts, so a
-/// `Run` places it in the scene. Which moment of the clip shows is a value like any other, as AVFoundation's and HTML's
-/// `currentTime`: a track over the layer's time can freeze it, ramp it or play it backwards, as After Effects' time
-/// remapping does. Past its end, it holds its last frame. Its sound, if it has one, plays with it, at its volume.
+/// fitted into a size of its own. Like an `Audio`, it has no playback of its own: the frame of its clip that shows is
+/// the one at its own moment, the time every element has. When it starts, how fast it runs, whether it's held, run
+/// back or started again are what `Run`, `playbackRate`, `currentTime` and `loop` say, as for anything. Before its
+/// clip's start it shows the first frame, and past its end the last. Its sound, if it has one, plays with it, at its
+/// volume, and is silent outside the clip.
 public struct Video: Element {
-    /// A moment of a clip, from its start: the clip's own time, which a scene's moments aren't.
-    public struct Moment: Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
-        public let seconds: Double
-
-        /// A moment of a clip, with a time before its start brought to its start.
-        public init(clamping seconds: Double) { self.seconds = seconds.isFinite ? max(0, seconds) : 0 }
-        public init(floatLiteral seconds: Double) {
-            precondition(seconds.isFinite && seconds >= 0, "a moment of a clip is at or after its start")
-            self.seconds = seconds
-        }
-        public init(integerLiteral seconds: Int) { self.init(floatLiteral: Double(seconds)) }
-
-        public static var start: Self { 0 }
-        public static func < (a: Moment, b: Moment) -> Bool { a.seconds < b.seconds }
-
-        /// The moment to the nearest six-thousandth of a second, as AVFoundation takes a time it's asked for: a
-        /// moment a track's arithmetic leaves a hair short of a frame is that frame's, in every output.
-        public var nearestTick: Moment { Moment(clamping: (seconds * 6000).rounded() / 6000) }
-    }
-
-    /// Which moment of the clip shows as the layer's time runs.
-    public enum Playback {
-        /// From its start, so fast, round and round or holding its last frame.
-        case playing(rate: Double, loops: Bool)
-        /// Wherever a course over the layer's time says.
-        case currentTime(Animated<Moment>)
-    }
-
     public let asset: VideoAsset
     /// The size it takes in layout.
     public private(set) var size: Size
     public private(set) var contentMode: ContentMode = .fit
-    public private(set) var playback: Playback = .playing(rate: 1, loops: false)
     public private(set) var volume: Animated<Volume> = .constant(.full)
     public private(set) var isMuted = false
 
@@ -143,23 +115,6 @@ public struct Video: Element {
     public func size(_ size: Size, contentMode: ContentMode = .fit) -> Video {
         changed { ($0.size, $0.contentMode) = (size, contentMode) }
     }
-    /// The moment of the clip that shows, over the layer's time: a track holds, ramps or reverses it.
-    public func currentTime(_ time: Animated<Moment>) -> Video { changed { $0.playback = .currentTime(time) } }
-    public func currentTime(_ time: some AnimatedConvertible<Moment>) -> Video { currentTime(time.animated) }
-    /// Played this many times as fast: 2 is twice as fast, 0.5 half.
-    public func playbackRate(_ rate: Double) -> Video {
-        changed {
-            let loops = if case .playing(_, let loops) = $0.playback { loops } else { false }
-            $0.playback = .playing(rate: rate.isFinite ? max(0, rate) : 1, loops: loops)
-        }
-    }
-    /// Round and round, from its start again after its end.
-    public func loop() -> Video {
-        changed {
-            let rate: Double = if case .playing(let rate, _) = $0.playback { rate } else { 1 }
-            $0.playback = .playing(rate: rate, loops: true)
-        }
-    }
     public func volume(_ volume: Animated<Volume>) -> Video { changed { $0.volume = volume } }
     public func volume(_ volume: some AnimatedConvertible<Volume>) -> Video { self.volume(volume.animated) }
     /// Without its sound.
@@ -168,17 +123,13 @@ public struct Video: Element {
     /// Where its picture is drawn in its frame: the size it takes, fitted or filled, in the middle.
     public var drawn: (origin: Point, size: Size) { contentMode.place(asset.pixels, in: size) }
 
-    /// The moment of the clip showing at a moment of its layer's: never before its start or past its end.
-    public func moment(at moment: Blink.Moment, _ inputs: Inputs = .none) -> Moment {
-        let length = asset.length.seconds
-        switch playback {
-        case .playing(let rate, let loops):
-            let played = rate * moment.seconds
-            return Moment(
-                clamping: loops && length > 0 ? played.truncatingRemainder(dividingBy: length) : min(played, length))
-        case .currentTime(let time):
-            return Moment(clamping: min(time.value(at: moment, inputs).seconds, length))
-        }
+    /// The moment of the clip whose frame shows at a moment of its own: never before its start or past its end.
+    public func showing(at moment: Moment) -> Moment { min(max(moment, .start), .start + asset.length) }
+
+    /// The moment of its clip that sounds at a moment of its own, and how loud; nothing outside the clip.
+    public func playing(at moment: Moment, _ inputs: Inputs = .none) -> (moment: Moment, volume: Volume)? {
+        guard moment >= .start, moment < .start + asset.length else { return nil }
+        return (moment, volume.value(at: moment, inputs))
     }
 
     private func changed(_ change: (inout Video) -> Void) -> Video {
@@ -194,11 +145,17 @@ extension Volume: Interpolatable {
     }
 }
 
-extension Video.Moment: Interpolatable {
-    public static func interpolate(_ from: Video.Moment, _ to: Video.Moment, _ progress: Double) -> Video.Moment {
-        Video.Moment(clamping: .interpolate(from.seconds, to.seconds, progress))
-    }
-}
-
 extension Volume: AnimatedConvertible { public var animated: Animated<Volume> { .constant(self) } }
-extension Video.Moment: AnimatedConvertible { public var animated: Animated<Video.Moment> { .constant(self) } }
+
+extension Moment {
+    /// How many six-thousandths of a second it is, to the nearest: what a clip's frames are found by. A scene's
+    /// frames are kept to the attosecond below, so one played at a rate can come an attosecond short of the clip's
+    /// frame it's meant for.
+    public var tick: Int {
+        let second = Duration.seconds(1).attoseconds
+        return Int((sinceStart.attoseconds * 6000 + (sinceStart >= .zero ? second / 2 : -(second / 2))) / second)
+    }
+
+    /// The nearest six-thousandth of a second.
+    public var nearestTick: Moment { Moment(sinceStart: .seconds(tick) / 6000) }
+}
