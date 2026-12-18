@@ -59,9 +59,10 @@ extension VideoAsset {
             shown = samples.indices.sorted { (samples[$0].time, $0) < (samples[$1].time, $1) }
         }
 
-        /// The place in `samples` of the one showing at a moment of the clip: the last to start at or before it.
-        /// Before the first, the first; past the last, the last.
+        /// The place in `samples` of the one showing at a moment of the clip, to its nearest tick: the last to start
+        /// at or before it. Before the first, the first; past the last, the last.
         public func index(at moment: Video.Moment) -> Int {
+            let moment = moment.nearestTick
             var (low, high) = (0, shown.count - 1)
             while low < high {
                 let middle = (low + high + 1) / 2

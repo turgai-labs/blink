@@ -121,6 +121,10 @@ public struct Video: Element {
 
         public static var start: Self { 0 }
         public static func < (a: Moment, b: Moment) -> Bool { a.seconds < b.seconds }
+
+        /// The moment to the nearest six-thousandth of a second, as AVFoundation takes a time it's asked for: a
+        /// moment a track's arithmetic leaves a hair short of a frame is that frame's, in every output.
+        public var nearestTick: Moment { Moment(clamping: (seconds * 6000).rounded() / 6000) }
     }
 
     /// Which moment of the clip shows as the layer's time runs.

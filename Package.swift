@@ -39,7 +39,7 @@ let package = Package(
         .target(
             name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation"],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
-        .testTarget(name: "BlinkTests", dependencies: ["Blink", "BlinkLayout"]),
+        .testTarget(name: "BlinkTests", dependencies: ["Blink", "BlinkLayout", "BlinkAVFoundation"]),
     ]
 )
 
