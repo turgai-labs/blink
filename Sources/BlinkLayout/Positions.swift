@@ -29,6 +29,26 @@ public struct Timing {
     func following(_ scene: Moment) -> Moment { shift.map { max(scene, $0) } ?? scene }
 }
 
+/// How loud the sound in a layer is, read at a moment of the scene's: every volume given to it and to what holds it,
+/// each over the time of the layer it was given to, all together. Read going down, as a layer's time is.
+struct Loudness {
+    let isMuted: Bool
+    let volume: (_ scene: Moment, Inputs) -> Volume
+
+    /// As recorded.
+    static var full: Loudness { Loudness(isMuted: false, volume: { _, _ in .full }) }
+
+    /// The loudness of what's held by what has this one, given volumes of its own over its own time.
+    func given(_ volumes: [Animated<Volume>], muted: Bool, on timing: Timing) -> Loudness {
+        guard muted || !volumes.isEmpty else { return self }
+        return Loudness(isMuted: isMuted || muted) { [volume] scene, inputs in
+            let own = timing.own(scene)
+            return Volume(
+                clamping: volumes.reduce(volume(scene, inputs).value) { $0 * $1.value(at: own, inputs).value })
+        }
+    }
+}
+
 /// The layers of a scene as Core Animation keeps its own: a tree, each layer knowing its parent. Positions are worked
 /// out here once every layer is placed, since an element can be placed where one made after it is. A point in the scene
 /// or another element's place is converted through the layers between, as Core Animation's `convert(_:from:)` does.

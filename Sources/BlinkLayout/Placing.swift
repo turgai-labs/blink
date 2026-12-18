@@ -4,7 +4,7 @@ extension Composition {
     /// Nodes stacked in a space, each offered all of it, placed by an alignment: in its middle unless said.
     static func stacked(
         _ nodes: [Node], in room: Size, alignment: Anchor = .center, under prefix: Identity, in parent: Identity?,
-        timing: Timing, font: Font, _ measure: Measure, _ tree: inout LayerTree
+        timing: Timing, loudness: Loudness, font: Font, _ measure: Measure, _ tree: inout LayerTree
     ) -> [Layer] {
         nodes.enumerated().map { place, node in
             let frame = frame(node, offered: room, font: font, measure)
@@ -15,6 +15,7 @@ extension Composition {
                 size: frame)
             return layer(
                 node, prefix.appending(node.step(at: place)), slot: slot, room: room, in: parent, timing: timing,
+                loudness: loudness,
                 font: font, measure, &tree)
         }
     }
@@ -23,7 +24,8 @@ extension Composition {
     /// under another, lined up across it by its alignment, each offered no room.
     static func stack(
         _ nodes: [Node], _ direction: Stack.Direction, spacing: Distance, in size: Size, under prefix: Identity,
-        in parent: Identity?, timing: Timing, font: Font, _ measure: Measure, _ tree: inout LayerTree
+        in parent: Identity?, timing: Timing, loudness: Loudness, font: Font, _ measure: Measure,
+        _ tree: inout LayerTree
     ) -> [Layer] {
         // Each node's place on a line: its top left corner, given its frame and how far along the line it starts.
         let corner: (Size, Double) -> Point
@@ -33,7 +35,8 @@ extension Composition {
         case .layered(let alignment):
             // In depth there's no room to lay out: they stack as anything in a space of its own does.
             return stacked(
-                nodes, in: size, alignment: alignment, under: prefix, in: parent, timing: timing, font: font,
+                nodes, in: size, alignment: alignment, under: prefix, in: parent, timing: timing, loudness: loudness,
+                font: font,
                 measure, &tree)
         case .horizontal(let alignment):
             corner = { frame, along in Point(x: along, y: alignment.share * (size.height.points - frame.height.points))
@@ -50,7 +53,7 @@ extension Composition {
             defer { if node.takesRoom { along += length(frame) + spacing.points } }
             return layer(
                 node, prefix.appending(node.step(at: place)), slot: Rect(origin: corner(frame, along), size: frame),
-                room: .zero, in: parent, timing: timing, font: font, measure, &tree)
+                room: .zero, in: parent, timing: timing, loudness: loudness, font: font, measure, &tree)
         }
     }
 
@@ -58,6 +61,7 @@ extension Composition {
     /// Padding and a background make it a group: the background, then what it is, inside its padding.
     static func layer(
         _ node: Node, _ identity: Identity, slot: Rect, room: Size, in parent: Identity?, timing holder: Timing,
+        loudness holding: Loudness,
         font around: Font, _ measure: Measure, _ tree: inout LayerTree
     ) -> Layer {
         let font = node.font(around: around)
@@ -66,17 +70,23 @@ extension Composition {
         let windows: [Run.Window] =
             if case .run(let window, _) = node.content { [window] + node.windows } else { node.windows }
         let timing = windows.reversed().reduce(holder) { $0.inside($1) }
+        // How loud what sounds in it is: as loud as what holds it, and its own volumes over its own time.
+        let loudness = holding.given(node.volumes, muted: node.isMuted, on: timing)
         // What sounds here is one of the scene's sounds, on this time.
         switch node.content {
-        case .audio(let audio) where !audio.isMuted:
+        case .audio(let audio) where !loudness.isMuted:
             tree.sounds.append(
                 Composition.Sound(identity: identity, file: .audio(audio.asset)) { scene, inputs in
-                    timing.shown(scene, inputs).flatMap { audio.playing(at: $0, inputs) }
+                    timing.shown(scene, inputs).flatMap { audio.sounding(at: $0) }.map {
+                        ($0, loudness.volume(scene, inputs))
+                    }
                 })
-        case .video(let video) where video.asset.hasSound && !video.isMuted:
+        case .video(let video) where video.asset.hasSound && !loudness.isMuted:
             tree.sounds.append(
                 Composition.Sound(identity: identity, file: .video(video.asset)) { scene, inputs in
-                    timing.shown(scene, inputs).flatMap { video.playing(at: $0, inputs) }
+                    timing.shown(scene, inputs).flatMap { video.sounding(at: $0) }.map {
+                        ($0, loudness.volume(scene, inputs))
+                    }
                 })
         default: break
         }
@@ -102,7 +112,8 @@ extension Composition {
                 (
                     .group(
                         stacked(
-                            nodes, in: inner, under: identity, in: inside, timing: timing, font: font, measure,
+                            nodes, in: inner, under: identity, in: inside, timing: timing, loudness: loudness,
+                            font: font, measure,
                             &tree)),
                     .constant(inner)
                 )
@@ -110,7 +121,8 @@ extension Composition {
                 (
                     .group(
                         stacked(
-                            nodes, in: start, under: identity, in: inside, timing: timing, font: font, measure,
+                            nodes, in: start, under: identity, in: inside, timing: timing, loudness: loudness,
+                            font: font, measure,
                             &tree)),
                     .constant(start)
                 )
@@ -119,7 +131,8 @@ extension Composition {
                 (
                     .group(
                         stacked(
-                            nodes, in: start, under: identity, in: inside, timing: timing, font: font, measure,
+                            nodes, in: start, under: identity, in: inside, timing: timing, loudness: loudness,
+                            font: font, measure,
                             &tree)),
                     .constant(start)
                 )
@@ -128,6 +141,7 @@ extension Composition {
                     .group(
                         stacked(
                             nodes, in: start, alignment: alignment, under: identity, in: inside, timing: timing,
+                            loudness: loudness,
                             font: font, measure, &tree)),
                     .constant(start)
                 )
@@ -136,7 +150,7 @@ extension Composition {
                     .group(
                         stack(
                             nodes, direction, spacing: spacing, in: start, under: identity, in: inside,
-                            timing: timing, font: font, measure, &tree)),
+                            timing: timing, loudness: loudness, font: font, measure, &tree)),
                     .constant(start)
                 )
             }
@@ -193,7 +207,7 @@ extension Composition {
                     layers,
                     mask: stacked(
                         mask, in: frame.value(at: .start, .none), under: identity.appending(.mask), in: identity,
-                        timing: timing, font: font, measure, &tree))
+                        timing: timing, loudness: loudness, font: font, measure, &tree))
             case .none: .group(layers)
             }
         return Layer(

@@ -16,19 +16,14 @@
         private var last: [VideoAsset: (moment: Moment, image: CGImage)] = [:]
         /// Each clip being read in order, from where it was last looked for.
         private var readings: [VideoAsset: Reading] = [:]
+        /// How many units to a second each clip's picture counts its time in.
+        private var timescales: [VideoAsset: Int] = [:]
 
         public init() {}
 
         /// The frame of a clip showing at a moment of it.
         public func frame(of asset: VideoAsset, at moment: Moment) async throws -> CGImage {
             if let last = last[asset], last.moment == moment { return last.image }
-            // A clip's end is the moment after its last frame: at or past it, the last frame shows.
-            // In seconds as its tick's own, not through the moment: an attosecond below is the frame before.
-            let seconds = min(Double(moment.tick) / 6000, max(0, asset.length.seconds - 0.001))
-            if let image = try readings[asset]?.frame(at: seconds) {
-                last[asset] = (moment, image)
-                return image
-            }
             let clip =
                 try assets[asset]
                 ?? {
@@ -36,16 +31,38 @@
                     assets[asset] = made
                     return made
                 }()
+            // The moment in the clip's own units, as its frames' times are: a frame's own moment is exactly its time.
+            // A clip's end is the moment after its last frame: at or past it, the last frame shows.
+            let perSecond = try await timescale(of: asset, clip)
+            let end = (Moment.start + asset.length).units(perSecond: perSecond)
+            let units = max(0, min(moment.units(perSecond: perSecond), end - 1))
+            let time = CMTime(value: CMTimeValue(units), timescale: CMTimeScale(perSecond))
+            if let image = try readings[asset]?.frame(at: time.seconds) {
+                last[asset] = (moment, image)
+                return image
+            }
             // A generator for this frame alone: AVFoundation decodes off this isolation, so nothing kept is handed over.
             let generator = AVAssetImageGenerator(asset: clip)
             generator.appliesPreferredTrackTransform = true
             (generator.requestedTimeToleranceBefore, generator.requestedTimeToleranceAfter) = (.zero, .zero)
-            let image = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 6000)).image
+            let image = try await generator.image(at: time).image
             // Going forward, the frames after this one are read in order from here.
             let forward = last[asset].map { moment > $0.moment } ?? true
             last[asset] = (moment, image)
-            readings[asset] = forward ? await Reading.started(clip, at: seconds, named: asset.name) : nil
+            readings[asset] = forward ? await Reading.started(clip, at: time.seconds, named: asset.name) : nil
             return image
+        }
+
+        /// How many units to a second a clip's picture counts its time in.
+        private func timescale(of asset: VideoAsset, _ clip: AVURLAsset) async throws -> Int {
+            if let known = timescales[asset] { return known }
+            // A video always has a picture track: its asset is only made when it does.
+            guard let track = try await clip.loadTracks(withMediaType: .video).first else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            let found = max(1, Int(try await track.load(.naturalTimeScale)))
+            timescales[asset] = found
+            return found
         }
     }
 

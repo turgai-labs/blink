@@ -669,12 +669,13 @@ struct StretchesTests {
         let clip = try #require(try VideoTests.clip())
         // Plays, holds a second, runs back, plays on at twice the speed.
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) {
-            // Its volume is on its own time, the clip's: it fades from 3 s of the clip to 5, the scene's last second.
-            Video(clip).volume(Track(1).hold(for: .seconds(3)).linear(to: 0, over: .seconds(2)))
+            // Its volume is given after its time, so it's on the scene's: it fades over the scene's last second.
+            Video(clip)
                 .currentTime(
                     Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(1))
                         .linear(to: .seconds(1), over: .seconds(1)).linear(to: .seconds(5), over: .seconds(2))
                 )
+                .volume(Track(1).hold(for: .seconds(5)).linear(to: 0, over: .seconds(1)))
         }
         let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
         let stretches = sound.stretches(in: scene)
@@ -1407,6 +1408,27 @@ struct SeedTests {
         #expect(Composition(muted, measure: CompositionTests.measure).sounds.isEmpty)
     }
 
+    @Test func aVolumeIsOnTheTimeItsGivenOnAndVolumesMultiply() throws {
+        let asset = try Self.asset()
+        let fade = Track(Volume.full).linear(to: .silent, over: .seconds(2))
+        func volume(at moment: Moment, @ElementBuilder _ elements: () -> Elements) throws -> Volume? {
+            let scene = Scene(length: .seconds(4), elements)
+            return try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
+                .playing(at: moment)?.volume
+        }
+        // Before a time of its own, on the sound's time: at half speed, a second of the scene is half a second of it.
+        #expect(try volume(at: .seconds(1)) { Audio(asset).volume(fade).playbackRate(0.5) } == Volume(clamping: 0.75))
+        // After, on the scene's.
+        #expect(try volume(at: .seconds(1)) { Audio(asset).playbackRate(0.5).volume(fade) } == Volume(clamping: 0.5))
+        // Both: as loud as the two together.
+        #expect(
+            try volume(at: .seconds(1)) { Audio(asset).volume(fade).playbackRate(0.5).volume(fade) }
+                == Volume(clamping: 0.375))
+        // Muted after a time of its own, it's still silent.
+        let muted = Scene(length: .seconds(2)) { Audio(asset).playbackRate(0.5).muted() }
+        #expect(Composition(muted, measure: CompositionTests.measure).sounds.isEmpty)
+    }
+
     @Test func aSoundDrawsNothingAndTakesNoRoom() throws {
         let asset = try Self.asset()
         func boxes(@ElementBuilder _ elements: () -> Elements) -> [Point] {
@@ -1419,6 +1441,7 @@ struct SeedTests {
         let with = boxes {
             Box(size: size)
             Audio(asset)
+            Audio(asset).playbackRate(2).volume(0.5)
             Box(size: size)
         }
         let without = boxes {
@@ -1428,5 +1451,33 @@ struct SeedTests {
         #expect(with == without && with.count == 2)
         let alone = Scene(length: .seconds(1)) { Audio(asset) }
         #expect(Composition(alone, measure: CompositionTests.measure).picture(at: .start).items.isEmpty)
+    }
+}
+
+/// A clip at 29.97 frames a second, as cameras and broadcast make them: its frames are 1001 thirty-thousandths of a
+/// second apart, which no fixed grid of a second's parts lands on.
+struct NTSCClipTests {
+    static func clip() throws -> VideoAsset {
+        let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "Clips/ntsc.mp4")
+        return try #require(VideoAsset(name: "ntsc", bytes: [UInt8](try Data(contentsOf: file))))
+    }
+    /// When a frame of it shows: exactly.
+    static func moment(ofFrame index: Int) -> Moment { Moment(sinceStart: .seconds(index * 1001) / 30000) }
+
+    @Test func eachFramesOwnMomentShowsThatFrame() throws {
+        guard case .file(let bytes) = try Self.clip().source else { throw CancellationError() }
+        let picture = try #require(VideoAsset.Samples(bytes))
+        #expect(picture.samples.count == 30)
+        for frame in 0..<30 {
+            let moment = Self.moment(ofFrame: frame)
+            #expect(picture.samples[picture.index(at: moment)].time == moment)
+            // An instant short of it, as a time worked out at a rate can be, is still it.
+            let short = moment.advanced(by: .zero - Duration(attoseconds: 1_000_000))
+            #expect(picture.samples[picture.index(at: short)].time == moment)
+            // Half a frame on, it's still showing.
+            let later = moment.advanced(by: .seconds(1001) / 60000)
+            #expect(picture.samples[picture.index(at: later)].time == moment)
+        }
     }
 }

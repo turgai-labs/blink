@@ -37,11 +37,15 @@ extension VideoAsset {
             public let bytes: Range<Int>
             /// When it shows, in the clip's own time.
             public let time: Moment
+            /// When it shows, in the clip's units: what it's found by.
+            let units: Int
             /// Whether it decodes on its own: any other needs every sample from the one before it that does.
             public let isSync: Bool
         }
 
         public let codec: Codec
+        /// How many units to a second the clip counts its time in.
+        public let timescale: Int
         /// How many pixels the frames are stored with, before the track turns or scales them.
         public let coded: (width: Int, height: Int)
         /// Every sample in the order a decoder takes them, which isn't always the order they show in. Never empty,
@@ -54,19 +58,19 @@ extension VideoAsset {
         /// do unless they're made of fragments, and its codec is one Blink unpacks.
         public init?(_ bytes: [UInt8]) {
             guard let read = Self.read(bytes), let first = read.samples.first, first.isSync else { return nil }
-            (codec, coded, samples) = (read.codec, read.coded, read.samples)
+            (codec, timescale, coded, samples) = (read.codec, read.timescale, read.coded, read.samples)
             let samples = read.samples
-            shown = samples.indices.sorted { (samples[$0].time, $0) < (samples[$1].time, $1) }
+            shown = samples.indices.sorted { (samples[$0].units, $0) < (samples[$1].units, $1) }
         }
 
-        /// The place in `samples` of the one showing at a moment of the clip, to its nearest tick: the last to start
-        /// at or before it. Before the first, the first; past the last, the last.
+        /// The place in `samples` of the one showing at a moment of the clip, to the nearest of the clip's units: the
+        /// last to start at or before it. Before the first, the first; past the last, the last.
         public func index(at moment: Moment) -> Int {
-            let moment = moment.nearestTick
+            let units = moment.units(perSecond: timescale)
             var (low, high) = (0, shown.count - 1)
             while low < high {
                 let middle = (low + high + 1) / 2
-                if samples[shown[middle]].time <= moment { low = middle } else { high = middle - 1 }
+                if samples[shown[middle]].units <= units { low = middle } else { high = middle - 1 }
             }
             return shown[low]
         }
@@ -78,7 +82,7 @@ extension VideoAsset {
         }
 
         private static func read(_ bytes: [UInt8])
-            -> (codec: Codec, coded: (width: Int, height: Int), samples: [Sample])?
+            -> (codec: Codec, timescale: Int, coded: (width: Int, height: Int), samples: [Sample])?
         {
             let top = Bytes.boxes(bytes, in: 0..<bytes.count)
             guard let moov = top.first(where: { $0.type == "moov" }) else { return nil }
@@ -124,10 +128,11 @@ extension VideoAsset {
                     samples.append(
                         Sample(
                             bytes: range, time: Moment(sinceStart: .seconds(max(0, ticks)) / timescale),
+                            units: max(0, ticks),
                             isSync: sync?.contains(index + 1) ?? true))
                     clock += decoded[index]
                 }
-                return (description.codec, description.coded, samples)
+                return (description.codec, timescale, description.coded, samples)
             }
             return nil
         }

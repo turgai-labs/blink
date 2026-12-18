@@ -27,13 +27,12 @@ public struct Sounding {
 
     public var scene: Scene {
         Scene(size: Size(width: 1280, height: 720), length: .milliseconds(7500), background: Color(sRGB: 0x09151e)) {
-            // Its volume is on the clip's own time: it fades over the clip's last half second.
             Video(clip).size(Size(width: 960, height: 540))
-                .volume(Track(1).hold(for: .milliseconds(5500)).linear(to: 0, over: .milliseconds(500)))
                 .currentTime(
                     Track(Moment.start).linear(to: .milliseconds(2500), over: .milliseconds(2500))
                         .hold(for: .seconds(1)).linear(to: .seconds(6), over: .milliseconds(3500))
                 )
+                .volume(Track(1).hold(for: .milliseconds(6500)).linear(to: 0, over: .milliseconds(500)))
                 .at(Point(x: 640, y: 360))
         }
     }

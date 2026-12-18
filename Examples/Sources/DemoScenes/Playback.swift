@@ -29,13 +29,12 @@
         package var scene: Blink.Scene {
             Blink.Scene(size: Size(width: 1920, height: 1080), length: .seconds(8), background: Self.ground) {
                 Stack(.vertical(alignment: .center), spacing: 36) {
-                    // Its volume is on the clip's own time: it fades over the clip's last half second.
                     Video(clip).size(Size(width: 1280, height: 720))
-                        .volume(Track(1).hold(for: .milliseconds(5500)).linear(to: 0, over: .milliseconds(500)))
                         .currentTime(
                             Track(Moment.start).linear(to: .milliseconds(2500), over: .milliseconds(2500))
                                 .hold(for: .seconds(1)).linear(to: .seconds(6), over: .milliseconds(3500))
                         )
+                        .volume(Track(1).hold(for: .milliseconds(6500)).linear(to: 0, over: .milliseconds(500)))
                         .mask { Box().radius(28) }
                     Text("Plays, holds a second, plays on").font(.custom(typeface, size: 34).weight(.medium))
                         .color(Self.muted)

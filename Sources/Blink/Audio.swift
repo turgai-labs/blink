@@ -59,31 +59,17 @@ public struct AudioAsset: Hashable {
 /// A sound playing in a scene. It has no picture and takes no room, and no playback of its own: it plays its file at
 /// its own moment, the time every element has. When it starts, how fast it runs and whether it starts again are what
 /// `Run`, `playbackRate`, `currentTime` and `loop` say, as for anything. Before its file's start and past its end,
-/// it's silent.
-public struct Audio: Element {
+/// it's silent. It's media: it has a volume and can be muted.
+public struct Audio: Media {
     public let asset: AudioAsset
-    public private(set) var volume: Animated<Volume> = .constant(.full)
-    public private(set) var isMuted = false
 
     public init(_ asset: AudioAsset) { self.asset = asset }
 
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.audio(self))] }
 
-    public func volume(_ volume: Animated<Volume>) -> Audio { changed { $0.volume = volume } }
-    public func volume(_ volume: some AnimatedConvertible<Volume>) -> Audio { self.volume(volume.animated) }
-    /// Its sound isn't played.
-    public func muted() -> Audio { changed { $0.isMuted = true } }
-
-    /// The moment of its file that sounds at a moment of its own, and how loud; nothing outside its file.
-    public func playing(at moment: Moment, _ inputs: Inputs = .none) -> (moment: Moment, volume: Volume)? {
-        guard moment >= .start, moment < .start + asset.length else { return nil }
-        return (moment, volume.value(at: moment, inputs))
-    }
-
-    private func changed(_ change: (inout Audio) -> Void) -> Audio {
-        var audio = self
-        change(&audio)
-        return audio
+    /// The moment of its file that sounds at a moment of its own; none outside its file.
+    public func sounding(at moment: Moment) -> Moment? {
+        moment >= .start && moment < .start + asset.length ? moment : nil
     }
 }

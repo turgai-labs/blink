@@ -41,5 +41,23 @@
             }
             #expect(read == course.count && different == 0)
         }
+
+        /// Each frame of a 29.97 clip at its own moment, read in order and found on its own, is that frame: what
+        /// shows half a frame later, and not what shows half a frame before.
+        @Test func aNTSCClipsFramesShowAtTheirOwnMoments() async throws {
+            let clip = try NTSCClipTests.clip()
+            let half = Duration.seconds(1001) / 60000
+            let inOrder = VideoFrames()
+            for frame in 1..<29 {
+                let moment = NTSCClipTests.moment(ofFrame: frame)
+                let exact = try await inOrder.frame(of: clip, at: moment)
+                let alone = try await VideoFrames().frame(of: clip, at: moment)
+                let within = try await VideoFrames().frame(of: clip, at: moment.advanced(by: half))
+                let before = try await VideoFrames().frame(of: clip, at: moment.advanced(by: .zero - half))
+                #expect(Self.bytes(exact) == Self.bytes(within), "frame \(frame) read in order")
+                #expect(Self.bytes(alone) == Self.bytes(within), "frame \(frame) found on its own")
+                #expect(Self.bytes(alone) != Self.bytes(before), "frame \(frame) isn't the one before")
+            }
+        }
     }
 #endif

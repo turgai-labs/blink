@@ -91,15 +91,13 @@ public struct Volume: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerL
 /// fitted into a size of its own. Like an `Audio`, it has no playback of its own: the frame of its clip that shows is
 /// the one at its own moment, the time every element has. When it starts, how fast it runs, whether it's held, run
 /// back or started again are what `Run`, `playbackRate`, `currentTime` and `loop` say, as for anything. Before its
-/// clip's start it shows the first frame, and past its end the last. Its sound, if it has one, plays with it, at its
-/// volume, and is silent outside the clip.
-public struct Video: Element {
+/// clip's start it shows the first frame, and past its end the last. Its sound, if it has one, plays with it, and is
+/// silent outside the clip. It's media: it has a volume and can be muted.
+public struct Video: Media {
     public let asset: VideoAsset
     /// The size it takes in layout.
     public private(set) var size: Size
     public private(set) var contentMode: ContentMode = .fit
-    public private(set) var volume: Animated<Volume> = .constant(.full)
-    public private(set) var isMuted = false
 
     public init(_ asset: VideoAsset) {
         self.asset = asset
@@ -115,10 +113,6 @@ public struct Video: Element {
     public func size(_ size: Size, contentMode: ContentMode = .fit) -> Video {
         changed { ($0.size, $0.contentMode) = (size, contentMode) }
     }
-    public func volume(_ volume: Animated<Volume>) -> Video { changed { $0.volume = volume } }
-    public func volume(_ volume: some AnimatedConvertible<Volume>) -> Video { self.volume(volume.animated) }
-    /// Without its sound.
-    public func muted() -> Video { changed { $0.isMuted = true } }
 
     /// Where its picture is drawn in its frame: the size it takes, fitted or filled, in the middle.
     public var drawn: (origin: Point, size: Size) { contentMode.place(asset.pixels, in: size) }
@@ -126,10 +120,9 @@ public struct Video: Element {
     /// The moment of the clip whose frame shows at a moment of its own: never before its start or past its end.
     public func showing(at moment: Moment) -> Moment { min(max(moment, .start), .start + asset.length) }
 
-    /// The moment of its clip that sounds at a moment of its own, and how loud; nothing outside the clip.
-    public func playing(at moment: Moment, _ inputs: Inputs = .none) -> (moment: Moment, volume: Volume)? {
-        guard moment >= .start, moment < .start + asset.length else { return nil }
-        return (moment, volume.value(at: moment, inputs))
+    /// The moment of its clip that sounds at a moment of its own; none outside the clip.
+    public func sounding(at moment: Moment) -> Moment? {
+        moment >= .start && moment < .start + asset.length ? moment : nil
     }
 
     private func changed(_ change: (inout Video) -> Void) -> Video {
@@ -148,14 +141,12 @@ extension Volume: Interpolatable {
 extension Volume: AnimatedConvertible { public var animated: Animated<Volume> { .constant(self) } }
 
 extension Moment {
-    /// How many six-thousandths of a second it is, to the nearest: what a clip's frames are found by. A scene's
-    /// frames are kept to the attosecond below, so one played at a rate can come an attosecond short of the clip's
-    /// frame it's meant for.
-    public var tick: Int {
+    /// How many of a clip's units it is since the start, to the nearest: so many to a second, as its file counts
+    /// time. A clip's frames are found by these, in its own units: a moment worked out at a rate can come an instant
+    /// short of a frame, and no fixed grid of a second's parts lands on every clip's frames, a 29.97 clip's among them.
+    public func units(perSecond: Int) -> Int {
         let second = Duration.seconds(1).attoseconds
-        return Int((sinceStart.attoseconds * 6000 + (sinceStart >= .zero ? second / 2 : -(second / 2))) / second)
+        let scaled = sinceStart.attoseconds * Int128(perSecond)
+        return Int((scaled + (scaled >= 0 ? second / 2 : -(second / 2))) / second)
     }
-
-    /// The nearest six-thousandth of a second.
-    public var nearestTick: Moment { Moment(sinceStart: .seconds(tick) / 6000) }
 }

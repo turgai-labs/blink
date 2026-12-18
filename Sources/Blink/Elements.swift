@@ -76,6 +76,10 @@ public struct Node: Element {
     /// How its own time is read from the time of what holds it, each one read through the next: the first is
     /// nearest it. None when its time is its holder's.
     public internal(set) var windows: [Run.Window] = []
+    /// How loud the sound in it is, each over its own time; as loud as all together. None when it's as recorded.
+    public internal(set) var volumes: [Animated<Volume>] = []
+    /// Whether the sound in it isn't played.
+    public internal(set) var isMuted = false
     /// What's done to its picture once it's drawn, in order; none when nothing is.
     public internal(set) var filters: [Filter] = []
     /// The font for the text in it that has none of its own; none when it takes the one around it.
@@ -144,7 +148,30 @@ public struct Node: Element {
 
     /// Whether it takes room where it's laid out: a sound alone doesn't.
     public var takesRoom: Bool {
-        if case .audio = content { padding != .zero || background != nil } else { true }
+        switch content {
+        case .audio: padding != .zero || background != nil
+        // A sound given a volume after a time of its own is held in a group, which is no more than it is.
+        case .group(let nodes) where !nodes.isEmpty && !nodes.contains(where: { $0.takesRoom }):
+            padding != .zero || background != nil
+        default: true
+        }
+    }
+
+    /// The node on a time of its own, read through a window from the time of what holds it: everything given before
+    /// is on it. Given again, its time is read through both.
+    func timed(_ window: Run.Window) -> Node {
+        var node = self
+        node.windows.append(window)
+        node.given.insert(.timing)
+        return node
+    }
+
+    /// The node with its sound changed, over the time it has here: once it has a time of its own, that's the time of
+    /// what holds it, so the change is on a node around it.
+    func sounding(_ change: (inout Node) -> Void) -> Node {
+        var node = given.contains(.timing) ? Node(.group([self])) : self
+        change(&node)
+        return node
     }
 
     /// The node given a filter, after those it has, on the picture of everything given before it. Only a time of
@@ -193,12 +220,7 @@ extension Element {
     /// it, where it is and how it moves included. Given again, its time is read through both.
     private func timed(_ pace: Run.Pace, loop: Length? = nil) -> some Element {
         let window = Run.Window(start: .start, end: .withHolder, pace: pace, loop: loop)
-        return eachNode { node in
-            var node = node
-            node.windows.append(window)
-            node.given.insert(.timing)
-            return node
-        }
+        return eachNode { $0.timed(window) }
     }
 
     /// Everything in the element this many times as fast: its tracks, its clips and their sound together. 2 is

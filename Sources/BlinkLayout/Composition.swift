@@ -63,7 +63,8 @@ public struct Composition {
         self.scene = scene
         var tree = LayerTree()
         let placed = Self.stacked(
-            scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, font: .system(size: 17), measure,
+            scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, loudness: .full,
+            font: .system(size: 17), measure,
             &tree)
         layers = placed.map { $0.positioned(in: &tree) }
         sounds = tree.sounds
