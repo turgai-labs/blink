@@ -4,7 +4,7 @@ extension Composition {
     /// Nodes stacked in a space, each offered all of it, placed by an alignment: in its middle unless said.
     static func stacked(
         _ nodes: [Node], in room: Size, alignment: Anchor = .center, under prefix: Identity, in parent: Identity?,
-        startTime: Moment, font: Font, _ measure: Measure, _ tree: inout LayerTree
+        timing: Timing, font: Font, _ measure: Measure, _ tree: inout LayerTree
     ) -> [Layer] {
         nodes.enumerated().map { place, node in
             let frame = frame(node, offered: room, font: font, measure)
@@ -14,7 +14,7 @@ extension Composition {
                     y: (room.height.points - frame.height.points) * alignment.y),
                 size: frame)
             return layer(
-                node, prefix.appending(node.step(at: place)), slot: slot, room: room, in: parent, startTime: startTime,
+                node, prefix.appending(node.step(at: place)), slot: slot, room: room, in: parent, timing: timing,
                 font: font, measure, &tree)
         }
     }
@@ -23,7 +23,7 @@ extension Composition {
     /// under another, lined up across it by its alignment, each offered no room.
     static func stack(
         _ nodes: [Node], _ direction: Stack.Direction, spacing: Distance, in size: Size, under prefix: Identity,
-        in parent: Identity?, startTime: Moment, font: Font, _ measure: Measure, _ tree: inout LayerTree
+        in parent: Identity?, timing: Timing, font: Font, _ measure: Measure, _ tree: inout LayerTree
     ) -> [Layer] {
         // Each node's place on a line: its top left corner, given its frame and how far along the line it starts.
         let corner: (Size, Double) -> Point
@@ -33,7 +33,7 @@ extension Composition {
         case .layered(let alignment):
             // In depth there's no room to lay out: they stack as anything in a space of its own does.
             return stacked(
-                nodes, in: size, alignment: alignment, under: prefix, in: parent, startTime: startTime, font: font,
+                nodes, in: size, alignment: alignment, under: prefix, in: parent, timing: timing, font: font,
                 measure, &tree)
         case .horizontal(let alignment):
             corner = { frame, along in Point(x: along, y: alignment.share * (size.height.points - frame.height.points))
@@ -49,17 +49,22 @@ extension Composition {
             defer { along += length(frame) + spacing.points }
             return layer(
                 node, prefix.appending(node.step(at: place)), slot: Rect(origin: corner(frame, along), size: frame),
-                room: .zero, in: parent, startTime: startTime, font: font, measure, &tree)
+                room: .zero, in: parent, timing: timing, font: font, measure, &tree)
         }
     }
 
     /// A node as a layer, given its slot and the room it's offered, in the space of another layer, or the scene's.
     /// Padding and a background make it a group: the background, then what it is, inside its padding.
     static func layer(
-        _ node: Node, _ identity: Identity, slot: Rect, room: Size, in parent: Identity?, startTime: Moment,
+        _ node: Node, _ identity: Identity, slot: Rect, room: Size, in parent: Identity?, timing holder: Timing,
         font around: Font, _ measure: Measure, _ tree: inout LayerTree
     ) -> Layer {
         let font = node.font(around: around)
+        // Its own time: a run's window nearest it, then each it was given, read from its holder's going down.
+        // Everything it is and holds is on it.
+        let windows: [Run.Window] =
+            if case .run(let window, _) = node.content { [window] + node.windows } else { node.windows }
+        let timing = windows.reversed().reduce(holder) { $0.inside($1) }
         // What it holds is offered the room inside its padding, as SwiftUI's padding offers.
         let inner = room.inset(node.padding)
         let start = natural(node, offered: inner, font: font, measure)
@@ -80,7 +85,7 @@ extension Composition {
                 (
                     .group(
                         stacked(
-                            nodes, in: inner, under: identity, in: inside, startTime: startTime, font: font, measure,
+                            nodes, in: inner, under: identity, in: inside, timing: timing, font: font, measure,
                             &tree)),
                     .constant(inner)
                 )
@@ -88,24 +93,24 @@ extension Composition {
                 (
                     .group(
                         stacked(
-                            nodes, in: start, under: identity, in: inside, startTime: startTime, font: font, measure,
+                            nodes, in: start, under: identity, in: inside, timing: timing, font: font, measure,
                             &tree)),
                     .constant(start)
                 )
-            case .run(let window, let nodes):
+            case .run(_, let nodes):
+                // A group, on the time its window gives it.
                 (
-                    .run(
-                        window,
+                    .group(
                         stacked(
-                            nodes, in: start, under: identity, in: inside,
-                            startTime: startTime + window.start.sinceStart, font: font, measure, &tree)),
+                            nodes, in: start, under: identity, in: inside, timing: timing, font: font, measure,
+                            &tree)),
                     .constant(start)
                 )
             case .frame(_, _, let alignment, let nodes):
                 (
                     .group(
                         stacked(
-                            nodes, in: start, alignment: alignment, under: identity, in: inside, startTime: startTime,
+                            nodes, in: start, alignment: alignment, under: identity, in: inside, timing: timing,
                             font: font, measure, &tree)),
                     .constant(start)
                 )
@@ -114,7 +119,7 @@ extension Composition {
                     .group(
                         stack(
                             nodes, direction, spacing: spacing, in: start, under: identity, in: inside,
-                            startTime: startTime, font: font, measure, &tree)),
+                            timing: timing, font: font, measure, &tree)),
                     .constant(start)
                 )
             }
@@ -128,12 +133,13 @@ extension Composition {
         tree.add(
             identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: node.placement,
             anchor: anchoring,
-            size: frame, scale: node.scale, rotation: node.rotation, startTime: startTime, named: node.name)
+            size: frame, scale: node.scale, rotation: node.rotation, timing: timing, named: node.name)
         guard wrapped else {
             return Layer(
                 identity: identity, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
                 size: natural,
-                scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters)
+                scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters,
+                windows: windows)
         }
 
         let middle = natural.map {
@@ -142,12 +148,12 @@ extension Composition {
         tree.add(
             inside, in: identity, slot: .zero, placement: middle.map { Placement($0) }, anchor: .frame(.center),
             size: natural,
-            scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
+            scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
         let held = Layer(
             identity: inside, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
             size: natural,
             scale: 1,
-            rotation: .constant(.zero), opacity: 1, filters: [])
+            rotation: .constant(.zero), opacity: 1, filters: [], windows: [])
         let background = node.background.map { box in
             let behind = identity.appending(.background)
             let size = filling(box.size, frame)
@@ -155,11 +161,11 @@ extension Composition {
                 behind, in: identity, slot: .zero,
                 placement: frame.map { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
                 anchor: .frame(.center),
-                size: size, scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
+                size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
             return Layer(
                 identity: behind, content: .box(Layer.Box(box)), position: .own(.constant(.zero)),
                 anchor: .own(.constant(.zero)),
-                size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: [])
+                size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: [], windows: [])
         }
         let layers = (background.map { [$0] } ?? []) + [held]
         // A mask laid out in the frame, in its middle, as a layered stack lays out what it holds.
@@ -170,13 +176,13 @@ extension Composition {
                     layers,
                     mask: stacked(
                         mask, in: frame.value(at: .start, .none), under: identity.appending(.mask), in: identity,
-                        startTime: startTime, font: font, measure, &tree))
+                        timing: timing, font: font, measure, &tree))
             case .none: .group(layers)
             }
         return Layer(
             identity: identity, content: masked, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
             size: frame,
-            scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters)
+            scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters, windows: windows)
     }
 
     /// A node's own size as the scene starts, without padding, when it's offered some room.
@@ -301,7 +307,6 @@ extension Layer {
         let content: Content =
             switch self.content {
             case .group(let layers): .group(layers.map { $0.positioned(in: &tree) })
-            case .run(let window, let layers): .run(window, layers.map { $0.positioned(in: &tree) })
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
@@ -311,6 +316,6 @@ extension Layer {
             identity: identity, content: content, position: tree.position(of: identity),
             anchor: tree.anchor(of: identity),
             size: size,
-            scale: scale, rotation: rotation, opacity: opacity, filters: filters)
+            scale: scale, rotation: rotation, opacity: opacity, filters: filters, windows: windows)
     }
 }

@@ -98,3 +98,12 @@ public struct Frame: Hashable, Comparable, CustomStringConvertible {
     public static func < (a: Frame, b: Frame) -> Bool { a.index < b.index }
     public var description: String { "frame \(index)" }
 }
+
+/// A moment can be a value over time itself: where a thing's own time is, at each moment of what holds it.
+extension Moment: Interpolatable {
+    public static func interpolate(_ from: Moment, _ to: Moment, _ progress: Double) -> Moment {
+        Moment(clamping: .interpolate(from.seconds, to.seconds, progress))
+    }
+}
+
+extension Moment: AnimatedConvertible { public var animated: Animated<Moment> { .constant(self) } }

@@ -49,7 +49,7 @@ public enum SVGRenderer {
         return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">"
             + "<defs>\(style)\(pictures.joined())</defs>"
             + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
-            + composition.layers.map { drawing.layer($0, start: .start) }.joined() + "</svg>"
+            + composition.layers.map { drawing.layer($0, timing: .scene) }.joined() + "</svg>"
     }
 }
 
@@ -104,20 +104,28 @@ extension SVGRenderer {
         /// A step too short to see, to put two values at one moment: a jump.
         static var instant: Length { 0.0001 }
 
-        /// A layer, whose time begins at `start` in the scene: moved to its position, scaled around its anchor, then
+        /// A layer, whose own time is read through `timing`: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
-        func layer(_ layer: Layer, start: Moment) -> String {
+        func layer(_ layer: Layer, timing holder: Timing) -> String {
+            // Its own time, read through each of its windows from the outermost, and when each shows.
+            var (timing, shows) = (holder, [[Attribute]]())
+            for window in layer.windows.reversed() {
+                shows.append(visibility(of: window, in: timing))
+                timing = timing.inside(window)
+            }
             let parts = [
-                ("translate", keys(layer.position, start: start).map(Format.point), "0,0"),
-                ("rotate", keys(layer.rotation, start: start).map { Format.number($0.degrees, decimals: 3) }, "0"),
-                ("scale", keys(layer.scale, start: start).map { Format.number($0.factor) }, "1"),
+                ("translate", keys(layer.position, timing: timing).map(Format.point), "0,0"),
+                ("rotate", keys(layer.rotation, timing: timing).map { Format.number($0.degrees, decimals: 3) }, "0"),
+                ("scale", keys(layer.scale, timing: timing).map { Format.number($0.factor) }, "1"),
                 (
                     "translate",
-                    keys(layer.anchor.map { Point(x: -$0.x, y: -$0.y) }, start: start).map(Format.point), "0,0"
+                    keys(layer.anchor.map { Point(x: -$0.x, y: -$0.y) }, timing: timing).map(Format.point), "0,0"
                 ),
             ]
             .map { (type: $0.0, keys: collapsed($0.1), none: $0.2) }
-            let inner = filtered(content(layer, start: start), by: layer, start: start)
+            // What it holds shows only while every window does, the nearest innermost.
+            let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
+            let inner = filtered(held, by: layer, timing: timing)
             let placed: String
             if parts.allSatisfy({ $0.keys.values.count == 1 }) {
                 let fixed = parts.filter { $0.keys.values[0] != $0.none }.map { "\($0.type)(\($0.keys.values[0]))" }
@@ -130,16 +138,16 @@ extension SVGRenderer {
                         ? inner : element("g", [transform(part.type, part.keys)], holding: inner)
                 }
             }
-            let opacity = collapsed(keys(layer.opacity, start: start).map { Format.number($0.value) })
+            let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
             return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
         }
 
         /// A layer's drawing with its filters on it, the first innermost: each a group drawn through an SVG filter,
         /// in the layer's own space, so it's scaled and turned with the layer. A filter reaches as far past the
         /// layer's frame as it spreads, and as far again as the frame is big, for what the layer holds outside it.
-        private func filtered(_ inner: String, by layer: Layer, start: Moment) -> String {
+        private func filtered(_ inner: String, by layer: Layer, timing: Timing) -> String {
             guard !layer.filters.isEmpty else { return inner }
-            let sizes = keys(layer.size, start: start).values
+            let sizes = keys(layer.size, timing: timing).values
             let (width, height) = (
                 sizes.map(\.width.points).max() ?? 0, sizes.map(\.height.points).max() ?? 0
             )
@@ -149,18 +157,18 @@ extension SVGRenderer {
                 let (primitive, reach): (String, Double)
                 switch filter.element {
                 case .blur(let animated):
-                    radius = keys(animated, start: start)
+                    radius = keys(animated, timing: timing)
                     primitive = element(
                         "feGaussianBlur", [attribute("stdDeviation", radius.map { Format.number($0.points) })])
                     reach = 0
                 case .shadow(let color, let animated, let offset):
-                    radius = keys(animated, start: start)
+                    radius = keys(animated, timing: timing)
                     primitive = element(
                         "feDropShadow",
                         [
                             .plain("dx=\"\(Format.number(offset.x))\" dy=\"\(Format.number(offset.y))\""),
                             attribute("stdDeviation", radius.map { Format.number($0.points) }),
-                            attribute("flood-color", keys(color, start: start).map(Format.color)),
+                            attribute("flood-color", keys(color, timing: timing).map(Format.color)),
                         ])
                     reach = max(abs(offset.x), abs(offset.y))
                 }
@@ -174,13 +182,13 @@ extension SVGRenderer {
             }
         }
 
-        private func content(_ layer: Layer, start: Moment) -> String {
+        private func content(_ layer: Layer, timing: Timing) -> String {
             switch layer.content {
-            case .box(let box): return self.box(box, identity: layer.identity, size: layer.size, start: start)
-            case .text(let text): return self.text(text, start: start)
-            case .line(let line): return self.line(line, start: start)
+            case .box(let box): return self.box(box, identity: layer.identity, size: layer.size, timing: timing)
+            case .text(let text): return self.text(text, timing: timing)
+            case .line(let line): return self.line(line, timing: timing)
             case .video: preconditionFailure("BlinkWeb doesn't draw video yet")
-            case .shape(let shape): return self.shape(shape, start: start)
+            case .shape(let shape): return self.shape(shape, timing: timing)
             case .image(let image):
                 // The file's picture, a pixel a point, scaled to where it's drawn.
                 let (x, y) = (
@@ -189,7 +197,7 @@ extension SVGRenderer {
                 )
                 return "<use href=\"#\(imageIDs[image.asset]!)\" transform=\"translate("
                     + "\(Format.point(image.origin))) scale(\(Format.number(x, decimals: 6)),\(Format.number(y, decimals: 6)))\"/>"
-            case .group(let layers): return layers.map { self.layer($0, start: start) }.joined()
+            case .group(let layers): return layers.map { self.layer($0, timing: timing) }.joined()
             case .masked(let layers, let mask):
                 // An alpha mask in this layer's own space, reaching past any frame: what it holds shows through it.
                 let id = Format.id("blink-mask", layer.identity)
@@ -199,35 +207,26 @@ extension SVGRenderer {
                         .plain(
                             "id=\"\(id)\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" "
                                 + "x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\"")
-                    ], holding: mask.map { self.layer($0, start: start) }.joined())
+                    ], holding: mask.map { self.layer($0, timing: timing) }.joined())
                     + element(
                         "g", [.plain("mask=\"url(#\(id))\"")],
-                        holding: layers.map { self.layer($0, start: start) }.joined())
-            case .run(let window, let layers):
-                let runStart = start + window.start.sinceStart
-                let cut: Moment? =
-                    switch window.end {
-                    case .withHolder: nil
-                    case .after(let lasting): runStart + lasting
-                    }
-                return element(
-                    "g", visibility(from: runStart, until: cut),
-                    holding: layers.map { self.layer($0, start: runStart) }.joined())
+                        holding: layers.map { self.layer($0, timing: timing) }.joined())
             }
         }
 
         /// A box filling its frame.
-        private func box(_ box: Layer.Box, identity: Identity, size animated: Animated<Size>, start: Moment) -> String {
-            let size = keys(animated, start: start)
+        private func box(_ box: Layer.Box, identity: Identity, size animated: Animated<Size>, timing: Timing) -> String
+        {
+            let size = keys(animated, timing: timing)
             let shape = [
                 attribute("width", size.map { Format.number($0.width.points) }),
                 attribute("height", size.map { Format.number($0.height.points) }),
-                attribute("rx", keys(box.radius, start: start).map { Format.number($0.points) }),
+                attribute("rx", keys(box.radius, timing: timing).map { Format.number($0.points) }),
             ]
             var gradient = ""
             let paint: [Attribute] =
                 switch box.paint {
-                case .fill(let color): [attribute("fill", keys(color, start: start).map(Format.color))]
+                case .fill(let color): [attribute("fill", keys(color, timing: timing).map(Format.color))]
                 case .gradient(let fill):
                     // In the box's own space, as the other renderers draw it: its ends are points of the box.
                     {
@@ -243,7 +242,7 @@ extension SVGRenderer {
                                 "stop",
                                 [
                                     .plain("offset=\"\(Format.number(stop.location))\""),
-                                    attribute("stop-color", keys(stop.color, start: start).map(Format.color)),
+                                    attribute("stop-color", keys(stop.color, timing: timing).map(Format.color)),
                                 ])
                         }
                         gradient = element(
@@ -254,8 +253,8 @@ extension SVGRenderer {
                     }()
                 case .stroke(let color, let width):
                     [
-                        .plain("fill=\"none\""), attribute("stroke", keys(color, start: start).map(Format.color)),
-                        attribute("stroke-width", keys(width, start: start).map { Format.number($0.points) }),
+                        .plain("fill=\"none\""), attribute("stroke", keys(color, timing: timing).map(Format.color)),
+                        attribute("stroke-width", keys(width, timing: timing).map { Format.number($0.points) }),
                     ]
                 }
             return gradient + element("rect", shape + paint)
@@ -263,7 +262,7 @@ extension SVGRenderer {
 
         /// Text in its frame: each line where layout put it, as a span of its own, so the page draws the lines the
         /// renderer's engine broke, not lines of its own.
-        private func text(_ text: Layer.Text, start: Moment) -> String {
+        private func text(_ text: Layer.Text, timing: Timing) -> String {
             let family =
                 switch text.font.face {
                 case .system: "system-ui, -apple-system, sans-serif"
@@ -273,7 +272,7 @@ extension SVGRenderer {
                 .plain(
                     "font-family=\"\(family)\" font-size=\"\(Format.number(text.font.size.points))\" "
                         + "font-weight=\"\(Format.number(text.font.weight.value))\""),
-                attribute("fill", keys(text.color, start: start).map(Format.color)),
+                attribute("fill", keys(text.color, timing: timing).map(Format.color)),
             ]
             // Each piece from its left and on its baseline, both as the renderer's engine measured them, so no browser guesses,
             // and, while the text is revealed, as opaque as its share of the fraction shown.
@@ -292,7 +291,7 @@ extension SVGRenderer {
                                 Layer.Text.opacity(
                                     ofPieceAt: piece.place, of: pieces.count,
                                     showing: reveal.fraction.value(at: moment, inputs))
-                            }, start: start
+                            }, timing: timing
                         ).map { Format.number($0.value) })
                 }
                 return element(
@@ -306,12 +305,12 @@ extension SVGRenderer {
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
         /// length of 1 long with SVG's own dash, showing its part of the fractions shown, so its trim runs across all
         /// its subpaths as the other renderers' does.
-        private func shape(_ shape: Layer.Shape, start: Moment) -> String {
+        private func shape(_ shape: Layer.Shape, timing: Timing) -> String {
             let d = Format.path(shape.path)
             switch shape.paint {
             case .fill(let color):
                 return element(
-                    "path", [.plain("d=\"\(d)\""), attribute("fill", keys(color, start: start).map(Format.color))])
+                    "path", [.plain("d=\"\(d)\""), attribute("fill", keys(color, timing: timing).map(Format.color))])
             case .stroke(let stroke):
                 let cap =
                     switch stroke.cap {
@@ -321,8 +320,8 @@ extension SVGRenderer {
                     }
                 let look: [Attribute] = [
                     .plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\""),
-                    attribute("stroke", keys(stroke.color, start: start).map(Format.color)),
-                    attribute("stroke-width", keys(stroke.width, start: start).map { Format.number($0.points) }),
+                    attribute("stroke", keys(stroke.color, timing: timing).map(Format.color)),
+                    attribute("stroke-width", keys(stroke.width, timing: timing).map { Format.number($0.points) }),
                 ]
                 if case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to,
                     from <= 0, to >= 1
@@ -347,8 +346,8 @@ extension SVGRenderer {
                         func local(_ fraction: Double) -> Double { clamped((fraction * total - begins) / length) }
                         return (local(min(a, b)), local(max(a, b)))
                     }
-                    let from = keys(Animated<Double>.function { part(at: $0).from }, start: start)
-                    let shown = keys(Animated<Double>.function { part(at: $0).to - part(at: $0).from }, start: start)
+                    let from = keys(Animated<Double>.function { part(at: $0).from }, timing: timing)
+                    let shown = keys(Animated<Double>.function { part(at: $0).to - part(at: $0).from }, timing: timing)
                     return element(
                         "path",
                         look + showing(shown) + [
@@ -363,7 +362,7 @@ extension SVGRenderer {
         /// A line: its path, drawn on with SVG's own dash on a path a length of 1 long. Exact while its points hold still
         /// and it has no arrowheads, since the part that shows is then the trim's tracks, scaled; otherwise followed
         /// moment by moment, sampled, as SVG can't place a mark at a dash's end.
-        private func line(_ line: Layer.Line, start: Moment) -> String {
+        private func line(_ line: Layer.Line, timing: Timing) -> String {
             let cap =
                 switch line.cap {
                 case .butt: "butt"
@@ -372,8 +371,8 @@ extension SVGRenderer {
                 }
             let look: [Attribute] = [
                 .plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\" pathLength=\"1\""),
-                attribute("stroke", keys(line.color, start: start).map(Format.color)),
-                attribute("stroke-width", keys(line.width, start: start).map { Format.number($0.points) }),
+                attribute("stroke", keys(line.color, timing: timing).map(Format.color)),
+                attribute("stroke-width", keys(line.width, timing: timing).map { Format.number($0.points) }),
             ]
             if line.points.allSatisfy({ $0.constant != nil }), line.arrows == nil {
                 let path = line.drawing(at: .start, scene: .start, inputs).path
@@ -392,18 +391,18 @@ extension SVGRenderer {
                     } else {
                         .function { moment in to.value(at: moment, .none) - from.value(at: moment, .none) }
                     }
-                let shown = keys(dash, start: start)
+                let shown = keys(dash, timing: timing)
                 return element(
                     "path",
                     look + showing(shown) + [
                         .plain("d=\"\(Format.path(path))\""),
                         attribute("stroke-dasharray", shown.map { "\(Format.number($0, decimals: 4)) 1" }),
                         attribute(
-                            "stroke-dashoffset", keys(from, start: start).map { Format.number(-$0, decimals: 4) }),
+                            "stroke-dashoffset", keys(from, timing: timing).map { Format.number(-$0, decimals: 4) }),
                     ])
             }
             let drawings = sampled(from: .start, to: length.fromStart) { moment in
-                line.drawing(at: moment.since(start)?.fromStart ?? .start, scene: moment, inputs)
+                line.drawing(at: timing.own(moment), scene: moment, inputs)
             }
             let stroke = element(
                 "path",
@@ -414,7 +413,7 @@ extension SVGRenderer {
                 ])
             guard let arrows = line.arrows else { return stroke }
             // Each arrowhead as a triangle following its end; one that doesn't show is folded to a point.
-            let fill = attribute("fill", keys(line.color, start: start).map(Format.color))
+            let fill = attribute("fill", keys(line.color, timing: timing).map(Format.color))
             let ends: [(Layer.Drawing) -> [Point]?] =
                 switch arrows.ends {
                 case .start: [\.startArrowhead]
@@ -452,6 +451,24 @@ extension SVGRenderer {
                 fixed: "transform=\"\(type)(\(keys.values[0]))\"",
                 animation: keys.values.count > 1
                     ? "<animateTransform attributeName=\"transform\" type=\"\(type)\"\(timing(keys))/>" : nil)
+        }
+
+        /// When a window shows, for what's held by something with a timing. While that's only shifted, it shows from
+        /// one moment of the scene to another; held or eased, when it shows is found moment by moment.
+        private func visibility(of window: Run.Window, in holder: Timing) -> [Attribute] {
+            guard let shift = holder.shift else {
+                return showing(
+                    sampled(from: .start, to: length.fromStart) {
+                        window.moment(at: holder.own($0), inputs) == nil ? 0 : 1
+                    })
+            }
+            let start = shift + window.start.sinceStart
+            let cut: Moment? =
+                switch window.end {
+                case .withHolder: nil
+                case .after(let lasting): start + lasting
+                }
+            return visibility(from: start, until: cut)
         }
 
         /// Shows what's inside only from a run's start until its cut.
@@ -510,21 +527,26 @@ extension SVGRenderer {
 
         /// A course layout worked out, over the scene: one on the layer's own time as any property's, one that follows
         /// other elements sampled at the scene's own moments.
-        func keys<Value>(_ course: Course<Value>, start: Moment) -> Keys<Value> {
+        func keys<Value>(_ course: Course<Value>, timing: Timing) -> Keys<Value> {
             switch course {
-            case .own(let animated): keys(animated, start: start)
+            case .own(let animated): keys(animated, timing: timing)
             case .following(let follow): sampled(from: .start, to: length.fromStart) { follow($0) }
             }
         }
 
-        /// A property's course over the scene, for a mark whose time begins at `start`.
-        func keys<Value>(_ animated: Animated<Value>, start: Moment) -> Keys<Value> {
+        /// A property's course over the scene, for a mark whose own time is read through `timing`.
+        func keys<Value>(_ animated: Animated<Value>, timing: Timing) -> Keys<Value> {
             switch animated {
             case .constant(let value): return .constant(value)
             case .input(let key): return .constant(inputs[key])
             case .function(let function):
-                return sampled(from: .start, to: length.fromStart) { function($0.since(start)?.fromStart ?? .start) }
+                return sampled(from: .start, to: length.fromStart) { function(timing.own($0)) }
             case .track(let track):
+                // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
+                // moment through the timing.
+                guard let start = timing.shift else {
+                    return sampled(from: .start, to: length.fromStart) { track.value(at: timing.own($0)) }
+                }
                 let opened =
                     start > .start
                     ? Keys.constant(track.start).adding(start, track.start, .linear) : .constant(track.start)

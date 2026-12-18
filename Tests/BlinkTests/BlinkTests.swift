@@ -477,6 +477,95 @@ struct VideoTests {
     }
 }
 
+struct TimingTests {
+    /// A box that moves 100 points a second for four seconds.
+    static var mover: some Element {
+        Box(size: Size(width: 10, height: 10))
+            .at(Track(Point(x: 0, y: 50)).linear(to: Point(x: 400, y: 50), over: 4))
+    }
+
+    static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
+        func found(_ items: [Picture.Item]) -> [Picture.Box] {
+            items.flatMap { item -> [Picture.Box] in
+                if case .box(let box) = item { [box] } else { found(item.subitems) }
+            }
+        }
+        return found(Composition(scene, measure: CompositionTests.measure).picture(at: moment).items)
+    }
+
+    static func scene(@ElementBuilder _ elements: () -> Elements) -> Scene {
+        Scene(size: Size(width: 400, height: 100), length: 8, elements)
+    }
+
+    @Test func aWindowReadsItsOwnTimeFromItsHolders() {
+        let half = Run.Window(start: 1, end: .withHolder, pace: .rate(0.5))
+        #expect(half.moment(at: 0.5) == nil && half.moment(at: 3) == 1 && !half.isShift)
+        #expect(Run.Window(start: 1, end: .withHolder).isShift)
+        // Held from one to two seconds in, then back to its start.
+        let course = Run.Window(
+            start: 0, end: .withHolder,
+            pace: .course(.track(Track(Moment.start).linear(to: 1, over: 1).hold(for: 1).linear(to: 0, over: 1))))
+        #expect(course.moment(at: 0.5) == 0.5 && course.moment(at: 1.5) == 1 && course.moment(at: 2.5) == 0.5)
+        let round = Run.Window(start: 0, end: .withHolder, loop: 2)
+        #expect(round.moment(at: 1.5) == 1.5 && round.moment(at: 2.5) == 0.5 && round.moment(at: 4) == 0)
+    }
+
+    @Test func whatIsInAnElementMovesAtItsPlaybackRate() {
+        let scene = Self.scene { Self.mover.playbackRate(0.5) }
+        #expect(Self.boxes(scene, at: 2).first?.center.x == 100)
+        #expect(Self.boxes(scene, at: 6).first?.center.x == 300)
+    }
+
+    @Test func whatIsInAnElementFollowsItsCurrentTimeHeldAndBack() {
+        let scene = Self.scene {
+            Self.mover.currentTime(Track(Moment.start).linear(to: 2, over: 2).hold(for: 2).linear(to: 1, over: 1))
+        }
+        #expect(Self.boxes(scene, at: 1).first?.center.x == 100)
+        // Held at its second second from two to four, then run back.
+        #expect(Self.boxes(scene, at: 3).first?.center.x == 200)
+        #expect(Self.boxes(scene, at: 4.5).first?.center.x == 150)
+    }
+
+    @Test func whatIsInAnElementStartsAgainEveryLoop() {
+        let scene = Self.scene { Self.mover.loop(every: 2) }
+        #expect(Self.boxes(scene, at: 1).first?.center.x == 100 && Self.boxes(scene, at: 3).first?.center.x == 100)
+    }
+
+    @Test func timesInsideOneAnotherAreReadGoingDown() {
+        // Twice as fast, inside a run that starts a second in: where the same run has it a second later.
+        let fast = Self.scene { Run(from: 1) { Self.mover.playbackRate(2) } }
+        let plain = Self.scene { Run(from: 1) { Self.mover } }
+        #expect(Self.boxes(fast, at: 0.5).isEmpty)
+        #expect(Self.boxes(fast, at: 2).first?.center == Self.boxes(plain, at: 3).first?.center)
+        #expect(Self.boxes(fast, at: 2).first?.center != Self.boxes(plain, at: 2).first?.center)
+    }
+
+    @Test func whatFollowsSomethingInAHeldTimeFindsItWhereItIsHeld() {
+        // A marker outside follows a box whose time is held at its second second: it stays over it.
+        let scene = Self.scene {
+            Self.mover.named("mover").currentTime(Track(Moment.start).linear(to: 2, over: 2).hold(for: 4))
+            Box(size: Size(width: 4, height: 4)).at(.place(of: "mover", at: .center)).named("marker")
+        }
+        for moment: Moment in [1, 3, 5] {
+            let boxes = Self.boxes(scene, at: moment)
+            #expect(boxes.count == 2 && boxes[0].center == boxes[1].center)
+        }
+        #expect(Self.boxes(scene, at: 5).first?.center.x == 200)
+    }
+
+    @Test func aClipInARetimedElementPlaysAtItsTimeAndSoDoesItsSound() throws {
+        let clip = try #require(try VideoTests.clip())
+        let scene = Scene(size: Size(width: 400, height: 200), length: 6) { Video(clip).playbackRate(0.5) }
+        let composition = Composition(scene, measure: CompositionTests.measure)
+        let video = composition.picture(at: 2).items.compactMap { item -> Picture.Video? in
+            if case .video(let video) = item { video } else { nil }
+        }.first
+        #expect(video?.moment.seconds == 1)
+        let stretches = try #require(composition.sounds.first).stretches(in: scene)
+        #expect(stretches.count == 1 && abs((stretches.first?.rate ?? 0) - 0.5) < 0.000_1)
+    }
+}
+
 struct FilterTests {
     /// An effect made of Blink's own, as a part is made of elements.
     struct Glow: Effect {

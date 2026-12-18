@@ -1,3 +1,29 @@
+/// How a layer's own time is read from the scene's, as Core Animation's timing is of a layer's: every run it's in,
+/// applied going down. It isn't a clock, a source of now: the moment is always given. Time is only ever read this way,
+/// from the scene's to a layer's, never back, so a time that's held, eased or run back is read as one that's shifted.
+public struct Timing {
+    /// When its time starts in the scene's, while every run it's in only shifts it; none once one does more.
+    public let shift: Moment?
+    /// Its own moment at a moment of the scene's; before its time starts, its first.
+    public let own: (_ scene: Moment) -> Moment
+
+    /// The scene's own time, read as it is.
+    public static var scene: Timing { Timing(shift: .start, own: { $0 }) }
+
+    /// The timing of what's in a run held by what has this timing.
+    public func inside(_ window: Run.Window) -> Timing {
+        if let shift, window.isShift {
+            let start = shift + window.start.sinceStart
+            return Timing(shift: start, own: { $0.since(start)?.fromStart ?? .start })
+        }
+        return Timing(shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) })
+    }
+
+    /// The scene's moment as what follows other elements reads them: for a layer whose time is only shifted, never
+    /// before its time starts, where nothing of it shows.
+    func following(_ scene: Moment) -> Moment { shift.map { max(scene, $0) } ?? scene }
+}
+
 /// The layers of a scene as Core Animation keeps its own: a tree, each layer knowing its parent. Positions are worked
 /// out here once every layer is placed, since an element can be placed where one made after it is. A point in the scene
 /// or another element's place is converted through the layers between, as Core Animation's `convert(_:from:)` does.
@@ -19,8 +45,8 @@ struct LayerTree {
     private var sizes: [Identity: Animated<Size>] = [:]
     private var scales: [Identity: Animated<Scale>] = [:]
     private var rotations: [Identity: Animated<Angle>] = [:]
-    /// When each layer's time starts, in scene time: After Effects' Start Time, set by the runs it's in.
-    private var startTimes: [Identity: Moment] = [:]
+    /// Each layer's own time as read from the scene's, through the runs it's in.
+    private var timings: [Identity: Timing] = [:]
     private var names: [String: Identity] = [:]
     /// Where each character of a text is, in the space of the layer that draws it.
     private var characters: [Identity: [Rect]] = [:]
@@ -31,7 +57,7 @@ struct LayerTree {
     /// A layer: in a parent's space, or the scene's; its slot's point at its anchor; and its placement.
     mutating func add(
         _ identity: Identity, in parent: Identity?, slot: Point, placement: Animated<Placement>, anchor: Anchoring,
-        size: Animated<Size>, scale: Animated<Scale>, rotation: Animated<Angle>, startTime: Moment,
+        size: Animated<Size>, scale: Animated<Scale>, rotation: Animated<Angle>, timing: Timing,
         named name: String?
     ) {
         parents[identity] = parent
@@ -41,7 +67,7 @@ struct LayerTree {
         sizes[identity] = size
         scales[identity] = scale
         rotations[identity] = rotation
-        startTimes[identity] = startTime
+        timings[identity] = timing
         guard let name else { return }
         precondition(names[name] == nil, "two elements are named \"\(name)\"")
         names[name] = identity
@@ -53,11 +79,11 @@ struct LayerTree {
     /// Where a layer's anchor is in its parent's space.
     mutating func position(of identity: Identity) -> Course<Point> {
         if let known = positions[identity] { return known }
-        guard let placement = placements[identity], let slot = slots[identity], let startTime = startTimes[identity]
+        guard let placement = placements[identity], let slot = slots[identity], let timing = timings[identity]
         else { preconditionFailure("\(identity) wasn't placed") }
         precondition(resolving.insert(identity).inserted, "\(identity) is placed relative to where it is itself")
         defer { resolving.remove(identity) }
-        let position = Self.course(placement, of: references(placement, slot: slot, in: parents[identity]), startTime)
+        let position = Self.course(placement, of: references(placement, slot: slot, in: parents[identity]), timing)
         positions[identity] = position
         return position
     }
@@ -65,7 +91,7 @@ struct LayerTree {
     /// Where a layer's anchor is in its own space: a point of its frame, or the point it's on.
     mutating func anchor(of identity: Identity) -> Course<Point> {
         if let known = anchors[identity] { return known }
-        guard let anchoring = anchorings[identity], let size = sizes[identity], let startTime = startTimes[identity]
+        guard let anchoring = anchorings[identity], let size = sizes[identity], let timing = timings[identity]
         else { preconditionFailure("\(identity) wasn't placed") }
         let anchor: Course<Point>
         switch anchoring {
@@ -80,7 +106,7 @@ struct LayerTree {
                 placement,
                 of: references(
                     placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: identity),
-                startTime)
+                timing)
         }
         anchors[identity] = anchor
         return anchor
@@ -88,9 +114,9 @@ struct LayerTree {
 
     /// A placement worked out in the space of what holds a layer: what a line's points are.
     mutating func resolve(_ placement: Placement, for identity: Identity) -> Course<Point> {
-        guard let startTime = startTimes[identity] else { preconditionFailure("\(identity) wasn't placed") }
+        guard let timing = timings[identity] else { preconditionFailure("\(identity) wasn't placed") }
         return Self.course(
-            .constant(placement), of: references(.constant(placement), slot: .zero, in: parents[identity]), startTime)
+            .constant(placement), of: references(.constant(placement), slot: .zero, in: parents[identity]), timing)
     }
 
     /// The points a placement over time refers to, in a space, over scene time.
@@ -103,17 +129,17 @@ struct LayerTree {
 
     /// A placement's course, from the points it refers to. While they all hold still it's on the layer's own time,
     /// and a track stays a track. When one moves, it follows them at the scene's moment, with the placement's own
-    /// track read at the layer's moment then: the scene's clock is read, never worked back from the layer's.
+    /// track read at the layer's moment then: the scene's timing is read, never worked back from the layer's.
     /// Before the layer's time starts, it's as at its start.
     private static func course(
-        _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ startTime: Moment
+        _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ timing: Timing
     ) -> Course<Point> {
         let still = points.compactMapValues({ $0.constant })
         if still.count == points.count { return .own(placement.map { sum($0, still) }) }
         return .following { scene in
             sum(
-                placement.value(at: scene.since(startTime)?.fromStart ?? .start, .none),
-                points.mapValues { $0.value(at: max(scene, startTime), .none) })
+                placement.value(at: timing.own(scene), .none),
+                points.mapValues { $0.value(at: timing.following(scene), .none) })
         }
     }
 
@@ -136,10 +162,10 @@ struct LayerTree {
             // Its position is its own anchor's point, in its parent's space; another point of its frame is in its own.
             guard let at else {
                 return convert(
-                    position(of: other).onScene(from: startTimes[other]!), from: parents[other], to: space)
+                    position(of: other).onScene(timings[other]!), from: parents[other], to: space)
             }
             return convert(
-                sizes[other]!.onSceneTime(from: startTimes[other]!).map {
+                sizes[other]!.onScene(timings[other]!).map {
                     Point(x: at.x * $0.width.points, y: at.y * $0.height.points)
                 }, from: other, to: space)
         case .character(let index, let name, let at):
@@ -184,11 +210,11 @@ struct LayerTree {
     private mutating func through(
         _ layer: Identity, _ point: Animated<Point>, _ carry: @escaping (Transform, Point) -> Point
     ) -> Animated<Point> {
-        guard let startTime = startTimes[layer], let scale = scales[layer]?.onSceneTime(from: startTime),
-            let rotation = rotations[layer]?.onSceneTime(from: startTime)
+        guard let timing = timings[layer], let scale = scales[layer]?.onScene(timing),
+            let rotation = rotations[layer]?.onScene(timing)
         else { preconditionFailure("\(layer) wasn't placed") }
-        let position = position(of: layer).onScene(from: startTime)
-        let anchor = anchor(of: layer).onScene(from: startTime)
+        let position = position(of: layer).onScene(timing)
+        let anchor = anchor(of: layer).onScene(timing)
         if let point = point.constant, let at = position.constant, let anchor = anchor.constant,
             let scale = scale.constant, let rotation = rotation.constant
         {
@@ -238,10 +264,10 @@ extension Animated {
         if case .constant(let value) = self { value } else { nil }
     }
 
-    /// The course of a layer whose time starts at a moment of the scene's, on scene time; before it starts, its start.
-    func onSceneTime(from start: Moment) -> Animated {
-        if constant != nil || start == .start { return self }
-        return .function { moment in value(at: moment.since(start)?.fromStart ?? .start, .none) }
+    /// A layer's value on scene time, read through the layer's timing; before its time starts, as at its start.
+    func onScene(_ timing: Timing) -> Animated {
+        if constant != nil || timing.shift == .start { return self }
+        return .function { scene in value(at: timing.own(scene), .none) }
     }
 
     /// The values it says it takes: a constant's, a track's start, each stop and each value bending its route; a

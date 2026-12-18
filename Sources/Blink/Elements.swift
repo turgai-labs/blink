@@ -71,6 +71,9 @@ public struct Node: Element {
     public internal(set) var background: Box?
     /// What it shows through, laid out in its frame: it shows where they're opaque. None when it all shows.
     public internal(set) var mask: [Node]?
+    /// How its own time is read from the time of what holds it, each one read through the next: the first is
+    /// nearest it. None when its time is its holder's.
+    public internal(set) var windows: [Run.Window] = []
     /// What's done to its picture once it's drawn, in order; none when nothing is.
     public internal(set) var filters: [Filter] = []
     /// The font for the text in it that has none of its own; none when it takes the one around it.
@@ -81,10 +84,10 @@ public struct Node: Element {
     var given: Set<Modifier> = []
 
     /// What a modifier gives a node, innermost first: padding goes round what it is, a background behind that, a mask
-    /// over both, where it is, its scale, turn and opacity apply to all of it, and filters are on the picture all of
-    /// that makes.
+    /// over both, where it is, its scale, turn and opacity apply to all of it, filters are on the picture all of that
+    /// makes, and a time of its own is the time all of it is on.
     enum Modifier: Int, Comparable {
-        case padding, background, mask, placement, scale, rotation, opacity, filters
+        case padding, background, mask, placement, scale, rotation, opacity, filters, timing
 
         static func < (a: Modifier, b: Modifier) -> Bool { a.rawValue < b.rawValue }
     }
@@ -136,10 +139,10 @@ public struct Node: Element {
         return node
     }
 
-    /// The node given a filter, after those it has. Nothing goes further out than a filter, so one never wraps the
-    /// node: it's on the picture of everything given before it.
+    /// The node given a filter, after those it has, on the picture of everything given before it. Only a time of
+    /// its own goes further out: a filter given after one wraps the node, so the filter isn't on that time.
     func filtered(_ filter: Filter) -> Node {
-        var node = self
+        var node = given.contains(.timing) ? Node(.group([self])) : self
         node.filters.append(filter)
         node.given.insert(.filters)
         return node
@@ -178,6 +181,28 @@ extension Element {
         eachNode { $0.modified(.opacity) { $0.opacity = opacity } }
     }
     public func opacity(_ opacity: some AnimatedConvertible<Opacity>) -> some Element { self.opacity(opacity.animated) }
+    /// The element on a time of its own, read from the time of what holds it: everything given before this is on
+    /// it, where it is and how it moves included. Given again, its time is read through both.
+    private func timed(_ pace: Run.Pace, loop: Length? = nil) -> some Element {
+        let window = Run.Window(start: .start, end: .withHolder, pace: pace, loop: loop)
+        return eachNode { node in
+            var node = node
+            node.windows.append(window)
+            node.given.insert(.timing)
+            return node
+        }
+    }
+
+    /// Everything in the element this many times as fast: its tracks, its clips and their sound together. 2 is
+    /// twice as fast, 0.5 half.
+    public func playbackRate(_ rate: Double) -> some Element { timed(.rate(rate.isFinite ? max(0, rate) : 1)) }
+    /// The element's own moment, over the time of what holds it: a track holds it, eases it or runs it back, and
+    /// everything in it follows, as After Effects' time remapping moves everything in a composition.
+    public func currentTime(_ time: Animated<Moment>) -> some Element { timed(.course(time)) }
+    public func currentTime(_ time: some AnimatedConvertible<Moment>) -> some Element { currentTime(time.animated) }
+    /// The element's time starting again from its first moment every so long.
+    public func loop(every length: Length) -> some Element { timed(.rate(1), loop: length) }
+
     /// Room around the element, inside its frame.
     public func padding(_ insets: Insets) -> some Element {
         eachNode { $0.modified(.padding) { $0.padding = insets } }
@@ -375,19 +400,56 @@ public enum VerticalAlignment: Hashable {
 /// A stretch of a scene with its own time: its elements show from its start until its end, and the moments inside it are
 /// measured from its start. ASAS (1982) called this an animate block, and a "run" what plays from a start to a set stop.
 public struct Run: Element {
-    /// When a run shows.
-    public struct Window: Hashable {
+    /// How a run's own time is read from the time of what holds it, as Core Animation's timing is of a layer's and
+    /// After Effects' time remapping of a composition's: when it starts and ends there, and how its time runs from
+    /// then. Everything in the run is on that time, its tracks, its clips and the runs inside it, so they keep
+    /// together whatever it does. Time is only ever read this way, from what holds a thing down to the thing, so a
+    /// time that's held or runs back is no harder than one that's shifted.
+    public struct Window {
         public let start: Moment
         public let end: End
+        public let pace: Pace
+        /// How long its time runs before starting again from its first moment; none when it runs on.
+        public let loop: Length?
+
+        public init(start: Moment, end: End, pace: Pace = .rate(1), loop: Length? = nil) {
+            (self.start, self.end, self.pace, self.loop) = (start, end, pace, loop)
+        }
+
+        /// Whether its time is the holder's, only starting later: the one kind of time that can be worked back.
+        public var isShift: Bool {
+            if case .rate(1) = pace { loop == nil } else { false }
+        }
 
         /// The run's own moment at a moment of what holds it; none when it isn't showing then.
-        public func moment(at holderMoment: Moment) -> Moment? {
+        public func moment(at holderMoment: Moment, _ inputs: Inputs = .none) -> Moment? {
             guard let since = holderMoment.since(start) else { return nil }
-            switch end {
-            case .withHolder: return since.fromStart
-            case .after(let length): return since < length ? since.fromStart : nil
-            }
+            if case .after(let length) = end, !(since < length) { return nil }
+            return own(since, inputs)
         }
+
+        /// The run's own moment at a moment of what holds it, shown or not: before it starts, its first.
+        public func heldMoment(at holderMoment: Moment, _ inputs: Inputs = .none) -> Moment {
+            own(holderMoment.since(start) ?? .zero, inputs)
+        }
+
+        /// Its own moment so long after it started.
+        private func own(_ since: Length, _ inputs: Inputs) -> Moment {
+            let seconds: Double =
+                switch pace {
+                case .rate(let rate): rate * since.seconds
+                case .course(let course): course.value(at: since.fromStart, inputs).seconds
+                }
+            guard let loop, loop.seconds > 0 else { return Moment(clamping: seconds) }
+            return Moment(clamping: seconds.truncatingRemainder(dividingBy: loop.seconds))
+        }
+    }
+    /// How a run's time runs once it has started.
+    public enum Pace {
+        /// So many of its seconds to each second of what holds it: 2 is twice as fast, 0.5 half.
+        case rate(Double)
+        /// Wherever a course says, over the time since it started: held, eased, run back.
+        case course(Animated<Moment>)
     }
     /// When a run stops showing.
     public enum End: Hashable {

@@ -1,7 +1,7 @@
 /// A value over time as layout works it out for a layer: where it is, where its anchor is, a line's point. Most are on
 /// the layer's own time, as its tracks are. One that follows other elements is read at a moment of the scene's,
 /// since that's the one moment every element shares: the others are wherever they are then, each by its own time.
-/// So a value is asked for with both clocks, the layer's own and the scene's, and neither is worked out from the
+/// So a value is asked for with both timings, the layer's own and the scene's, and neither is worked out from the
 /// other.
 public enum Course<Value: Interpolatable> {
     /// Over the layer's own time.
@@ -29,11 +29,10 @@ public enum Course<Value: Interpolatable> {
         }
     }
 
-    /// The course on scene time, for a layer whose own time starts at a moment of the scene's; before it starts, as
-    /// at its start.
-    func onScene(from start: Moment) -> Animated<Value> {
+    /// The course on scene time, read through its layer's timing.
+    func onScene(_ timing: Timing) -> Animated<Value> {
         switch self {
-        case .own(let animated): animated.onSceneTime(from: start)
+        case .own(let animated): animated.onScene(timing)
         case .following(let follow): .function(follow)
         }
     }

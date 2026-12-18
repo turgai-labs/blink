@@ -60,21 +60,22 @@ public struct Composition {
         self.scene = scene
         var tree = LayerTree()
         let placed = Self.stacked(
-            scene.nodes, in: scene.size, under: .scene, in: nil, startTime: .start, font: .system(size: 17), measure,
+            scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, font: .system(size: 17), measure,
             &tree)
         layers = placed.map { $0.positioned(in: &tree) }
     }
 
-    /// The scene's sounds: each video with sound that isn't muted, through the runs it's in.
+    /// The scene's sounds: each video with sound that isn't muted, on its own time.
     public var sounds: [Sound] {
         func found(in layers: [Layer], local: @escaping (Moment) -> Moment?) -> [Sound] {
             layers.flatMap { layer -> [Sound] in
+                // Its own moment at a moment of the scene's, through its windows and every one above it.
+                let own: (Moment) -> Moment? =
+                    layer.windows.isEmpty ? local : { scene in local(scene).flatMap { layer.moment(at: $0) } }
                 switch layer.content {
                 case .video(let video) where video.video.asset.hasSound && !video.video.isMuted:
-                    return [Sound(identity: layer.identity, video: video.video, local: local)]
-                case .run(let window, let layers):
-                    return found(in: layers) { local($0).flatMap(window.moment) }
-                default: return found(in: layer.sublayers, local: local)
+                    return [Sound(identity: layer.identity, video: video.video, local: own)]
+                default: return found(in: layer.sublayers, local: own)
                 }
             }
         }
@@ -129,6 +130,15 @@ public struct Layer {
     public let opacity: Animated<Opacity>
     /// What's done to its picture once it's drawn, in order: all of it, as scaled, turned and opaque as it is.
     public internal(set) var filters: [Blink.Filter]
+    /// How its own time is read from the time of what holds it, as Core Animation's timing is of a layer's: each
+    /// window read through the next, the first nearest it. Everything it is and holds is on that time, and it shows
+    /// only while every window does. None when its time is its holder's.
+    public internal(set) var windows: [Run.Window]
+
+    /// Its own moment at a moment of what holds it; none while it isn't showing.
+    public func moment(at holder: Moment, _ inputs: Inputs = .none) -> Moment? {
+        windows.reversed().reduce(holder) { moment, window in moment.flatMap { window.moment(at: $0, inputs) } }
+    }
 
     public enum Content {
         case box(Box)
@@ -140,15 +150,13 @@ public struct Layer {
         case group([Layer])
         /// Layers showing only through others: where the mask's layers are opaque, and as opaque as they are.
         case masked([Layer], mask: [Layer])
-        /// Layers showing for a stretch of time, their tracks on its time.
-        case run(Run.Window, [Layer])
     }
 
     /// The layers this one holds, as Core Animation's `sublayers`: a group's, a run's, and a mask's with what it
     /// masks. The one place that knows which contents hold layers.
     public var sublayers: [Layer] {
         switch content {
-        case .group(let layers), .run(_, let layers): layers
+        case .group(let layers): layers
         case .masked(let layers, let mask): layers + mask
         case .box, .text, .line, .shape, .image, .video: []
         }
@@ -513,11 +521,15 @@ public struct Picture {
     static func items(_ layers: [Layer], at moment: Moment, scene: Moment, _ inputs: Inputs, in space: Space) -> [Item]
     {
         layers.flatMap { layer -> [Item] in
+            // Everything it is and holds is at its own moment; while it isn't showing, there's nothing.
+            guard let moment = layer.moment(at: moment, inputs) else { return [] }
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
             // Its last filter is on the picture of all it is with the filters before it.
             if let filter = layer.filters.last {
                 var held = layer
                 held.filters.removeLast()
+                // Already at its own moment.
+                held.windows = []
                 // As big as the layer is drawn, as its radius and what's in it are.
                 let scale = space.scale * value(layer.scale)
                 let resolved: Filter =
@@ -646,9 +658,6 @@ public struct Picture {
                             items: items(layers, at: moment, scene: scene, inputs, in: inner),
                             mask: items(mask, at: moment, scene: scene, inputs, in: masking)))
                 ]
-            case .run(let window, let layers):
-                guard let local = window.moment(at: moment) else { return [] }
-                return items(layers, at: local, scene: scene, inputs, in: inner)
             }
         }
     }
