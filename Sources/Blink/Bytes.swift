@@ -38,4 +38,31 @@ enum Bytes {
         }
         return found
     }
+
+    /// What an MP4's or QuickTime's movie box says: how long it lasts, its duration in its timescale's units, and each
+    /// track's kind, `vide` or `soun`, with its boxes.
+    static func movie(_ bytes: [UInt8])
+        -> (length: Length, tracks: [(handler: String, boxes: [(type: String, content: Range<Int>)])])?
+    {
+        guard let moov = boxes(bytes, in: 0..<bytes.count).first(where: { $0.type == "moov" }) else { return nil }
+        let inMovie = boxes(bytes, in: moov.content)
+        guard let mvhd = inMovie.first(where: { $0.type == "mvhd" }) else { return nil }
+        let start = mvhd.content.lowerBound
+        guard start < bytes.count else { return nil }
+        let wide = bytes[start] == 1
+        guard let timescale = bigEndian(bytes, at: start + (wide ? 20 : 12), count: 4), timescale > 0,
+            let duration = bigEndian(bytes, at: start + (wide ? 24 : 16), count: wide ? 8 : 4),
+            let length = Length(Duration.seconds(duration) / timescale)
+        else { return nil }
+        let tracks = inMovie.filter { $0.type == "trak" }.compactMap {
+            trak -> (handler: String, boxes: [(type: String, content: Range<Int>)])? in
+            let inTrack = boxes(bytes, in: trak.content)
+            guard let mdia = inTrack.first(where: { $0.type == "mdia" }),
+                let hdlr = boxes(bytes, in: mdia.content).first(where: { $0.type == "hdlr" }),
+                let handler = text(bytes, at: hdlr.content.lowerBound + 8)
+            else { return nil }
+            return (handler, inTrack)
+        }
+        return (length, tracks)
+    }
 }

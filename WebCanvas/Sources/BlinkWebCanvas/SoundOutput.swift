@@ -25,10 +25,17 @@ final class SoundOutput {
         (context, self.scene) = (try AudioContext(), scene)
     }
 
-    /// Decodes each sound's clip from its file. One the page can't decode is logged and stays silent.
-    func load(_ sounds: [Composition.Sound], files: (VideoAsset) -> [UInt8]?) async throws(JSException) {
+    /// Decodes each sound from its file: a video's is the file its picture came from, already here; an audio's is
+    /// its bytes, or fetched from its URL. One the page can't get or decode is logged and stays silent.
+    func load(_ sounds: [Composition.Sound], videos: (VideoAsset) -> [UInt8]?) async throws(JSException) {
         for sound in sounds {
-            guard let bytes = files(sound.asset), let file = JSTypedArray<UInt8>(bytes).jsObject.buffer.object else {
+            let bytes: [UInt8]? =
+                switch sound.file {
+                case .video(let asset): videos(asset)
+                case .audio(let asset): await Self.bytes(of: asset.source)
+                }
+            guard let bytes, let file = JSTypedArray<UInt8>(bytes).jsObject.buffer.object else {
+                try pageConsole.error("Blink: the sound \(sound.file.name) couldn't be loaded")
                 continue
             }
             do {
@@ -37,7 +44,25 @@ final class SoundOutput {
                 else { continue }
                 self.sounds.append((sound, buffer, length))
             } catch {
-                try pageConsole.error("Blink: the sound of \(sound.asset.name) couldn't be decoded")
+                try pageConsole.error("Blink: the sound \(sound.file.name) couldn't be decoded")
+            }
+        }
+    }
+
+    /// A file's bytes: what it was given, or what's at its URL; none when that can't be fetched.
+    private static func bytes(of source: FileSource) async -> [UInt8]? {
+        switch source {
+        case .file(let bytes): return bytes
+        case .url(let url):
+            do {
+                guard let response = try await JSPromise(try fetchFile(url.absoluteString))?.value.object,
+                    response.ok.boolean == true,
+                    let read = try await JSPromise(from: response.bytes!())?.value,
+                    let bytes = JSTypedArray<UInt8>.construct(from: read)
+                else { return nil }
+                return bytes.withUnsafeBytes { Array($0) }
+            } catch {
+                return nil
             }
         }
     }

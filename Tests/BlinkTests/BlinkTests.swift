@@ -1281,6 +1281,24 @@ struct SeedTests {
         #expect(track.value(at: FrameRate.fps60.moment(of: Scene(length: .seconds(1)) {}.frames[17])) == 0)
     }
 
+    @Test func timeAtARateIsExact() {
+        // Through windows at a rate: twice, half, a third of a time are what they are, to the attosecond below.
+        func own(_ rate: Double, at holder: Moment) -> Moment? {
+            Run.Window(start: .start, end: .withHolder, pace: .rate(rate)).moment(at: holder)
+        }
+        #expect(own(2, at: .milliseconds(300)) == .milliseconds(600))
+        #expect(own(0.5, at: .seconds(7)) == .milliseconds(3500))
+        #expect(
+            own(0.25, at: FrameRate.fps60.moment(of: Scene(length: .seconds(1)) {}.frames[7])).map {
+                $0.sinceStart == Duration.seconds(7) / 240
+                    || $0.sinceStart == Duration.seconds(7) / 240 - .init(attoseconds: 1)
+            } == true)
+        #expect(own(1, at: .seconds(0.123456789)) == .seconds(0.123456789))
+        // An instant short of four seconds, at half speed, is short of two.
+        let short = Moment.seconds(4).advanced(by: .zero - Duration(attoseconds: 1))
+        #expect(own(0.5, at: short).map { $0 < .seconds(2) } == true)
+    }
+
     @Test func beforeTheStartIsAMoment() {
         let before = Moment.start - .seconds(1)
         #expect(before < .start && before.sinceStart == .seconds(-1))
@@ -1290,5 +1308,111 @@ struct SeedTests {
         // A gap between moments can be negative; a length can't.
         #expect(Length(before.since(.start)) == nil && Length(Moment.start.since(before)) == .seconds(1))
         #expect(Length.seconds(1) - .seconds(3) == .zero)
+    }
+}
+
+@Suite struct AudioTests {
+    /// A WAV file of silence: one channel of 16-bit samples.
+    static func wav(seconds: Int, rate: Int = 48000) -> [UInt8] {
+        func little(_ value: Int, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(value >> (8 * $0) & 0xff) } }
+        let data = seconds * rate * 2
+        return Array("RIFF".utf8) + little(36 + data, 4) + Array("WAVEfmt ".utf8) + little(16, 4) + little(1, 2)
+            + little(1, 2) + little(rate, 4) + little(rate * 2, 4) + little(2, 2) + little(16, 2)
+            + Array("data".utf8) + little(data, 4) + [UInt8](repeating: 0, count: data)
+    }
+    static func asset(seconds: Int = 2) throws -> AudioAsset {
+        try #require(AudioAsset(name: "tone", bytes: wav(seconds: seconds)))
+    }
+    static func stretches(_ scene: Scene) -> [Composition.Sound.Stretch] {
+        Composition(scene, measure: CompositionTests.measure).sounds.flatMap { $0.stretches(in: scene) }
+    }
+
+    @Test func aWavFilesLengthIsReadFromItsHeader() throws {
+        let asset = try Self.asset(seconds: 3)
+        #expect(asset.format == .wav && asset.length == .seconds(3))
+        #expect(AudioAsset(name: "tone", bytes: Array(Self.wav(seconds: 1).prefix(20))) == nil)
+        #expect(AudioAsset(name: "not a name", bytes: Self.wav(seconds: 1)) == nil)
+        #expect(AudioAsset(name: "noise", bytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) == nil)
+    }
+
+    @Test func aSoundPlaysItsFileFromWhereItsTimeStarts() throws {
+        let asset = try Self.asset()
+        // From the scene's start, it sounds for as long as its file is, then it's silent.
+        let plain = Self.stretches(Scene(length: .seconds(6)) { Audio(asset) })
+        #expect(plain.count == 1 && plain.first?.scene == 0...2 && plain.first?.clip == 0...2)
+        // In a run, it starts when the run does.
+        let later = Self.stretches(Scene(length: .seconds(6)) { Run(from: .seconds(3)) { Audio(asset) } })
+        #expect(later.count == 1 && later.first?.scene == 3...5 && later.first?.clip == 0...2)
+    }
+
+    @Test func aSoundsTimeIsWhatAnyElementsIs() throws {
+        let asset = try Self.asset()
+        // At half speed it takes twice as long.
+        let slow = Self.stretches(Scene(length: .seconds(6)) { Audio(asset).playbackRate(0.5) })
+        #expect(slow.count == 1 && slow.first?.scene == 0...4 && abs((slow.first?.rate ?? 0) - 0.5) < 0.000_1)
+        // Looped, it starts again each time.
+        let looped = Self.stretches(Scene(length: .seconds(6)) { Audio(asset).loop(every: asset.length) })
+        #expect(looped.map(\.scene) == [0...2, 2...4, 4...6] && looped.allSatisfy { $0.clip == 0...2 })
+        // Where its time is held, it's silent.
+        let held = Self.stretches(
+            Scene(length: .seconds(6)) {
+                Audio(asset).currentTime(Track(Moment.start).linear(to: .seconds(1), over: .seconds(1)))
+            })
+        #expect(held.count == 1 && held.first?.scene == 0...1)
+    }
+
+    @Test func aSoundThatStartsOrStartsAgainInsideAFrameLosesNothing() throws {
+        let asset = try Self.asset()
+        func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) < 0.000_001 }
+        // A third of a second isn't a whole number of frames: each time round is heard to its end, and the next
+        // from its start.
+        let looped = Self.stretches(Scene(length: .seconds(1)) { Audio(asset).loop(every: .milliseconds(333)) })
+        #expect(looped.count == 4)
+        #expect(zip(looped, [0, 0.333, 0.666, 0.999]).allSatisfy { close($0.scene.lowerBound, $1) })
+        #expect(zip(looped, [0.333, 0.666, 0.999, 1]).allSatisfy { close($0.scene.upperBound, $1) })
+        #expect(looped.prefix(3).allSatisfy { close($0.clip.lowerBound, 0) && close($0.clip.upperBound, 0.333) })
+        // Starting between two frames, and cut between two.
+        let odd = Self.stretches(
+            Scene(length: .seconds(4)) {
+                Run(from: .milliseconds(1005), end: .after(.milliseconds(1503))) { Audio(asset) }
+            })
+        #expect(odd.count == 1)
+        #expect(close(odd[0].scene.lowerBound, 1.005) && close(odd[0].scene.upperBound, 2.508))
+        #expect(close(odd[0].clip.lowerBound, 0) && close(odd[0].clip.upperBound, 1.503))
+    }
+
+    @Test func aSoundIsAsLoudAsItsVolumeAndSilentWhenMuted() throws {
+        let asset = try Self.asset()
+        let scene = Scene(length: .seconds(2)) {
+            Audio(asset).volume(Track(Volume.full).linear(to: .silent, over: .seconds(2)))
+        }
+        let sound = try #require(Composition(scene, measure: CompositionTests.measure).sounds.first)
+        #expect(sound.playing(at: .seconds(1))?.volume == Volume(clamping: 0.5))
+        #expect(sound.playing(at: .seconds(1))?.moment == .seconds(1))
+        let muted = Scene(length: .seconds(2)) { Audio(asset).muted() }
+        #expect(Composition(muted, measure: CompositionTests.measure).sounds.isEmpty)
+    }
+
+    @Test func aSoundDrawsNothingAndTakesNoRoom() throws {
+        let asset = try Self.asset()
+        func boxes(@ElementBuilder _ elements: () -> Elements) -> [Point] {
+            let scene = Scene(length: .seconds(1)) { Stack(.vertical, spacing: 20) { elements() } }
+            return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+                if case .box(let box) = $0 { box.center } else { nil }
+            }
+        }
+        let size = Size(width: 100, height: 50)
+        let with = boxes {
+            Box(size: size)
+            Audio(asset)
+            Box(size: size)
+        }
+        let without = boxes {
+            Box(size: size)
+            Box(size: size)
+        }
+        #expect(with == without && with.count == 2)
+        let alone = Scene(length: .seconds(1)) { Audio(asset) }
+        #expect(Composition(alone, measure: CompositionTests.measure).picture(at: .start).items.isEmpty)
     }
 }

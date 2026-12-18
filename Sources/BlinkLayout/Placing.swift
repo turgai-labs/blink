@@ -46,7 +46,8 @@ extension Composition {
         var along = 0.0
         return nodes.enumerated().map { place, node in
             let frame = frame(node, offered: .zero, font: font, measure)
-            defer { along += length(frame) + spacing.points }
+            // A sound takes no room, so no space is left after it either.
+            defer { if node.takesRoom { along += length(frame) + spacing.points } }
             return layer(
                 node, prefix.appending(node.step(at: place)), slot: Rect(origin: corner(frame, along), size: frame),
                 room: .zero, in: parent, timing: timing, font: font, measure, &tree)
@@ -65,6 +66,22 @@ extension Composition {
         let windows: [Run.Window] =
             if case .run(let window, _) = node.content { [window] + node.windows } else { node.windows }
         let timing = windows.reversed().reduce(holder) { $0.inside($1) }
+        // What sounds here is one of the scene's sounds, on this time.
+        switch node.content {
+        case .audio(let audio) where !audio.isMuted:
+            tree.sounds.append(
+                Composition.Sound(identity: identity, file: .audio(audio.asset)) { scene, inputs in
+                    timing.shown(scene, inputs).flatMap { audio.playing(at: $0, inputs) }
+                })
+        case .video(let video) where video.asset.hasSound && !video.isMuted:
+            tree.sounds.append(
+                Composition.Sound(identity: identity, file: .video(video.asset)) { scene, inputs in
+                    timing.shown(scene, inputs).map {
+                        (.seconds(video.moment(at: $0, inputs).seconds), video.volume.value(at: $0, inputs))
+                    }
+                })
+        default: break
+        }
         // What it holds is offered the room inside its padding, as SwiftUI's padding offers.
         let inner = room.inset(node.padding)
         let start = natural(node, offered: inner, font: font, measure)
@@ -78,6 +95,8 @@ extension Composition {
             case .path(let path): (.shape(Layer.Shape(path)), .constant(path.size))
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
+            // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
+            case .audio: (.group([]), .constant(.zero))
             case .text(let text):
                 (.text(lines(text, offered: inner, font: text.font ?? font, measure).text), .constant(start))
             case .camera(_, let nodes):
@@ -194,6 +213,7 @@ extension Composition {
         case .path(let path): return path.size
         case .image(let image): return image.size
         case .video(let video): return video.size
+        case .audio: return .zero
         case .camera: return room
         case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
@@ -211,7 +231,7 @@ extension Composition {
                 height: height ?? Distance(clamping: frames.map({ $0.height.points }).max() ?? 0))
         case .stack(let direction, let spacing, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
-            let spaces = spacing.points * Double(max(0, frames.count - 1))
+            let spaces = spacing.points * Double(max(0, nodes.count(where: { $0.takesRoom }) - 1))
             let (widths, heights) = (frames.map({ $0.width.points }), frames.map({ $0.height.points }))
             switch direction {
             case .layered:

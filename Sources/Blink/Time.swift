@@ -76,8 +76,22 @@ extension Duration {
     /// In seconds, to the nearest a `Double` holds: for a share of something, never to compare times by.
     var seconds: Double { self / .seconds(1) }
 
-    /// This long, a number of times over. Once is itself exactly, which multiplying through a `Double` isn't.
-    package func scaled(by factor: Double) -> Duration { factor == 1 ? self : factor == 0 ? .zero : self * factor }
+    /// This long, a number of times over: worked out in whole attoseconds, to the one below, so half of an instant
+    /// short of four seconds is short of two. A `Double` is a whole number times a power of two, and that's what it's
+    /// multiplied by; only a time too long for that, hours at an odd rate, goes through a `Double`.
+    package func scaled(by factor: Double) -> Duration {
+        guard factor.isFinite, factor != 0 else { return .zero }
+        guard factor.isNormal else { return self * factor }
+        let whole = Int128(factor.significandBitPattern | (1 << 52)) * (factor < 0 ? -1 : 1)
+        let power = Int(factor.exponent) - 52
+        let (product, overflowed) = attoseconds.multipliedReportingOverflow(by: whole)
+        guard !overflowed else { return self * factor }
+        if power >= 0 {
+            guard power < 64, product.magnitude.leadingZeroBitCount > power + 1 else { return self * factor }
+            return Duration(attoseconds: product << Int128(power))
+        }
+        return Duration(attoseconds: -power >= 127 ? (product < 0 ? -1 : 0) : product >> Int128(-power))
+    }
 
     /// What's left of it after as many whole lengths as fit, counted from zero going either way: never negative.
     package func remainder(dividingBy length: Length) -> Duration {

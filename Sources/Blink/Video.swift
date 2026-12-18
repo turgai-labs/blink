@@ -48,24 +48,9 @@ public struct VideoAsset: Hashable {
         let top = Bytes.boxes(bytes, in: 0..<bytes.count)
         let brand = top.first(where: { $0.type == "ftyp" }).flatMap { Bytes.text(bytes, at: $0.content.lowerBound) }
         if let brand, ["avif", "avis", "heic", "heix", "mif1", "msf1"].contains(brand) { return nil }
-        guard let moov = top.first(where: { $0.type == "moov" }) else { return nil }
-        let inMovie = Bytes.boxes(bytes, in: moov.content)
-        // The movie's length: its duration in its timescale's units.
-        guard let mvhd = inMovie.first(where: { $0.type == "mvhd" }) else { return nil }
-        let start = mvhd.content.lowerBound
-        let wide = bytes[start] == 1
-        guard let timescale = Bytes.bigEndian(bytes, at: start + (wide ? 20 : 12), count: 4), timescale > 0,
-            let duration = Bytes.bigEndian(bytes, at: start + (wide ? 24 : 16), count: wide ? 8 : 4),
-            let length = Length(Duration.seconds(duration) / timescale)
-        else { return nil }
-        var (pixels, hasSound): ((width: Int, height: Int)?, Bool) = (nil, false)
-        for trak in inMovie where trak.type == "trak" {
-            let inTrack = Bytes.boxes(bytes, in: trak.content)
-            guard let mdia = inTrack.first(where: { $0.type == "mdia" }),
-                let hdlr = Bytes.boxes(bytes, in: mdia.content).first(where: { $0.type == "hdlr" }),
-                let handler = Bytes.text(bytes, at: hdlr.content.lowerBound + 8)
-            else { continue }
-            if handler == "soun" { hasSound = true }
+        guard let movie = Bytes.movie(bytes) else { return nil }
+        var pixels: (width: Int, height: Int)?
+        for (handler, inTrack) in movie.tracks {
             guard handler == "vide", pixels == nil, let tkhd = inTrack.first(where: { $0.type == "tkhd" }) else {
                 continue
             }
@@ -81,7 +66,8 @@ public struct VideoAsset: Hashable {
             pixels = a == 0 ? (h, w) : (w, h)
         }
         guard let pixels else { return nil }
-        return (brand == "qt  " ? .quickTime : .mp4, pixels, length, hasSound)
+        let hasSound = movie.tracks.contains { $0.handler == "soun" }
+        return (brand == "qt  " ? .quickTime : .mp4, pixels, movie.length, hasSound)
     }
 }
 

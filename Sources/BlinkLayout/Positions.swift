@@ -6,17 +6,22 @@ public struct Timing {
     public let shift: Moment?
     /// Its own moment at a moment of the scene's; before its time starts, its first.
     public let own: (_ scene: Moment) -> Moment
+    /// Its own moment at a moment of the scene's, while every run it's in shows; none while one doesn't.
+    public let shown: (_ scene: Moment, Inputs) -> Moment?
 
     /// The scene's own time, read as it is.
-    public static var scene: Timing { Timing(shift: .start, own: { $0 }) }
+    public static var scene: Timing { Timing(shift: .start, own: { $0 }, shown: { scene, _ in scene }) }
 
     /// The timing of what's in a run held by what has this timing.
     public func inside(_ window: Run.Window) -> Timing {
+        let shown: (Moment, Inputs) -> Moment? = { [shown] scene, inputs in
+            shown(scene, inputs).flatMap { window.moment(at: $0, inputs) }
+        }
         if let shift, window.isShift {
             let start = shift.advanced(by: window.start.sinceStart)
-            return Timing(shift: start, own: { Moment(sinceStart: $0.since(start)) })
+            return Timing(shift: start, own: { Moment(sinceStart: $0.since(start)) }, shown: shown)
         }
-        return Timing(shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) })
+        return Timing(shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) }, shown: shown)
     }
 
     /// The scene's moment as what follows other elements reads them: for a layer whose time is only shifted, never
@@ -37,6 +42,9 @@ struct LayerTree {
         case frame(Anchor)
         case on(Animated<Placement>)
     }
+
+    /// The scene's sounds, as layout comes to them: they aren't layers, as a sound isn't a picture.
+    var sounds: [Composition.Sound] = []
 
     private var parents: [Identity: Identity] = [:]
     private var slots: [Identity: Point] = [:]

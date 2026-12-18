@@ -14,38 +14,49 @@
         public static var pitch: AVAudioTimePitchAlgorithm { .spectral }
 
         /// The mix of a scene's sounds, followed at each of its frames; none when it has no sound.
+        /// The shortest stretch or silence a track is given: a tenth of a millisecond, a few samples.
+        private static var shortest: CMTime { CMTime(value: 100, timescale: 1_000_000) }
+
         public static func of(_ sounds: [Composition.Sound], in scene: Blink.Scene) async throws -> SoundMix? {
             guard !sounds.isEmpty else { return nil }
             let composition = AVMutableComposition()
             var parameters: [AVMutableAudioMixInputParameters] = []
             let perSecond = Double(scene.rate.perSecond)
             let count = scene.frames.count
-            func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
+            // To the microsecond: a stretch can start or end anywhere in a frame.
+            func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 1_000_000) }
             for sound in sounds {
                 // The clip's asset kept while its track is used: a track only holds its asset weakly.
-                let clip = AVURLAsset(url: try Clips.url(of: sound.asset))
+                let file =
+                    switch sound.file {
+                    case .video(let asset): try Clips.url(of: asset)
+                    case .audio(let asset): try Clips.url(of: asset)
+                    }
+                let clip = AVURLAsset(url: file)
                 guard let source = try await clip.loadTracks(withMediaType: .audio).first,
                     let track = composition.addMutableTrack(
                         withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
                 else { continue }
                 let stretches = sound.stretches(in: scene)
-                var end = 0.0
+                // Where the track has been filled to. Each stretch goes in at that, or after a silence when it starts
+                // later: never before it, and never a silence too short to be one, which a track refuses.
+                var filled = CMTime.zero
                 // The sound the track has: often a little less than its movie, by its encoder's delay.
                 let has = try await source.load(.timeRange)
                 let (first, last) = (has.start.seconds, has.end.seconds)
                 for whole in stretches {
                     guard let stretch = whole.within(first...last) else { continue }
-                    if stretch.scene.lowerBound > end {
-                        track.insertEmptyTimeRange(CMTimeRange(start: time(end), end: time(stretch.scene.lowerBound)))
-                    }
-                    let at = time(stretch.scene.lowerBound)
-                    let clipLength = time(stretch.clip.upperBound - stretch.clip.lowerBound)
+                    let starts = time(stretch.scene.lowerBound)
+                    let at = starts - filled > Self.shortest ? starts : filled
+                    let (clipLength, sceneLength) = (
+                        time(stretch.clip.upperBound - stretch.clip.lowerBound), time(stretch.scene.upperBound) - at
+                    )
+                    guard clipLength > Self.shortest, sceneLength > Self.shortest else { continue }
+                    if at > filled { track.insertEmptyTimeRange(CMTimeRange(start: filled, end: at)) }
                     try track.insertTimeRange(
                         CMTimeRange(start: time(stretch.clip.lowerBound), duration: clipLength), of: source, at: at)
-                    track.scaleTimeRange(
-                        CMTimeRange(start: at, duration: clipLength),
-                        toDuration: time(stretch.scene.upperBound - stretch.scene.lowerBound))
-                    end = stretch.scene.upperBound
+                    track.scaleTimeRange(CMTimeRange(start: at, duration: clipLength), toDuration: sceneLength)
+                    filled = at + sceneLength
                 }
                 // Its volume, ramped from each frame to the next where it changes.
                 let input = AVMutableAudioMixInputParameters(track: track)

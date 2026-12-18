@@ -53,6 +53,9 @@ public struct Composition {
     public let scene: Scene
     /// The scene's layers, back to front.
     public let layers: [Layer]
+    /// The scene's sounds: each audio, and each video with sound, that isn't muted, on its own time. Beside the
+    /// layers, not among them, as a sound track is beside a movie's picture.
+    public let sounds: [Sound]
 
     /// Lays a scene out, with text as big as a renderer's engine makes it. Text with no font of its own or around it is
     /// in the system's at 17 points, SwiftUI's body size.
@@ -63,39 +66,39 @@ public struct Composition {
             scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, font: .system(size: 17), measure,
             &tree)
         layers = placed.map { $0.positioned(in: &tree) }
+        sounds = tree.sounds
     }
 
-    /// The scene's sounds: each video with sound that isn't muted, on its own time.
-    public var sounds: [Sound] {
-        func found(in layers: [Layer], local: @escaping (Moment) -> Moment?) -> [Sound] {
-            layers.flatMap { layer -> [Sound] in
-                // Its own moment at a moment of the scene's, through its windows and every one above it.
-                let own: (Moment) -> Moment? =
-                    layer.windows.isEmpty ? local : { scene in local(scene).flatMap { layer.moment(at: $0) } }
-                switch layer.content {
-                case .video(let video) where video.video.asset.hasSound && !video.video.isMuted:
-                    return [Sound(identity: layer.identity, video: video.video, local: own)]
-                default: return found(in: layer.sublayers, local: own)
+    /// A sound in a scene, a video's or an audio's: which moment of its file sounds, and how loud, at each moment of
+    /// the scene it sounds at.
+    public struct Sound {
+        /// The file a sound is in.
+        public enum File: Hashable {
+            case video(VideoAsset)
+            case audio(AudioAsset)
+
+            public var name: String {
+                switch self {
+                case .video(let asset): asset.name
+                case .audio(let asset): asset.name
+                }
+            }
+            public var source: FileSource {
+                switch self {
+                case .video(let asset): asset.source
+                case .audio(let asset): asset.source
                 }
             }
         }
-        return found(in: layers) { $0 }
-    }
 
-    /// A video's sound in a scene: which moment of its clip plays, and how loud, at each moment of the scene it plays.
-    public struct Sound {
         public let identity: Identity
-        public let video: Blink.Video
-        /// The video's layer's own moment at a moment of the scene, while it's in the scene.
-        let local: (Moment) -> Moment?
+        public let file: File
+        /// What sounds at a moment of the scene; nothing while it isn't in the scene, or is outside its file.
+        let sounding: (_ scene: Moment, Inputs) -> (moment: Moment, volume: Volume)?
 
-        public var asset: VideoAsset { video.asset }
-
-        /// What plays at a moment of the scene; nothing while the video isn't in it.
-        public func playing(at moment: Moment, _ inputs: Inputs = .none) -> (
-            moment: Blink.Video.Moment, volume: Volume
-        )? {
-            local(moment).map { (video.moment(at: $0, inputs), video.volume.value(at: $0, inputs)) }
+        /// What sounds at a moment of the scene: the moment of its file, and how loud. Nothing while it's silent.
+        public func playing(at moment: Moment, _ inputs: Inputs = .none) -> (moment: Moment, volume: Volume)? {
+            sounding(moment, inputs)
         }
     }
 

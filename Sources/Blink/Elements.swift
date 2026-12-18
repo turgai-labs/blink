@@ -44,6 +44,8 @@ public struct Node: Element {
         case path(Path)
         case image(Image)
         case video(Video)
+        /// A sound: nothing to draw, and no room taken.
+        case audio(Audio)
         /// Elements seen through a camera on a point.
         case camera(on: Animated<Placement>, [Node])
         /// Elements in a space of their own, moving together.
@@ -105,6 +107,7 @@ public struct Node: Element {
         case .path: "path"
         case .image: "image"
         case .video: "video"
+        case .audio: "audio"
         case .camera: "camera"
         case .text: "text"
         case .group: "group"
@@ -137,6 +140,11 @@ public struct Node: Element {
         change(&node)
         node.given.insert(modifier)
         return node
+    }
+
+    /// Whether it takes room where it's laid out: a sound alone doesn't.
+    public var takesRoom: Bool {
+        if case .audio = content { padding != .zero || background != nil } else { true }
     }
 
     /// The node given a filter, after those it has, on the picture of everything given before it. Only a time of

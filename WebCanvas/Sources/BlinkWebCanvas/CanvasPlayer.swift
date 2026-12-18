@@ -47,7 +47,7 @@ public final class CanvasPlayer {
         let sounds = composition.sounds
         if !sounds.isEmpty {
             let output = try SoundOutput(scene: composition.scene)
-            try await output.load(sounds) { [renderer] in renderer.fileBytes(of: $0) }
+            try await output.load(sounds, videos: { [renderer] in renderer.fileBytes(of: $0) })
             sound = output
         }
         try draw()
