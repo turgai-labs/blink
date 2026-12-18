@@ -4,7 +4,7 @@ extension Layer {
     /// A line laid out: its points in its own space, which is the space of what holds it unless it's moved.
     public struct Line {
         /// The points layout worked out: the ones it was given, whatever its kind.
-        public let points: [Animated<Point>]
+        public let points: [Course<Point>]
         public let kind: Kind
         public let color: Animated<Color>
         public let width: Animated<Distance>
@@ -28,7 +28,7 @@ extension Layer {
             )
         }
 
-        private init(_ line: Line, points: [Animated<Point>]) {
+        private init(_ line: Line, points: [Course<Point>]) {
             (self.points, kind, placements) = (points, line.kind, line.placements)
             (color, width, cap, insets, trim, arrows, radius) = (
                 line.color, line.width, line.cap, line.insets, line.trim, line.arrows, line.radius
@@ -36,14 +36,17 @@ extension Layer {
         }
 
         /// The line with its points worked out.
-        func resolved(_ points: [Animated<Point>]) -> Line { Line(self, points: points) }
+        func resolved(_ points: [Course<Point>]) -> Line { Line(self, points: points) }
 
-        /// Its path and what of it shows at a moment, in the space its points are in, `scale` times as big.
+        /// Its path and what of it shows at a moment of its own time, which is a moment of the scene's, in the space
+        /// its points are in, `scale` times as big.
         public func drawing(
-            at moment: Moment, _ inputs: Inputs, scale: Double = 1, place: (Point) -> Point = { $0 }
+            at moment: Moment, scene: Moment, _ inputs: Inputs, scale: Double = 1, place: (Point) -> Point = { $0 }
         ) -> Drawing {
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
-            let path = Path(points.map { place(value($0)) }, kind: kind, radius: radius.points * scale)
+            let path = Path(
+                points.map { place($0.value(own: moment, scene: scene, inputs)) }, kind: kind,
+                radius: radius.points * scale)
             let length = path.length
             let usable = max(0, length - scale * (insets.start.points + insets.end.points))
             func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }

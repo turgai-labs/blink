@@ -375,8 +375,8 @@ extension SVGRenderer {
                 attribute("stroke", keys(line.color, start: start).map(Format.color)),
                 attribute("stroke-width", keys(line.width, start: start).map { Format.number($0.points) }),
             ]
-            if line.points.allSatisfy({ if case .constant = $0 { true } else { false } }), line.arrows == nil {
-                let path = line.drawing(at: .start, inputs).path
+            if line.points.allSatisfy({ $0.constant != nil }), line.arrows == nil {
+                let path = line.drawing(at: .start, scene: .start, inputs).path
                 let length = path.length
                 let (before, after) = (line.insets.start.points, line.insets.end.points)
                 let usable = max(0, length - before - after)
@@ -403,7 +403,7 @@ extension SVGRenderer {
                     ])
             }
             let drawings = sampled(from: .start, to: length.fromStart) { moment in
-                line.drawing(at: moment.since(start)?.fromStart ?? .start, inputs)
+                line.drawing(at: moment.since(start)?.fromStart ?? .start, scene: moment, inputs)
             }
             let stroke = element(
                 "path",
@@ -507,6 +507,15 @@ extension SVGRenderer {
         }
 
         // MARK: Courses
+
+        /// A course layout worked out, over the scene: one on the layer's own time as any property's, one that follows
+        /// other elements sampled at the scene's own moments.
+        func keys<Value>(_ course: Course<Value>, start: Moment) -> Keys<Value> {
+            switch course {
+            case .own(let animated): keys(animated, start: start)
+            case .following(let follow): sampled(from: .start, to: length.fromStart) { follow($0) }
+            }
+        }
 
         /// A property's course over the scene, for a mark whose time begins at `start`.
         func keys<Value>(_ animated: Animated<Value>, start: Moment) -> Keys<Value> {

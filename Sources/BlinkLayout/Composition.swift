@@ -107,7 +107,7 @@ public struct Composition {
     public func picture(at moment: Moment, _ inputs: Inputs = .none) -> Picture {
         Picture(
             size: scene.size, background: scene.background,
-            items: Picture.items(layers, at: moment, inputs, in: .scene))
+            items: Picture.items(layers, at: moment, scene: moment, inputs, in: .scene))
     }
 }
 
@@ -118,10 +118,10 @@ public struct Layer {
     public let identity: Identity
     public let content: Content
     /// Where its anchor is, in the space of what holds it: a group's, from its frame's top left, or the scene's.
-    public let position: Animated<Point>
+    public let position: Course<Point>
     /// The point of its own its position is, and that it scales and turns around, as After Effects' Anchor Point: a
     /// point of its frame, or for a camera, the point it's on.
-    public let anchor: Animated<Point>
+    public let anchor: Course<Point>
     public let size: Animated<Size>
     public let scale: Animated<Scale>
     /// How far it's turned around its anchor.
@@ -509,7 +509,9 @@ public struct Picture {
         }
     }
 
-    static func items(_ layers: [Layer], at moment: Moment, _ inputs: Inputs, in space: Space) -> [Item] {
+    /// Layers' items at a moment of their own time, which is a moment of the scene's.
+    static func items(_ layers: [Layer], at moment: Moment, scene: Moment, _ inputs: Inputs, in space: Space) -> [Item]
+    {
         layers.flatMap { layer -> [Item] in
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
             // Its last filter is on the picture of all it is with the filters before it.
@@ -530,13 +532,13 @@ public struct Picture {
                     .filtered(
                         Filtered(
                             identity: layer.identity.appending(.filter(held.filters.count)),
-                            items: items([held], at: moment, inputs, in: space), filter: resolved))
+                            items: items([held], at: moment, scene: scene, inputs, in: space), filter: resolved))
                 ]
             }
             let size = value(layer.size)
             let inner = space.inside(
-                at: value(layer.position),
-                anchor: value(layer.anchor),
+                at: layer.position.value(own: moment, scene: scene, inputs),
+                anchor: layer.anchor.value(own: moment, scene: scene, inputs),
                 scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
             let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
             let center = inner.point(Point(x: size.width.points / 2, y: size.height.points / 2))
@@ -583,7 +585,8 @@ public struct Picture {
                     .line(
                         Line(
                             identity: layer.identity,
-                            drawing: line.drawing(at: moment, inputs, scale: scale.factor, place: inner.point),
+                            drawing: line.drawing(
+                                at: moment, scene: scene, inputs, scale: scale.factor, place: inner.point),
                             color: value(line.color), width: value(line.width).scaled(scale), cap: line.cap,
                             opacity: opacity))
                 ]
@@ -632,19 +635,20 @@ public struct Picture {
                             size: video.size.scaled(scale), rotation: rotation, opacity: opacity))
                 ]
             case .group(let layers):
-                return items(layers, at: moment, inputs, in: inner)
+                return items(layers, at: moment, scene: scene, inputs, in: inner)
             case .masked(let layers, let mask):
                 // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
                 let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
                 return [
                     .masked(
                         Masked(
-                            identity: layer.identity, items: items(layers, at: moment, inputs, in: inner),
-                            mask: items(mask, at: moment, inputs, in: masking)))
+                            identity: layer.identity,
+                            items: items(layers, at: moment, scene: scene, inputs, in: inner),
+                            mask: items(mask, at: moment, scene: scene, inputs, in: masking)))
                 ]
             case .run(let window, let layers):
                 guard let local = window.moment(at: moment) else { return [] }
-                return items(layers, at: local, inputs, in: inner)
+                return items(layers, at: local, scene: scene, inputs, in: inner)
             }
         }
     }

@@ -131,7 +131,7 @@ extension Composition {
             size: frame, scale: node.scale, rotation: node.rotation, startTime: startTime, named: node.name)
         guard wrapped else {
             return Layer(
-                identity: identity, content: content, position: .constant(.zero), anchor: .constant(.zero),
+                identity: identity, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
                 size: natural,
                 scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters)
         }
@@ -144,7 +144,8 @@ extension Composition {
             size: natural,
             scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
         let held = Layer(
-            identity: inside, content: content, position: .constant(.zero), anchor: .constant(.zero), size: natural,
+            identity: inside, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
+            size: natural,
             scale: 1,
             rotation: .constant(.zero), opacity: 1, filters: [])
         let background = node.background.map { box in
@@ -156,7 +157,8 @@ extension Composition {
                 anchor: .frame(.center),
                 size: size, scale: 1, rotation: .constant(.zero), startTime: startTime, named: nil)
             return Layer(
-                identity: behind, content: .box(Layer.Box(box)), position: .constant(.zero), anchor: .constant(.zero),
+                identity: behind, content: .box(Layer.Box(box)), position: .own(.constant(.zero)),
+                anchor: .own(.constant(.zero)),
                 size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: [])
         }
         let layers = (background.map { [$0] } ?? []) + [held]
@@ -172,7 +174,8 @@ extension Composition {
             case .none: .group(layers)
             }
         return Layer(
-            identity: identity, content: masked, position: .constant(.zero), anchor: .constant(.zero), size: frame,
+            identity: identity, content: masked, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
+            size: frame,
             scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters)
     }
 

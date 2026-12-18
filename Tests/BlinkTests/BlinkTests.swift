@@ -186,7 +186,7 @@ struct CompositionTests {
 
         // Nothing between them moves, so the course stays a track, which the web draws exactly.
         let stack = Composition(scene, measure: Self.measure).layers[1]
-        guard case .group(let held) = stack.content, case .track = held[0].position else {
+        guard case .group(let held) = stack.content, case .own(.track) = held[0].position else {
             Issue.record("the text's course isn't a track")
             return
         }
@@ -580,6 +580,11 @@ struct VideoSamplesTests {
         // The frame showing a little after 2/60 is the third stored.
         #expect(picture.index(at: Video.Moment(clamping: 2.5 / 60)) == 2)
         #expect(picture.index(at: .start) == 0)
+        // A hair short of the frame at 23/60, as sixtieths added up are, is that frame.
+        let short = stride(from: 0.0, to: 0.39, by: 1.0 / 60).map { $0 }[23]
+        #expect(
+            short < 23.0 / 60
+                && picture.samples[picture.index(at: Video.Moment(clamping: short))].time.seconds == 23.0 / 60)
         let last = picture.index(at: 100)
         #expect(picture.samples.allSatisfy { $0.time <= picture.samples[last].time })
         let start = picture.syncIndex(for: last)

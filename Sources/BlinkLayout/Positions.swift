@@ -24,8 +24,8 @@ struct LayerTree {
     private var names: [String: Identity] = [:]
     /// Where each character of a text is, in the space of the layer that draws it.
     private var characters: [Identity: [Rect]] = [:]
-    private var positions: [Identity: Animated<Point>] = [:]
-    private var anchors: [Identity: Animated<Point>] = [:]
+    private var positions: [Identity: Course<Point>] = [:]
+    private var anchors: [Identity: Course<Point>] = [:]
     private var resolving: Set<Identity> = []
 
     /// A layer: in a parent's space, or the scene's; its slot's point at its anchor; and its placement.
@@ -50,8 +50,8 @@ struct LayerTree {
     /// Where each character a layer draws is, in its own space.
     mutating func add(characters: [Rect], of identity: Identity) { self.characters[identity] = characters }
 
-    /// Where a layer's anchor is in its parent's space, over its own time.
-    mutating func position(of identity: Identity) -> Animated<Point> {
+    /// Where a layer's anchor is in its parent's space.
+    mutating func position(of identity: Identity) -> Course<Point> {
         if let known = positions[identity] { return known }
         guard let placement = placements[identity], let slot = slots[identity], let startTime = startTimes[identity]
         else { preconditionFailure("\(identity) wasn't placed") }
@@ -62,15 +62,15 @@ struct LayerTree {
         return position
     }
 
-    /// Where a layer's anchor is in its own space, over its own time: a point of its frame, or the point it's on.
-    mutating func anchor(of identity: Identity) -> Animated<Point> {
+    /// Where a layer's anchor is in its own space: a point of its frame, or the point it's on.
+    mutating func anchor(of identity: Identity) -> Course<Point> {
         if let known = anchors[identity] { return known }
         guard let anchoring = anchorings[identity], let size = sizes[identity], let startTime = startTimes[identity]
         else { preconditionFailure("\(identity) wasn't placed") }
-        let anchor: Animated<Point>
+        let anchor: Course<Point>
         switch anchoring {
         case .frame(let fraction):
-            anchor = size.map { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) }
+            anchor = .own(size.map { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) })
         case .on(let placement):
             precondition(resolving.insert(identity).inserted, "\(identity) is anchored on where it is itself")
             defer { resolving.remove(identity) }
@@ -86,8 +86,8 @@ struct LayerTree {
         return anchor
     }
 
-    /// A placement worked out in the space of what holds a layer, over the layer's own time: what a line's points are.
-    mutating func resolve(_ placement: Placement, for identity: Identity) -> Animated<Point> {
+    /// A placement worked out in the space of what holds a layer: what a line's points are.
+    mutating func resolve(_ placement: Placement, for identity: Identity) -> Course<Point> {
         guard let startTime = startTimes[identity] else { preconditionFailure("\(identity) wasn't placed") }
         return Self.course(
             .constant(placement), of: references(.constant(placement), slot: .zero, in: parents[identity]), startTime)
@@ -101,17 +101,19 @@ struct LayerTree {
         return Dictionary(uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: space)) })
     }
 
-    /// A placement's course over a layer's own time, from the points it refers to: a track stays a track while they
-    /// all hold still.
+    /// A placement's course, from the points it refers to. While they all hold still it's on the layer's own time,
+    /// and a track stays a track. When one moves, it follows them at the scene's moment, with the placement's own
+    /// track read at the layer's moment then: the scene's clock is read, never worked back from the layer's.
+    /// Before the layer's time starts, it's as at its start.
     private static func course(
         _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ startTime: Moment
-    ) -> Animated<Point> {
+    ) -> Course<Point> {
         let still = points.compactMapValues({ $0.constant })
-        if still.count == points.count { return placement.map { sum($0, still) } }
-        return .function { moment in
+        if still.count == points.count { return .own(placement.map { sum($0, still) }) }
+        return .following { scene in
             sum(
-                placement.value(at: moment, .none),
-                points.mapValues { $0.value(at: moment + startTime.sinceStart, .none) })
+                placement.value(at: scene.since(startTime)?.fromStart ?? .start, .none),
+                points.mapValues { $0.value(at: max(scene, startTime), .none) })
         }
     }
 
@@ -134,7 +136,7 @@ struct LayerTree {
             // Its position is its own anchor's point, in its parent's space; another point of its frame is in its own.
             guard let at else {
                 return convert(
-                    position(of: other).onSceneTime(from: startTimes[other]!), from: parents[other], to: space)
+                    position(of: other).onScene(from: startTimes[other]!), from: parents[other], to: space)
             }
             return convert(
                 sizes[other]!.onSceneTime(from: startTimes[other]!).map {
@@ -185,8 +187,8 @@ struct LayerTree {
         guard let startTime = startTimes[layer], let scale = scales[layer]?.onSceneTime(from: startTime),
             let rotation = rotations[layer]?.onSceneTime(from: startTime)
         else { preconditionFailure("\(layer) wasn't placed") }
-        let position = position(of: layer).onSceneTime(from: startTime)
-        let anchor = anchor(of: layer).onSceneTime(from: startTime)
+        let position = position(of: layer).onScene(from: startTime)
+        let anchor = anchor(of: layer).onScene(from: startTime)
         if let point = point.constant, let at = position.constant, let anchor = anchor.constant,
             let scale = scale.constant, let rotation = rotation.constant
         {
