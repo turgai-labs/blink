@@ -64,7 +64,7 @@
             let frames = stride(from: 0, to: scene.frames.count, by: draft.everyNthFrame).map { scene.frames[$0] }
             for (index, frame) in frames.enumerated() {
                 let picture = composition.picture(at: frame, inputs(frame))
-                stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
+                try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
                 let buffer = try pool.makeMutablePixelBuffer()
                 try buffer.withUnsafeBuffer { try stage.copy(into: $0) }
                 try await receiver.append(
@@ -93,7 +93,7 @@
             var urls: [URL] = []
             for frame in frames {
                 let picture = composition.picture(at: frame, inputs(frame))
-                stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
+                try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
                 let name =
                     String(repeating: "0", count: max(0, 4 - String(frame.index).count)) + String(frame.index)
                 let url = directory.appending(path: "frame-\(name).png")
@@ -147,7 +147,7 @@
             for (index, (scene, frame)) in cells.enumerated() {
                 let stage = try Stage(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands)
                 let picture = Composition(scene, measure: .coreText).picture(at: frame)
-                stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
+                try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
                 context.draw(try stage.image(), in: grid.rect(of: index))
             }
             guard let image = context.makeImage() else { throw Failure.image }

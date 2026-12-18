@@ -22,7 +22,7 @@ import WebCanvasScenes
             guard let clip else { preconditionFailure("the clip couldn't be read") }
             composition = Composition(
                 (scene == "clip" ? Clip(clip: clip).scene : Sounding(clip: clip).scene), measure: .replaying([]))
-        } else if scene == "showcase" || scene == "soft" {
+        } else if scene == "showcase" || scene == "soft" || scene == "glass" {
             let font =
                 fontBytes.isEmpty
                 ? URL(string: fontURL).flatMap { Typeface(name: "Geist", url: $0) }
@@ -35,8 +35,10 @@ import WebCanvasScenes
             composition =
                 scene == "soft"
                 ? Composition(Soft(typeface: font, horizon: picture).scene, measure: .replaying(Measured.soft))
-                : Composition(
-                    Showcase(typeface: font, horizon: picture).scene, measure: .replaying(Measured.showcase))
+                : scene == "glass"
+                    ? Composition(Glassy(typeface: font, horizon: picture).scene, measure: .replaying(Measured.glassy))
+                    : Composition(
+                        Showcase(typeface: font, horizon: picture).scene, measure: .replaying(Measured.showcase))
         } else {
             composition = Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
         }

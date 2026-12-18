@@ -31,6 +31,8 @@ for (name, scene, seconds) in [
     ("showcase", Showcase(typeface: geist, horizon: horizon).scene, [0.5, 1.5, 2.5, 3.5]),
     ("clip", Clip(clip: clip).scene, [1.0, 3.0, 4.5, 6.5]),
     ("soft", Soft(typeface: geist, horizon: horizon).scene, [0.2, 2.8]),
+    ("glass", Glassy(typeface: geist, horizon: horizon).scene, [0.0, 1.5]),
+    ("glass-motion", GlassMotion(typeface: geist, horizon: horizon).scene, [0.0, 1.5, 2.9]),
 ] {
     let frames = seconds.map { scene.frame(at: .seconds($0)) }
     try await renderer.stills(scene, at: frames, to: out.appending(path: name))

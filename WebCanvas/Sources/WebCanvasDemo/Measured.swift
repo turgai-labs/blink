@@ -204,4 +204,28 @@ enum Measured {
                 ]),
         ]
     }
+
+    /// glassy's text, as Core Text measured it.
+    static var glassy: [Measure.Answer] {
+        [
+            Measure.Answer(
+                string: "behind the glass", typeface: "Geist",
+                size: Distance(clamping: 44.0), weight: Font.Weight(clamping: 700.0),
+                width: Distance(clamping: 1280.0),
+                lines: [
+                    Measure.Line(
+                        "behind the glass",
+                        size: Size(
+                            width: Distance(clamping: 356.17905468749996), height: Distance(clamping: 57.20013427734375)
+                        ),
+                        baseline: Distance(clamping: 44.22021484375),
+                        offsets: [
+                            0.0, 27.675930175781247, 53.873450683593745, 80.40539697265623, 92.77813037109374,
+                            119.50367773437499, 147.109208984375, 157.15884765624997, 176.48354882812498,
+                            202.83069189453124, 229.17781347656248, 239.22745214843746, 267.10578124999995,
+                            280.80730175781247, 306.68802978515623, 331.32794384765623, 356.17905468749996,
+                        ])
+                ])
+        ]
+    }
 }

@@ -22,6 +22,8 @@ public final class CanvasRenderer {
     private var filterKnown: Bool?
     /// Canvases a layer is drawn smaller and smaller on, to soften it where the canvas has no filter.
     private var smalls: [(canvas: CanvasElement, context: CanvasContext)] = []
+    /// Glass drawn with WebGL, made the first time a picture has glass.
+    private var glass: CanvasGlass?
 
     /// A renderer for the page's canvas of this id, keeping colours in Display P3 as Blink's are.
     public convenience init(canvas id: String) throws(JSException) {
@@ -162,6 +164,14 @@ public final class CanvasRenderer {
             try context.setShadowOffsetY(offset.y)
             try context.drawCanvas(held.canvas, 0, 0)
             try context.setShadowColor("transparent")
+        case .glass(let look):
+            if glass == nil { glass = try CanvasGlass(width: Int(size.width.points), height: Int(size.height.points)) }
+            guard let glass else {
+                try pageConsole.error("Blink: this page has no WebGL 2 to draw glass with")
+                return
+            }
+            guard let area = Picture.area(of: filtered, look) else { return }
+            try glass.draw(look, shape: held.canvas, behind: context, in: area)
         case .blur(let radius) where radius.points < 0.01:
             try context.drawCanvas(held.canvas, 0, 0)
         case .blur(let radius) where try hasFilter():

@@ -447,6 +447,16 @@ public struct Picture {
     public enum Filter: Hashable {
         case blur(radius: Distance)
         case shadow(color: Color, radius: Distance, offset: Point)
+        /// What's drawn behind the items, seen through glass in their shape.
+        case glass(Glass)
+    }
+
+    /// Glass at a moment: its kind, its tint, and how much bigger than in its own points it's drawn, as how far its
+    /// edges bend and how soft it is are.
+    public struct Glass: Hashable {
+        public let variant: Blink.Glass.Variant
+        public let tint: Color?
+        public let scale: Double
     }
 
     /// Items drawn as one picture, with a filter on it.
@@ -468,9 +478,99 @@ public struct Picture {
     }
 
     /// Every item it shows, each followed by the items it holds.
+    /// What's drawn before an item, as a renderer draws one after another, those behind first: every item before it,
+    /// and of each item holding it, what it holds before it, its mask whole. What glass sees through it.
+    public static func items(_ items: [Item], before identity: Identity) -> [Item] {
+        var kept: [Item] = []
+        for item in items {
+            if item.identity == identity { return kept }
+            let held = Picture.everyItem(of: item.subitems).contains { $0.identity == identity }
+            guard held else {
+                kept.append(item)
+                continue
+            }
+            switch item {
+            case .masked(let masked):
+                kept.append(
+                    .masked(
+                        Masked(
+                            identity: masked.identity, items: Self.items(masked.items, before: identity),
+                            mask: masked.mask)))
+            case .filtered(let filtered):
+                kept.append(
+                    .filtered(
+                        Filtered(
+                            identity: filtered.identity, items: Self.items(filtered.items, before: identity),
+                            filter: filtered.filter)))
+            case .box, .text, .line, .shape, .image, .video: break
+            }
+            return kept
+        }
+        return kept
+    }
+
+    /// The smallest rectangle, in the scene's points, that holds everything the items draw, turned as they are:
+    /// how far a renderer needs to look for them. Lines and shapes by the points their paths pass through and bend
+    /// towards, with a line's width; none when there's nothing.
+    public static func bounds(of items: [Item]) -> Rect? {
+        var (left, top, right, bottom) = (Double.infinity, Double.infinity, -Double.infinity, -Double.infinity)
+        func include(_ point: Point) {
+            (left, right, top, bottom) = (
+                min(left, point.x), max(right, point.x), min(top, point.y), max(bottom, point.y)
+            )
+        }
+        func include(center: Point, size: Size, rotation: Angle) {
+            let (w, h) = (size.width.points / 2, size.height.points / 2)
+            for (x, y) in [(-w, -h), (w, -h), (w, h), (-w, h)] {
+                include(
+                    Point(
+                        x: center.x + rotation.cosine * x - rotation.sine * y,
+                        y: center.y + rotation.sine * x + rotation.cosine * y))
+            }
+        }
+        func include(_ path: Layer.Path, width: Double) {
+            var points = [path.start]
+            for segment in path.segments {
+                switch segment {
+                case .move(let to), .line(let to): points.append(to)
+                case .quadratic(let control, let to): points += [control, to]
+                case .cubic(let control1, let control2, let to): points += [control1, control2, to]
+                case .close: break
+                }
+            }
+            for point in points {
+                include(Point(x: point.x - width / 2, y: point.y - width / 2))
+                include(Point(x: point.x + width / 2, y: point.y + width / 2))
+            }
+        }
+        for item in everyItem(of: items) {
+            switch item {
+            case .box(let box): include(center: box.center, size: box.size, rotation: box.rotation)
+            case .text(let text): include(center: text.center, size: text.size, rotation: text.rotation)
+            case .image(let image): include(center: image.center, size: image.size, rotation: image.rotation)
+            case .video(let video): include(center: video.center, size: video.size, rotation: video.rotation)
+            case .shape(let shape):
+                let width: Double = if case .stroke(_, let width, _, _, _) = shape.paint { width.points } else { 0 }
+                include(shape.path, width: width)
+            case .line(let line):
+                include(line.drawing.path, width: line.width.points)
+                for head in line.drawing.arrowheads { for point in head { include(point) } }
+            case .masked, .filtered: break
+            }
+        }
+        guard right >= left, bottom >= top else { return nil }
+        return Rect(
+            origin: Point(x: left, y: top),
+            size: Size(width: Distance(clamping: right - left), height: Distance(clamping: bottom - top)))
+    }
+
+    /// Items and every item they hold, those behind first.
+    public static func everyItem(of items: [Item]) -> [Item] {
+        items.flatMap { [$0] + everyItem(of: $0.subitems) }
+    }
+
     public var everyItem: [Item] {
-        func every(_ items: [Item]) -> [Item] { items.flatMap { [$0] + every($0.subitems) } }
-        return every(items)
+        Self.everyItem(of: items)
     }
 
     /// Items showing only where the mask's items are opaque, and as opaque as they are.
@@ -584,6 +684,8 @@ public struct Picture {
                         .shadow(
                             color: value(color), radius: value(radius).scaled(scale),
                             offset: Point(x: offset.x * scale.factor, y: offset.y * scale.factor))
+                    case .glass(let glass):
+                        .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
                     }
                 return [
                     .filtered(

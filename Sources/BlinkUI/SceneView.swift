@@ -3,6 +3,9 @@
     internal import BlinkCoreText
     internal import BlinkAVFoundation
     public import BlinkLayout
+    internal import BlinkMetal
+    internal import Metal
+    internal import os
     public import SwiftUI
     internal import ImageIO
 
@@ -86,7 +89,8 @@
     extension BlinkLayout.Picture {
         /// Draws the picture with SwiftUI, scaled to fit and centred. Text uses the very Core Text font the video draws with.
         func draw(
-            in context: inout GraphicsContext, fitting space: CGSize, frames: (BlinkLayout.Picture.Video) -> CGImage?
+            in context: inout GraphicsContext, fitting space: CGSize,
+            frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?
         ) {
             let (width, height) = (size.width.points, size.height.points)
             let scale = min(space.width / max(width, 1), space.height / max(height, 1))
@@ -94,12 +98,73 @@
             context.scaleBy(x: scale, y: scale)
             context.fill(
                 SwiftUI.Path(CGRect(x: 0, y: 0, width: width, height: height)), with: .color(Self.swiftUI(background)))
-            Self.draw(items, in: context, frames: frames)
+            Self.draw(items, in: context, frames: frames, glass: glassed(frames: frames))
         }
 
-        /// Items in order, those behind first; masked ones only where their mask's items are opaque.
+        /// Each glass in the picture, drawn: what's drawn before it and its shape rendered offscreen in its area only,
+        /// where SwiftUI draws no glass of its own, and the glass made from them by the very Metal glass the video
+        /// output draws with. In order, so glass over glass sees the glass behind it.
+        private func glassed(frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?) -> [Identity: Glassed] {
+            var glassed: [Identity: Glassed] = [:]
+            let (width, height) = (Int(size.width.points.rounded()), Int(size.height.points.rounded()))
+            for case .filtered(let filtered) in everyItem {
+                guard case .glass(let look) = filtered.filter, let area = Picture.area(of: filtered, look),
+                    let glazing = GlassDrawing.glazing(), let space = CGColorSpace(name: CGColorSpace.sRGB)
+                else { continue }
+                // Its area in whole points, within the frame.
+                let (x0, y0) = (max(0, Int(area.origin.x.rounded(.down))), max(0, Int(area.origin.y.rounded(.down))))
+                let (x1, y1) = (
+                    min(width, Int((area.origin.x + area.size.width.points).rounded(.up))),
+                    min(height, Int((area.origin.y + area.size.height.points).rounded(.up)))
+                )
+                guard x1 > x0, y1 > y0 else { continue }
+                let part = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+                func render(_ items: [Item], on ground: Blink.Color) -> CGImage? {
+                    Self.rendered(items, on: ground, part, frames: frames, glass: glassed)
+                }
+                do {
+                    guard let behind = render(Picture.items(items, before: filtered.identity), on: background),
+                        let onBlack = render(filtered.items, on: .black),
+                        let onWhite = render(filtered.items, on: .white)
+                    else { continue }
+                    let image = try glazing.glass(
+                        look, behind: try glazing.texture(of: behind),
+                        shape: (try glazing.texture(of: onBlack), try glazing.texture(of: onWhite)), scale: 1,
+                        colorSpace: space)
+                    glassed[filtered.identity] = Glassed(image: image, rect: part)
+                } catch {
+                    GlassDrawing.log.error("Glass couldn't be drawn: \(error)")
+                }
+            }
+            return glassed
+        }
+
+        /// Glass drawn: a picture of its area, clear but for the glass, and where it goes.
+        struct Glassed {
+            let image: CGImage
+            let rect: CGRect
+        }
+
+        /// The part of the items in a rectangle of the scene, drawn offscreen at one pixel a point, on a colour.
+        private static func rendered(
+            _ items: [Item], on background: Blink.Color, _ part: CGRect,
+            frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?, glass: [Identity: Glassed]
+        ) -> CGImage? {
+            let renderer = ImageRenderer(
+                content: Canvas { context, _ in
+                    var context = context
+                    context.translateBy(x: -part.minX, y: -part.minY)
+                    context.fill(SwiftUI.Path(part), with: .color(swiftUI(background)))
+                    draw(items, in: context, frames: frames, glass: glass)
+                }
+                .frame(width: part.width, height: part.height))
+            renderer.scale = 1
+            return renderer.cgImage
+        }
+
         private static func draw(
-            _ items: [Item], in context: GraphicsContext, frames: (BlinkLayout.Picture.Video) -> CGImage?
+            _ items: [Item], in context: GraphicsContext, frames: (BlinkLayout.Picture.Video) -> CGImage?,
+            glass: [Identity: Glassed]
         ) {
             for item in items {
                 switch item {
@@ -112,9 +177,16 @@
                     frames(video).map { draw(video, frame: $0, in: context) }
                 case .masked(let masked):
                     var through = context
-                    through.clipToLayer { mask in draw(masked.mask, in: mask, frames: frames) }
-                    draw(masked.items, in: through, frames: frames)
+                    through.clipToLayer { mask in draw(masked.mask, in: mask, frames: frames, glass: glass) }
+                    draw(masked.items, in: through, frames: frames, glass: glass)
                 case .filtered(let filtered):
+                    // Glass: its picture, made before.
+                    if case .glass = filtered.filter {
+                        if let drawn = glass[filtered.identity] {
+                            context.draw(SwiftUI.Image(decorative: drawn.image, scale: 1), in: drawn.rect)
+                        }
+                        continue
+                    }
                     // Its items as one picture, which SwiftUI blurs or shadows.
                     context.drawLayer { layer in
                         switch filtered.filter {
@@ -122,8 +194,9 @@
                         case .shadow(let color, let radius, let offset):
                             layer.addFilter(
                                 .shadow(color: swiftUI(color), radius: radius.points, x: offset.x, y: offset.y))
+                        case .glass: break
                         }
-                        draw(filtered.items, in: layer, frames: frames)
+                        draw(filtered.items, in: layer, frames: frames, glass: glass)
                     }
                 }
             }
@@ -270,6 +343,28 @@
 
         private static func swiftUI(_ color: Blink.Color) -> SwiftUI.Color {
             SwiftUI.Color(.displayP3, red: color.red, green: color.green, blue: color.blue, opacity: color.alpha.value)
+        }
+    }
+
+    /// The Metal glass the SwiftUI player draws with, made the first time glass is drawn. On the main actor, as
+    /// SwiftUI is.
+    enum GlassDrawing {
+        private static var made: Glazing?
+        static let log = Logger(subsystem: "Blink", category: "glass")
+
+        static func glazing() -> Glazing? {
+            if let made { return made }
+            guard let device = MTLCreateSystemDefaultDevice(), let commands = device.makeCommandQueue() else {
+                return nil
+            }
+            do {
+                let glazing = try Glazing(device: device, commands: commands)
+                made = glazing
+                return glazing
+            } catch {
+                log.error("No Metal glass: \(error)")
+                return nil
+            }
         }
     }
 #endif

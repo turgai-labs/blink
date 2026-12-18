@@ -71,6 +71,8 @@ public struct Node: Element {
     public internal(set) var padding: Insets = .zero
     /// What's drawn behind it, filling its frame; none when nothing is.
     public internal(set) var background: Box?
+    /// What's done to its background's picture; none when nothing is.
+    public internal(set) var backgroundFilters: [Filter] = []
     /// What it shows through, laid out in its frame: it shows where they're opaque. None when it all shows.
     public internal(set) var mask: [Node]?
     /// How its own time is read from the time of what holds it, each one read through the next: the first is
@@ -245,7 +247,7 @@ extension Element {
     }
     /// A box drawn behind the element, filling its frame unless its size says otherwise.
     public func background(_ box: Box) -> some Element {
-        eachNode { $0.modified(.background) { $0.background = box } }
+        eachNode { $0.modified(.background) { ($0.background, $0.backgroundFilters) = (box, []) } }
     }
     /// Shows only where the mask's elements are opaque, and as opaque as they are, as SwiftUI's `mask` and Core
     /// Animation's mask layer do. They're laid out in the element's frame, in its middle, and can move as any element

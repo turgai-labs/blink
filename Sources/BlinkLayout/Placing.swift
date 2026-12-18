@@ -196,7 +196,8 @@ extension Composition {
             return Layer(
                 identity: behind, content: .box(Layer.Box(box)), position: .own(.constant(.zero)),
                 anchor: .own(.constant(.zero)),
-                size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: [], windows: [])
+                size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: node.backgroundFilters,
+                windows: [])
         }
         let layers = (background.map { [$0] } ?? []) + [held]
         // A mask laid out in the frame, in its middle, as a layered stack lays out what it holds.

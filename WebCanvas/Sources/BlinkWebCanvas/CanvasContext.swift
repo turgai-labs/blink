@@ -39,6 +39,11 @@ public import JavaScriptKit
     @JSFunction(jsName: "drawImage") func drawCanvasScaled(
         _ canvas: CanvasElement, _ x: Double, _ y: Double, _ width: Double, _ height: Double
     ) throws(JSException)
+    /// A part of a canvas, drawn into a part of this one.
+    @JSFunction(jsName: "drawImage") func drawCanvasPart(
+        _ canvas: CanvasElement, _ fromX: Double, _ fromY: Double, _ fromWidth: Double, _ fromHeight: Double,
+        _ x: Double, _ y: Double, _ width: Double, _ height: Double
+    ) throws(JSException)
     /// What's drawn casts a soft copy of its shape in this colour: transparent for none.
     @JSSetter func setShadowColor(_ value: String) throws(JSException)
     /// How soft the copy is: about twice a Gaussian blur's standard deviation.

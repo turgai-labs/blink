@@ -21,6 +21,8 @@ public enum Filter {
     case blur(radius: Animated<Distance>)
     /// A soft copy of its shape in one colour behind it, moved by an offset, blurred as `blur` blurs by the radius.
     case shadow(color: Animated<Color>, radius: Animated<Distance>, offset: Point)
+    /// Glass in the shape of the picture: what's drawn behind it, seen through it.
+    case glass(Glass)
 }
 
 /// Effects one after another, in the order they apply: what a body holds.

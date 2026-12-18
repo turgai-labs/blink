@@ -42,7 +42,11 @@ public enum SVGRenderer {
             "<image id=\"\(imageIDs[asset]!)\" width=\"\(asset.pixels.width)\" height=\"\(asset.pixels.height)\" "
                 + "preserveAspectRatio=\"none\" href=\"\(Format.reference(asset))\"/>"
         }
-        let drawing = Drawing(length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs)
+        let backdrops = Backdrop.all(in: composition, inputs: inputs)
+        let drawing = Drawing(
+            length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs, backdrops: backdrops,
+            copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
+            scene: (scene.size, scene.background))
         let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
         let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
@@ -103,6 +107,12 @@ extension SVGRenderer {
         let inputs: Inputs
         /// The id each picture file is defined under, once for the scene.
         let imageIDs: [ImageAsset: String]
+        /// What's behind each glass, by the glass's layer: what it copies, level by level.
+        let backdrops: [Identity: Backdrop]
+        /// The layers some glass copies, which are drawn with an id to copy them by.
+        let copied: Set<Identity>
+        /// The scene's size and background, which every glass sees behind all else.
+        let scene: (size: Size, background: Blink.Color)
         /// A step too short to see, to put two values at one moment: a jump.
         static var instant: Length { .microseconds(100) }
 
@@ -141,7 +151,11 @@ extension SVGRenderer {
                 }
             }
             let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
-            return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
+            let drawn =
+                opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
+            // A layer glass copies, under an id to copy it by.
+            return copied.contains(layer.identity)
+                ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
         }
 
         /// A layer's drawing with its filters on it, the first innermost: each a group drawn through an SVG filter,
@@ -173,6 +187,9 @@ extension SVGRenderer {
                             attribute("flood-color", keys(color, timing: timing).map(Format.color)),
                         ])
                     reach = max(abs(offset.x), abs(offset.y))
+                case .glass(let look):
+                    // Glass is drawn of its own: what's behind it copied, and filtered through its shape.
+                    return glass(look, over: inner, layer: layer, filter: filter.offset, timing: timing)
                 }
                 // A Gaussian is as good as nothing three deviations out.
                 let margin = 3 * (radius.values.map(\.points).max() ?? 0) + reach + max(width, height)
@@ -496,14 +513,14 @@ extension SVGRenderer {
 
         // MARK: Attributes
 
-        private func attribute(_ name: String, _ course: Keys<String>) -> Attribute {
+        func attribute(_ name: String, _ course: Keys<String>) -> Attribute {
             let keys = collapsed(course)
             return Attribute(
                 fixed: "\(name)=\"\(keys.values[0])\"",
                 animation: keys.values.count > 1 ? "<animate attributeName=\"\(name)\"\(timing(keys))/>" : nil)
         }
 
-        private func transform(_ type: String, _ course: Keys<String>) -> Attribute {
+        func transform(_ type: String, _ course: Keys<String>) -> Attribute {
             let keys = collapsed(course)
             return Attribute(
                 fixed: "transform=\"\(type)(\(keys.values[0]))\"",
@@ -566,18 +583,18 @@ extension SVGRenderer {
             ]
         }
 
-        private func timing(_ keys: Keys<String>) -> String {
+        func timing(_ keys: Keys<String>) -> String {
             " values=\"\(keys.values.joined(separator: ";"))\" keyTimes=\"\(keys.moments.map(keyTime).joined(separator: ";"))\""
                 + " keySplines=\"\(keys.curves.map(Format.spline).joined(separator: ";"))\" calcMode=\"spline\""
                 + " dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\""
         }
 
-        private func keyTime(_ moment: Moment) -> String {
+        func keyTime(_ moment: Moment) -> String {
             Format.number(length.seconds > 0 ? min(1, moment.seconds / length.seconds) : 0, decimals: 4)
         }
 
         /// A course that never changes, as its one value.
-        private func collapsed(_ keys: Keys<String>) -> Keys<String> {
+        func collapsed(_ keys: Keys<String>) -> Keys<String> {
             Set(keys.values).count == 1 ? .constant(keys.values[0]) : keys
         }
 
@@ -654,7 +671,7 @@ extension SVGRenderer {
             }
         }
 
-        private func sampled<Value>(from: Moment, to: Moment, _ value: (Moment) -> Value) -> Keys<Value> {
+        func sampled<Value>(from: Moment, to: Moment, _ value: (Moment) -> Value) -> Keys<Value> {
             let count = pieces(from: from, to: to)
             return (1...count).reduce(Keys(moments: [from], values: [value(from)], curves: [])) { keys, index in
                 let at = sampledMoment(index, from: from, to: to)

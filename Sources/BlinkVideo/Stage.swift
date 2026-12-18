@@ -2,6 +2,7 @@
     internal import Blink
     internal import BlinkCoreText
     internal import BlinkLayout
+    internal import BlinkMetal
     internal import CoreImage
     internal import CoreText
     internal import CoreVideo
@@ -26,6 +27,15 @@
         private var drawn: [Identity: Drawn] = [:]
         /// The frames of the videos in the picture being drawn, decoded before it's drawn.
         private var frames: [Identity: CGImage] = [:]
+        /// Each glass's picture for the picture being drawn, made before it's drawn, and where it goes in the scene's
+        /// points.
+        private var glazed: [Identity: (image: CGImage, frame: CGRect)] = [:]
+        /// Glass drawn on the GPU, made the first time a picture has glass.
+        private var glazing: Glazing?
+        private let device: any MTLDevice
+        private let scale: Double
+        /// The scene's background.
+        private let ground: CGColor
         /// Each picture file decoded once.
         private var decoded: [ImageAsset: CGImage] = [:]
 
@@ -42,6 +52,8 @@
             case masked(holder: CALayer, mask: CALayer)
             /// A layer holding what a filtered item holds, with the filter on it.
             case filtered(holder: CALayer)
+            /// A layer showing glass's picture.
+            case glass(CALayer)
 
             /// Its layers in the stage's own tree: hidden together when it isn't in a picture.
             var layers: [CALayer] {
@@ -53,6 +65,7 @@
                 case .contents(let layer): [layer]
                 case .masked(let holder, _): [holder]
                 case .filtered(let holder): [holder]
+                case .glass(let layer): [layer]
                 }
             }
         }
@@ -71,7 +84,7 @@
             scene: Blink.Scene, scale: Double, depth: VideoRenderer.Format.Depth, device: any MTLDevice,
             commands: any MTLCommandQueue
         ) throws {
-            self.commands = commands
+            (self.commands, self.device, self.scale) = (commands, device, scale)
             width = Int((scene.size.width.points * scale).rounded())
             height = Int((scene.size.height.points * scale).rounded())
             (pixelFormat, colorSpace) =
@@ -95,7 +108,8 @@
             let root = CALayer()
             root.frame = CGRect(x: 0, y: 0, width: width, height: height)
             root.isGeometryFlipped = true
-            root.backgroundColor = Self.cgColor(scene.background)
+            ground = Self.cgColor(scene.background)
+            root.backgroundColor = ground
             // Metal counts rows from the top and Core Animation from the bottom: mirror once so frames come out upright.
             root.sublayerTransform = CATransform3DMakeScale(1, -1, 1)
             content.anchorPoint = .zero
@@ -111,21 +125,76 @@
             renderer.bounds = root.bounds
         }
 
-        /// Draws a picture into the target texture, and waits until it's there.
-        func draw(_ picture: Picture, frames: [Identity: CGImage] = [:]) {
+        /// Draws a picture into the target texture, and waits until it's there. Each glass in it is drawn first, in
+        /// order, in its own area only: what's drawn before it, then its shape alone, then its picture made from both
+        /// on the GPU.
+        func draw(_ picture: Picture, frames: [Identity: CGImage] = [:]) throws {
             self.frames = frames
+            glazed = [:]
+            for case .filtered(let filtered) in picture.everyItem {
+                guard case .glass(let look) = filtered.filter, let area = Picture.area(of: filtered, look) else {
+                    continue
+                }
+                // Its area in the frame's pixels, whole pixels out, within the frame.
+                let (x0, y0) = (
+                    max(0, Int((area.origin.x * scale).rounded(.down))),
+                    max(0, Int((area.origin.y * scale).rounded(.down)))
+                )
+                let (x1, y1) = (
+                    min(width, Int(((area.origin.x + area.size.width.points) * scale).rounded(.up))),
+                    min(height, Int(((area.origin.y + area.size.height.points) * scale).rounded(.up)))
+                )
+                guard x1 > x0, y1 > y0 else { continue }
+                let part = (x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+                let glazing = try self.glazing ?? Glazing(device: device, commands: commands)
+                self.glazing = glazing
+                render(Picture.items(picture.items, before: filtered.identity), on: ground, in: part)
+                let behind = try glazing.copy(target, part)
+                // Its shape alone, on black and on white: where it is, the two are as alike as it's opaque. Core
+                // Animation's offscreen frames are opaque, so its own alpha can't say.
+                render(filtered.items, on: CGColor(gray: 0, alpha: 1), in: part)
+                let onBlack = try glazing.copy(target, part)
+                render(filtered.items, on: CGColor(gray: 1, alpha: 1), in: part)
+                let onWhite = try glazing.copy(target, part)
+                let image = try glazing.glass(
+                    look, behind: behind, shape: (onBlack, onWhite), scale: scale, colorSpace: colorSpace)
+                glazed[filtered.identity] = (
+                    image,
+                    CGRect(
+                        x: Double(part.x) / scale, y: Double(part.y) / scale, width: Double(part.width) / scale,
+                        height: Double(part.height) / scale)
+                )
+            }
+            render(picture.items, on: ground)
+        }
+
+        /// Draws items into the target texture, and waits until they're there; nothing else drawn before shows. Only
+        /// within a part of it, in pixels from its top left, when given one.
+        private func render(
+            _ items: [Picture.Item], on background: CGColor,
+            in part: (x: Int, y: Int, width: Int, height: Int)? = nil
+        ) {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            show(picture.items, in: content)
-            let shown = Set(picture.everyItem.map(\.identity))
-            for (identity, item) in drawn where !shown.contains(identity) {
+            renderer.layer?.backgroundColor = background
+            show(items, in: content)
+            // What glass holds is drawn only as its shape: its picture is the glass's.
+            func shown(_ items: [Picture.Item]) -> [Identity] {
+                items.flatMap { item -> [Identity] in
+                    if case .filtered(let filtered) = item, case .glass = filtered.filter { return [item.identity] }
+                    return [item.identity] + shown(item.subitems)
+                }
+            }
+            let showing = Set(shown(items))
+            for (identity, item) in drawn where !showing.contains(identity) {
                 for layer in item.layers { layer.isHidden = true }
             }
             CATransaction.commit()
             CATransaction.flush()
 
             renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-            renderer.addUpdate(renderer.bounds)
+            renderer.addUpdate(
+                part.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) } ?? renderer.bounds)
             renderer.render()
             renderer.endFrame()
             // The renderer draws on our queue, so a buffer committed after it completes after it.
@@ -187,6 +256,7 @@
         /// Filtered items in a layer of their own, which Core Animation blurs or shadows as one picture: a shadow is
         /// of all the layer holds, as the layer has no shadow path of its own.
         private func show(_ filtered: Picture.Filtered, depth: Int, in parent: CALayer) {
+            if case .glass = filtered.filter { return show(glass: filtered, depth: depth, in: parent) }
             let holder: CALayer
             if case .filtered(let existing) = drawn[filtered.identity] {
                 holder = existing
@@ -207,6 +277,7 @@
                         CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: radius.points])!
                     ]
                 }
+            case .glass: break
             case .shadow(let color, let radius, let offset):
                 holder.filters = nil
                 (holder.shadowColor, holder.shadowOpacity) = (Self.cgColor(color), 1)
@@ -215,6 +286,23 @@
                 )
             }
             show(filtered.items, in: holder)
+        }
+
+        /// Glass's picture, made before the picture was drawn, over its area.
+        private func show(glass filtered: Picture.Filtered, depth: Int, in parent: CALayer) {
+            let layer: CALayer
+            if case .glass(let existing) = drawn[filtered.identity] {
+                layer = existing
+            } else {
+                layer = CALayer()
+                layer.contentsGravity = .resize
+                parent.addSublayer(layer)
+                drawn[filtered.identity] = .glass(layer)
+            }
+            layer.frame = glazed[filtered.identity]?.frame ?? .zero
+            layer.contents = glazed[filtered.identity]?.image
+            layer.zPosition = CGFloat(depth * 2 + 1)
+            layer.isHidden = false
         }
 
         /// How much of Core Animation's shadow radius blurs as much as one standard deviation does.

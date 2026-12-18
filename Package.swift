@@ -26,10 +26,12 @@ let package = Package(
         .target(name: "BlinkCoreText", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
         // Videos' frames and sound as AVFoundation decodes and mixes them, for the renderers on Apple platforms.
         .target(name: "BlinkAVFoundation", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
+        // Glass drawn with Metal, for the renderers on Apple platforms: the video and SwiftUI.
+        .target(name: "BlinkMetal", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
         // A scene as a video: Core Animation drawn offscreen, encoded with AVFoundation. Apple platforms. Nonisolated: it
         // renders in the isolation of whoever calls it.
         .target(
-            name: "BlinkVideo", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation"],
+            name: "BlinkVideo", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkMetal"],
             swiftSettings: [.defaultIsolation(nil)]),
         // A scene as SVG that animates itself, no JavaScript, for pages built with Elementary. Any platform.
         .target(
@@ -37,9 +39,10 @@ let package = Package(
             swiftSettings: [.defaultIsolation(nil)]),
         // A scene in SwiftUI, playing or held at a frame. Main actor by default, as SwiftUI is.
         .target(
-            name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation"],
+            name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkMetal"],
             swiftSettings: [.defaultIsolation(MainActor.self)]),
-        .testTarget(name: "BlinkTests", dependencies: ["Blink", "BlinkLayout", "BlinkAVFoundation"]),
+        .testTarget(
+            name: "BlinkTests", dependencies: ["Blink", "BlinkLayout", "BlinkAVFoundation", "BlinkVideo", "BlinkWeb"]),
     ]
 )
 
