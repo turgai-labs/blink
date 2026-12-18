@@ -77,7 +77,8 @@ struct LayerTree {
     private var timings: [Identity: Timing] = [:]
     private var names: [String: Identity] = [:]
     /// Where each character of a text is, in the space of the layer that draws it.
-    private var characters: [Identity: [Rect]] = [:]
+    /// Each text, by the layer that draws it, for where its characters are.
+    private var texts: [Identity: Layer.Text] = [:]
     private var positions: [Identity: Course<Point>] = [:]
     private var anchors: [Identity: Course<Point>] = [:]
     private var resolving: Set<Identity> = []
@@ -102,7 +103,7 @@ struct LayerTree {
     }
 
     /// Where each character a layer draws is, in its own space.
-    mutating func add(characters: [Rect], of identity: Identity) { self.characters[identity] = characters }
+    mutating func add(_ text: Layer.Text, of identity: Identity) { texts[identity] = text }
 
     /// Where a layer's anchor is in its parent's space.
     mutating func position(of identity: Identity) -> Course<Point> {
@@ -199,10 +200,22 @@ struct LayerTree {
         case .character(let index, let name, let at):
             guard let other = names[name] else { preconditionFailure("no element is named \"\(name)\"") }
             // The text is drawn by the element's layer, or, with padding or a background, by the layer inside it.
-            guard let text = [other, other.appending(.content)].first(where: { characters[$0] != nil }),
-                let rects = characters[text], rects.indices.contains(index)
+            guard let drawn = [other, other.appending(.content)].first(where: { texts[$0] != nil }),
+                let text = texts[drawn], text.characters.indices.contains(index)
             else { preconditionFailure("\"\(name)\" has no character \(index)") }
-            return convert(.constant(rects[index].point(at: at)), from: text, to: space)
+            // Set along a path, a character moves as the text's start along it does: where it is is worked out at
+            // each moment, since a path bends where a track of its points would cut straight across.
+            guard let path = text.path else {
+                return convert(.constant(text.characters[index].point(at: at)), from: drawn, to: space)
+            }
+            if case .constant(let start) = path.start {
+                return convert(.constant(text.character(index, at: at, startingAt: start)), from: drawn, to: space)
+            }
+            let timing = timings[drawn]!
+            return convert(
+                .function { scene in
+                    text.character(index, at: at, startingAt: path.start.value(at: timing.own(scene), .none))
+                }, from: drawn, to: space)
         }
     }
 

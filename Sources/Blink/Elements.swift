@@ -328,6 +328,8 @@ public struct Text: Element {
     public private(set) var lineSpacing: Distance = .zero
     /// How it shows, piece by piece, and how much of it shows; all of it when it isn't revealed.
     public private(set) var reveal: (unit: Unit, fraction: Animated<Double>)?
+    /// The path it's set along, and how far along it it starts; none when it's set in lines.
+    public private(set) var path: (path: Path, start: Animated<Double>)?
 
     /// The pieces text shows in when it's revealed.
     public enum Unit: Hashable {
@@ -364,6 +366,16 @@ public struct Text: Element {
         return text
     }
     public func reveal(by unit: Unit, _ fraction: Track<Double>) -> Text { reveal(by: unit, .track(fraction)) }
+    /// Set along a path, as SVG's `textPath` and After Effects' Path Options set it: each character at its place
+    /// along the path, its baseline on it, turned the way it goes there. It starts this fraction of the way along, from
+    /// 0 at the path's start to 1 at its end, which can move; a character beyond either end isn't drawn. Its frame is
+    /// the path's, and it's one line: where it breaks, a space.
+    public func on(_ path: Path, from start: Animated<Double> = 0) -> Text {
+        var text = self
+        text.path = (path, start)
+        return text
+    }
+    public func on(_ path: Path, from start: Track<Double>) -> Text { on(path, from: .track(start)) }
     public func lineSpacing(_ spacing: Distance) -> Text {
         var text = self
         text.lineSpacing = spacing

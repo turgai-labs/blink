@@ -63,7 +63,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Box` is a rounded
   rectangle, filled or outlined, with an optional glow. `Stack` lines elements up side by side, one under another, or
   layered on top of each other, moving as one. `Path` draws SVG path data, as icon sets ship it, filled or stroked and
-  drawn on with `.trim`. `Image` draws a PNG, JPEG, WebP or AVIF `ImageAsset`, fitted into its size or filling it. `Video` plays an MP4 or QuickTime `VideoAsset` the same way, and `Audio` an M4A, WAV or MP3 `AudioAsset`, which
+  drawn on with `.trim`; text can be set along one with `.on(path, from:)`, each character turned the way it
+  goes, as SVG's `textPath` and After Effects' Path Options set it. `Image` draws a PNG, JPEG, WebP or AVIF `ImageAsset`, fitted into its size or filling it. `Video` plays an MP4 or QuickTime `VideoAsset` the same way, and `Audio` an M4A, WAV or MP3 `AudioAsset`, which
   has no picture and takes no room. Neither has a playback of its own: each plays its file at its own moment, the
   time every element has, and its sound is mixed into the video. Both are `Media`, which alone has `.volume` and
   `.muted`: a volume given before a time modifier is on the clip's time, one given after on the scene's, and two are

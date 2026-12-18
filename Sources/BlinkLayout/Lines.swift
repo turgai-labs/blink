@@ -103,6 +103,21 @@ extension Layer {
 
         public init(start: Point, segments: [Segment]) { (self.start, self.segments) = (start, segments) }
 
+        /// A path element's segments fitted into the size it's drawn at: its view box scaled to fit, whole and in the
+        /// middle.
+        init(fitting path: Blink.Path) {
+            let (box, size) = (path.viewBox, path.size)
+            let scale =
+                box.width > .zero && box.height > .zero
+                ? min(size.width.points / box.width.points, size.height.points / box.height.points) : 0
+            let (x, y) = (
+                (size.width.points - scale * box.width.points) / 2, (size.height.points - scale * box.height.points) / 2
+            )
+            self = Path(start: path.start, segments: path.segments).map {
+                Point(x: x + scale * $0.x, y: y + scale * $0.y)
+            }
+        }
+
         init(_ given: [Point], kind: Kind, radius: Double) {
             start = given.first ?? .zero
             let points: [Point]
@@ -210,27 +225,37 @@ extension Layer {
             }
         }
 
-        /// An arrowhead whose tip is this far along the path, pointing along it (1) or back along it (-1).
-        func arrowhead(at distance: Double, pointing direction: Double, size: Double) -> [Point] {
+        /// The point this far along the path, and the way it goes there, a step of one point; none before its start
+        /// or past its end.
+        public func place(at distance: Double) -> (point: Point, direction: Point)? {
+            guard distance >= 0 else { return nil }
             var travelled = 0.0
             for (from, to) in pieces {
                 let length = Self.distance(from, to)
-                guard travelled + length >= distance || length == 0 else {
+                guard length > 0 else { continue }
+                guard travelled + length >= distance else {
                     travelled += length
                     continue
                 }
-                guard length > 0 else { continue }
                 let fraction = (distance - travelled) / length
-                let tip = Point(x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction)
-                let (dx, dy) = (direction * (to.x - from.x) / length, direction * (to.y - from.y) / length)
-                let base = Point(x: tip.x - dx * size, y: tip.y - dy * size)
-                let half = size * 0.5
-                return [
-                    tip, Point(x: base.x - dy * half, y: base.y + dx * half),
-                    Point(x: base.x + dy * half, y: base.y - dx * half),
-                ]
+                return (
+                    Point(x: from.x + (to.x - from.x) * fraction, y: from.y + (to.y - from.y) * fraction),
+                    Point(x: (to.x - from.x) / length, y: (to.y - from.y) / length)
+                )
             }
-            return []
+            return nil
+        }
+
+        /// An arrowhead whose tip is this far along the path, pointing along it (1) or back along it (-1).
+        func arrowhead(at distance: Double, pointing direction: Double, size: Double) -> [Point] {
+            guard let (tip, way) = place(at: distance) else { return [] }
+            let (dx, dy) = (direction * way.x, direction * way.y)
+            let base = Point(x: tip.x - dx * size, y: tip.y - dy * size)
+            let half = size * 0.5
+            return [
+                tip, Point(x: base.x - dy * half, y: base.y + dx * half),
+                Point(x: base.x + dy * half, y: base.y - dx * half),
+            ]
         }
 
         static func distance(_ a: Point, _ b: Point) -> Double {

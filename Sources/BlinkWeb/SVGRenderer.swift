@@ -279,6 +279,7 @@ extension SVGRenderer {
             // Each piece from its left and on its baseline, both as the renderer's engine measured them, so no browser guesses,
             // and, while the text is revealed, as opaque as its share of the fraction shown.
             let pieces = text.pieces
+            if let path = text.path { return element("g", look, holding: along(path.start, text, timing: timing)) }
             let spans = pieces.map { piece in
                 let baseline = piece.center.y - piece.size.height.points / 2 + piece.baseline.points
                 // From its left, where the renderer's engine starts it: a page centring it would centre its own measure.
@@ -291,7 +292,7 @@ extension SVGRenderer {
                         keys(
                             Animated<Opacity>.function { moment in
                                 Layer.Text.opacity(
-                                    ofPieceAt: piece.place, of: pieces.count,
+                                    ofPieceAt: piece.place, of: text.revealedPieces,
                                     showing: reveal.fraction.value(at: moment, inputs))
                             }, timing: timing
                         ).map { Format.number($0.value) })
@@ -302,6 +303,61 @@ extension SVGRenderer {
                         + (shown.map { [$0] } ?? []), holding: Format.escaped(piece.string))
             }
             return element("text", look, holding: spans.joined())
+        }
+
+        /// Text set along a path: each character where layout places it, moved to its middle and turned there, as
+        /// its own text drawn from its left and on its baseline. While the text's start along the path moves, where
+        /// each is and how it's turned are followed moment by moment; beyond either end of the path, it's hidden.
+        private func along(_ start: Animated<Double>, _ text: Layer.Text, timing: Timing) -> String {
+            text.pieces.map { piece in
+                let course: Keys<(center: Point, rotation: Angle)?> =
+                    if case .constant(let start) = start {
+                        .constant(text.placed(piece, startingAt: start))
+                    } else {
+                        sampled(from: .start, to: end) {
+                            text.placed(piece, startingAt: start.value(at: timing.own($0), inputs))
+                        }
+                    }
+                let shown = course.map { $0 == nil ? "hidden" : "visible" }
+                // Turned the shortest way from one key to the next, as the text goes round.
+                var turned: [Double] = []
+                for placed in course.values {
+                    let degrees = placed?.rotation.degrees ?? turned.last ?? 0
+                    let last = turned.last ?? degrees
+                    turned.append(degrees + 360 * ((last - degrees) / 360).rounded())
+                }
+                let rotation = Keys(moments: course.moments, values: turned, curves: course.curves)
+                let opacity = text.reveal.map { reveal in
+                    attribute(
+                        "fill-opacity",
+                        keys(
+                            Animated<Opacity>.function { moment in
+                                Layer.Text.opacity(
+                                    ofPieceAt: piece.place, of: text.revealedPieces,
+                                    showing: reveal.fraction.value(at: moment, inputs))
+                            }, timing: timing
+                        ).map { Format.number($0.value) })
+                }
+                let glyph = element(
+                    "text",
+                    [
+                        .plain(
+                            "x=\"\(Format.number(-piece.size.width.points / 2))\" "
+                                + "y=\"\(Format.number(piece.baseline.points - piece.size.height.points / 2))\""),
+                        attribute("visibility", shown),
+                    ] + (opacity.map { [$0] } ?? []), holding: Format.escaped(piece.string))
+                let turning = element("g", [transform("rotate", rotation.map { Format.number($0) })], holding: glyph)
+                return element(
+                    "g",
+                    [
+                        transform(
+                            "translate",
+                            course.map { placed in
+                                let center = placed?.center ?? piece.center
+                                return "\(Format.number(center.x)) \(Format.number(center.y))"
+                            })
+                    ], holding: turning)
+            }.joined()
         }
 
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a

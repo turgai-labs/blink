@@ -77,4 +77,15 @@ enum Math {
             WASILibc.tan(x)
         #endif
     }
+    static func atan2(_ y: Double, _ x: Double) -> Double {
+        #if canImport(Darwin)
+            Darwin.atan2(y, x)
+        #elseif canImport(Glibc)
+            Glibc.atan2(y, x)
+        #elseif canImport(Musl)
+            Musl.atan2(y, x)
+        #else
+            WASILibc.atan2(y, x)
+        #endif
+    }
 }

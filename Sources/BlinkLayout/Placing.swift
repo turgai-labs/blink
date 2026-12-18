@@ -154,7 +154,7 @@ extension Composition {
                     .constant(start)
                 )
             }
-        if case .text(let text) = content { tree.add(characters: text.characters, of: inside) }
+        if case .text(let text) = content { tree.add(text, of: inside) }
         let anchoring: LayerTree.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
@@ -268,7 +268,11 @@ extension Composition {
     static func lines(_ text: Text, offered room: Size, font: Font, _ measure: Measure) -> (
         text: Layer.Text, size: Size
     ) {
-        let measured = measure.lines(text.string, font, room.width > .zero ? room.width : nil)
+        // Along a path, one line, unwrapped: where it breaks, a space.
+        let measured =
+            text.path == nil
+            ? measure.lines(text.string, font, room.width > .zero ? room.width : nil)
+            : measure.lines(String(text.string.map { $0.isNewline ? " " : $0 }), font, nil)
         let width = measured.map({ $0.size.width.points }).max() ?? 0
         var top = 0.0
         let lines = measured.map { line in
@@ -286,8 +290,10 @@ extension Composition {
         }
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (
-            Layer.Text(string: text.string, font: font, color: text.color, lines: lines, reveal: text.reveal),
-            Size(width: Distance(clamping: width), height: Distance(clamping: height))
+            Layer.Text(
+                string: text.string, font: font, color: text.color, lines: lines, reveal: text.reveal,
+                path: text.path.map { (Layer.Path(fitting: $0.path), $0.start) }),
+            text.path?.path.size ?? Size(width: Distance(clamping: width), height: Distance(clamping: height))
         )
     }
 

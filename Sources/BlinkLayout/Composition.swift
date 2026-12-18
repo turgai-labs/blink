@@ -172,19 +172,7 @@ public struct Layer {
         public let path: Path
         public let paint: Blink.Path.Paint
 
-        init(_ path: Blink.Path) {
-            let (box, size) = (path.viewBox, path.size)
-            let scale =
-                box.width > .zero && box.height > .zero
-                ? min(size.width.points / box.width.points, size.height.points / box.height.points) : 0
-            let (x, y) = (
-                (size.width.points - scale * box.width.points) / 2, (size.height.points - scale * box.height.points) / 2
-            )
-            self.path = Path(start: path.start, segments: path.segments).map {
-                Point(x: x + scale * $0.x, y: y + scale * $0.y)
-            }
-            paint = path.paint
-        }
+        init(_ path: Blink.Path) { (self.path, paint) = (Path(fitting: path), path.paint) }
     }
 
     /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
@@ -222,6 +210,9 @@ public struct Layer {
         public let lines: [Line]
         /// How it shows, piece by piece, and how much of it shows; all of it when it isn't revealed.
         public let reveal: (unit: Blink.Text.Unit, fraction: Animated<Double>)?
+        /// The path it's set along, in its frame, and the fraction of the way along it it starts; none when it's set
+        /// in lines.
+        public let path: (path: Path, start: Animated<Double>)?
 
         /// A line of the text: its middle, in the text's frame, how big it is, and where its characters are.
         public struct Line: Hashable {
@@ -245,6 +236,8 @@ public struct Layer {
             public let center: Point
             public let size: Size
             public let baseline: Distance
+            /// How far its middle is from the start of its line: where it's set along a path.
+            public let along: Double
         }
 
         /// Where each of its characters is in its frame, line after line, without the spaces lines broke at.
@@ -261,43 +254,91 @@ public struct Layer {
             }
         }
 
-        /// The pieces it's drawn in: its lines, or their words or characters when it's revealed by them. Spaces aren't
-        /// pieces: there's nothing of them to show.
+        /// Its pieces: its lines, or the words or characters of them when it's revealed by them. Set along a path,
+        /// it's in characters, each turned its own way; revealed by words or lines, a character is as opaque as its
+        /// word's or line's place says.
         public var pieces: [Piece] {
             var place = 0
+            let unit = reveal?.unit ?? .lines
             return lines.enumerated().flatMap { index, line -> [Piece] in
-                let unit = reveal?.unit ?? .lines
                 let lineStep = Identity.Step.placed(kind: "line", place: index)
-                guard unit != .lines else {
+                let left = line.center.x - line.size.width.points / 2
+                guard unit != .lines || path != nil else {
                     defer { place += 1 }
                     return [
                         Piece(
                             string: line.string, steps: [lineStep], place: place, center: line.center, size: line.size,
-                            baseline: line.baseline)
+                            baseline: line.baseline, along: line.size.width.points / 2)
                     ]
                 }
                 let characters = Array(line.string)
-                // Each unit as the range of characters it spans.
+                // Each unit as the range of characters it spans: a line's is all of them.
                 var ranges: [Range<Int>] = []
                 for (index, character) in characters.enumerated() where !character.isWhitespace {
-                    if unit == .words, let last = ranges.last, last.upperBound == index {
+                    if unit != .characters, let last = ranges.last, unit == .lines || last.upperBound == index {
                         ranges[ranges.count - 1] = last.lowerBound..<(index + 1)
                     } else {
                         ranges.append(index..<(index + 1))
                     }
                 }
-                let left = line.center.x - line.size.width.points / 2
-                return ranges.enumerated().map { number, range in
-                    defer { place += 1 }
+                func piece(_ range: Range<Int>, steps: [Identity.Step], place: Int) -> Piece {
                     let (start, end) = (line.offsets[range.lowerBound], line.offsets[range.upperBound])
                     return Piece(
-                        string: String(characters[range]),
-                        steps: [lineStep, .placed(kind: unit == .words ? "word" : "character", place: number)],
-                        place: place, center: Point(x: left + (start + end) / 2, y: line.center.y),
+                        string: String(characters[range]), steps: [lineStep] + steps, place: place,
+                        center: Point(x: left + (start + end) / 2, y: line.center.y),
                         size: Size(width: Distance(clamping: end - start), height: line.size.height),
-                        baseline: line.baseline)
+                        baseline: line.baseline, along: (start + end) / 2)
+                }
+                guard path != nil else {
+                    return ranges.enumerated().map { number, range in
+                        defer { place += 1 }
+                        return piece(
+                            range, steps: [.placed(kind: unit == .words ? "word" : "character", place: number)],
+                            place: place)
+                    }
+                }
+                // Along a path, each character on its own, at its unit's place.
+                return ranges.flatMap { range in
+                    defer { place += 1 }
+                    return range.filter { !characters[$0].isWhitespace }.map {
+                        piece($0..<($0 + 1), steps: [.placed(kind: "character", place: $0)], place: place)
+                    }
                 }
             }
+        }
+
+        /// A point of one of its characters, a fraction across and down it, as it's drawn starting this fraction of the
+        /// way along its path: turned with it. A character beyond either end of the path is where it would be in a line.
+        func character(_ index: Int, at anchor: Anchor, startingAt start: Double) -> Point {
+            let rect = characters[index]
+            guard let line = lines.first,
+                let placed = placed(
+                    Piece(
+                        string: "", steps: [], place: 0, center: rect.point(at: .center), size: rect.size,
+                        baseline: line.baseline,
+                        along: rect.point(at: .center).x - (line.center.x - line.size.width.points / 2)),
+                    startingAt: start)
+            else { return rect.point(at: anchor) }
+            let (x, y) = ((anchor.x - 0.5) * rect.size.width.points, (anchor.y - 0.5) * rect.size.height.points)
+            let turn = placed.rotation
+            return Point(
+                x: placed.center.x + turn.cosine * x - turn.sine * y,
+                y: placed.center.y + turn.sine * x + turn.cosine * y)
+        }
+
+        /// How many pieces it's revealed in, one after another: its lines, words or characters.
+        public var revealedPieces: Int { (pieces.map { $0.place }.max() ?? -1) + 1 }
+
+        /// Where a piece is drawn, set along its path starting this fraction of the way along: its middle, and how
+        /// far it's turned; none when it's beyond either end. Its baseline is on the path.
+        public func placed(_ piece: Piece, startingAt start: Double) -> (center: Point, rotation: Angle)? {
+            guard let path = path?.path else { return (piece.center, .zero) }
+            guard start.isFinite,
+                let (point, way) = path.place(at: start * path.length + piece.along)
+            else { return nil }
+            // Down from the path, square to it, to the piece's middle: its baseline is on the path.
+            let down = piece.size.height.points / 2 - piece.baseline.points
+            return (Point(x: point.x - way.y * down, y: point.y + way.x * down), .towards(x: way.x, y: way.y))
         }
 
         /// How opaque a piece is while a fraction of the text shows: each piece fades in, in turn, as its share of the
@@ -583,17 +624,20 @@ public struct Picture {
             case .text(let text):
                 // Each piece on its own, known by its place among the text's pieces.
                 let (font, color) = (text.font.scaled(scale), value(text.color))
-                let pieces = text.pieces
+                let (pieces, count) = (text.pieces, text.revealedPieces)
                 let shown = text.reveal.map { value($0.fraction) }
-                return pieces.map { piece in
-                    .text(
+                let start = text.path.map { value($0.start) } ?? 0
+                return pieces.compactMap { piece -> Item? in
+                    guard let placed = text.placed(piece, startingAt: start) else { return nil }
+                    return .text(
                         Text(
                             identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
                             font: font,
-                            color: color, center: inner.point(piece.center), size: piece.size.scaled(scale),
-                            baseline: piece.baseline.scaled(scale), rotation: rotation,
+                            color: color, center: inner.point(placed.center), size: piece.size.scaled(scale),
+                            baseline: piece.baseline.scaled(scale),
+                            rotation: .radians(rotation.radians + placed.rotation.radians),
                             opacity: shown.map {
-                                opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: pieces.count, showing: $0)
+                                opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0)
                             } ?? opacity))
                 }
             case .line(let line):

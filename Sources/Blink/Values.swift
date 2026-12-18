@@ -66,6 +66,8 @@ public struct Angle: Hashable {
     public static func radians(_ radians: Double) -> Angle { Angle(radians: radians) }
     public static func degrees(_ degrees: Double) -> Angle { Angle(radians: degrees * .pi / 180) }
     public static var zero: Self { Angle(radians: 0) }
+    /// The way a direction points, turned from the x axis towards the y axis: down, on a screen.
+    public static func towards(x: Double, y: Double) -> Angle { Angle(radians: Math.atan2(y, x)) }
 
     public var degrees: Double { radians * 180 / .pi }
     public var cosine: Double { Math.cos(radians) }

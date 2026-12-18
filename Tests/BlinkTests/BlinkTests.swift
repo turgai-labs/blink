@@ -1481,3 +1481,77 @@ struct NTSCClipTests {
         }
     }
 }
+
+/// Text set along a path. The test measure makes each character 10 points wide and each line 20 high, its baseline 15
+/// down: a character's middle is 5 points above the path.
+struct TextOnAPathTests {
+    static var across: Path { Path("M 0 50 L 400 50", in: Size(width: 400, height: 100)) }
+    static func scene(@ElementBuilder _ elements: () -> Elements) -> Scene {
+        Scene(size: Size(width: 400, height: 200), length: .seconds(2), elements)
+    }
+    static func texts(_ scene: Scene, at moment: Moment = .start) -> [Picture.Text] {
+        CompositionTests().texts(scene, at: moment)
+    }
+    static func close(_ a: Point, _ b: Point) -> Bool { abs(a.x - b.x) < 0.000_1 && abs(a.y - b.y) < 0.000_1 }
+
+    @Test func eachCharacterSitsOnThePathTurnedTheWayItGoes() {
+        // A path across the middle of the scene: the characters as they'd be in a line, on it.
+        let along = Self.texts(Self.scene { Text("abc").on(Self.across).at(Point(x: 200, y: 100)) })
+        #expect(along.map(\.string) == ["a", "b", "c"])
+        #expect(zip(along, [5.0, 15, 25]).allSatisfy { Self.close($0.center, Point(x: $1, y: 95)) })
+        #expect(along.allSatisfy { abs($0.rotation.radians) < 0.000_1 })
+        // Down a path, turned a quarter, the tops of the characters towards its left, which is the scene's right.
+        let down = Path("M 50 0 L 50 100", in: Size(width: 100, height: 100))
+        let turned = Self.texts(Self.scene { Text("ab").on(down).at(Point(x: 50, y: 50)) })
+        #expect(Self.close(turned[0].center, Point(x: 55, y: 5)) && Self.close(turned[1].center, Point(x: 55, y: 15)))
+        #expect(turned.allSatisfy { abs($0.rotation.degrees - 90) < 0.000_1 })
+    }
+
+    @Test func itStartsWhereItsToldAndWhatsPastTheEndIsntDrawn() {
+        let halfway = Self.texts(
+            Self.scene { Text("abc").on(Self.across, from: .constant(0.5)).at(Point(x: 200, y: 100)) })
+        #expect(Self.close(halfway[0].center, Point(x: 205, y: 95)))
+        // 3 points from the end: no character's middle is on it.
+        let off = Self.texts(
+            Self.scene { Text("abc").on(Self.across, from: .constant(397.0 / 400)).at(Point(x: 200, y: 100)) })
+        #expect(off.isEmpty)
+        // Where it starts moves, and the characters with it.
+        let moving = Self.scene {
+            Text("abc").on(Self.across, from: Track(0.0).linear(to: 0.5, over: .seconds(1))).at(Point(x: 200, y: 100))
+        }
+        #expect(Self.close(Self.texts(moving, at: .seconds(1))[0].center, Point(x: 205, y: 95)))
+    }
+
+    @Test func whatFollowsACharacterFollowsItAlongThePath() {
+        let scene = Self.scene {
+            Text("abc").on(Self.across, from: Track(0.0).linear(to: 0.5, over: .seconds(1))).at(Point(x: 200, y: 100))
+                .named("words")
+            Box(size: Size(width: 4, height: 4)).at(.place(of: "words", character: 1))
+        }
+        let boxes = { (moment: Moment) in CompositionTests().boxes(scene, at: moment) }
+        #expect(Self.close(boxes(.start)[0].center, Point(x: 15, y: 95)))
+        #expect(Self.close(boxes(.seconds(1))[0].center, Point(x: 215, y: 95)))
+    }
+
+    @Test func whatFollowsACharacterFollowsItRoundACorner() {
+        // Along, then down: halfway through its move, the character is on the path, not cutting the corner.
+        let corner = Path("M 0 0 L 100 0 L 100 100", in: Size(width: 100, height: 100))
+        let scene = Self.scene {
+            Text("abc").on(corner, from: Track(0.0).linear(to: 0.5, over: .seconds(1))).at(Point(x: 50, y: 50))
+                .named("words")
+            Box(size: Size(width: 4, height: 4)).at(.place(of: "words", character: 1))
+        }
+        let (box, text) = (
+            CompositionTests().boxes(scene, at: .milliseconds(500))[0], Self.texts(scene, at: .milliseconds(500))[1]
+        )
+        #expect(Self.close(text.center, Point(x: 65, y: -5)))
+        #expect(Self.close(box.center, text.center))
+    }
+
+    @Test func revealedByWordsEachCharacterIsAsOpaqueAsItsWord() {
+        let scene = Self.scene {
+            Text("ab cd").on(Self.across).reveal(by: .words, .constant(0.5)).at(Point(x: 200, y: 100))
+        }
+        #expect(Self.texts(scene).map(\.opacity) == [.solid, .solid, .unseen, .unseen])
+    }
+}
