@@ -46,6 +46,11 @@ public struct Path: Element {
         (self.start, self.segments, self.viewBox, size) = (start, segments, viewBox, viewBox)
     }
 
+    /// A path from where it starts and its segments, in a view box from 0, 0 as big as `viewBox`.
+    public init(start: Point, segments: [Segment], in viewBox: Size) {
+        (self.start, self.segments, self.viewBox, size) = (start, segments, viewBox, viewBox)
+    }
+
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.path(self))] }
 

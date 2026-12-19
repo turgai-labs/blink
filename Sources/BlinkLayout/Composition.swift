@@ -5,9 +5,12 @@
 /// it to layout.
 public struct Measure {
     let lines: (_ string: String, _ font: Font, _ width: Distance?) -> [Line]
+    /// A glyph's outline, in points from its origin on the baseline, down positive; none from an engine that gives
+    /// none, or for a glyph with no outline, as a space has none.
+    let outline: (_ glyph: Glyph.Shape) -> Layer.Path?
 
-    /// A line as the engine draws it: its text, without the spaces it broke at, how big it is, and where each of its
-    /// characters is.
+    /// A line as the engine draws it: its text, without the spaces it broke at, how big it is, where each of its
+    /// characters is, and the glyphs it's drawn with.
     public struct Line: Hashable {
         public let string: String
         public let size: Size
@@ -16,15 +19,40 @@ public struct Measure {
         /// How far from the line's left each of its characters starts, then where the last one ends: one more than it
         /// has characters.
         public let offsets: [Double]
+        /// The glyphs it's drawn with, where the engine sets them; none from an engine that gives none.
+        public let glyphs: [Glyph]
 
-        public init(_ string: String, size: Size, baseline: Distance, offsets: [Double]) {
+        public init(_ string: String, size: Size, baseline: Distance, offsets: [Double], glyphs: [Glyph] = []) {
             precondition(offsets.count == string.count + 1, "a line has an offset for each character, and its end")
-            (self.string, self.size, self.baseline, self.offsets) = (string, size, baseline, offsets)
+            (self.string, self.size, self.baseline, self.offsets, self.glyphs) = (
+                string, size, baseline, offsets, glyphs
+            )
         }
     }
 
-    public init(_ lines: @escaping (_ string: String, _ font: Font, _ width: Distance?) -> [Line]) {
-        self.lines = lines
+    /// A glyph of a line: which, and where the engine sets it.
+    public struct Glyph: Hashable {
+        public let shape: Shape
+        /// Where its origin is: across from the line's left, and down from its baseline.
+        public let position: Point
+
+        /// Which glyph of which face: the face as the engine names it, size included, as a line can mix faces where
+        /// the engine falls back to another for characters its font hasn't; and the glyph's number in it.
+        public struct Shape: Hashable {
+            public let face: String
+            public let id: Int
+
+            public init(face: String, id: Int) { (self.face, self.id) = (face, id) }
+        }
+
+        public init(_ shape: Shape, at position: Point) { (self.shape, self.position) = (shape, position) }
+    }
+
+    public init(
+        _ lines: @escaping (_ string: String, _ font: Font, _ width: Distance?) -> [Line],
+        outline: @escaping (_ glyph: Glyph.Shape) -> Layer.Path? = { _ in nil }
+    ) {
+        (self.lines, self.outline) = (lines, outline)
     }
 }
 
@@ -56,6 +84,9 @@ public struct Composition {
     /// The scene's sounds: each audio, and each video with sound, that isn't muted, on its own time. Beside the
     /// layers, not among them, as a sound track is beside a movie's picture.
     public let sounds: [Sound]
+    /// The outline of each glyph its text is drawn with, once each, as the measure gave them: what a renderer that
+    /// can't ask a text engine draws text's shape from.
+    public let outlines: [Measure.Glyph.Shape: Layer.Path]
 
     /// Lays a scene out, with text as big as a renderer's engine makes it. Text with no font of its own or around it is
     /// in the system's at 17 points, SwiftUI's body size.
@@ -68,6 +99,19 @@ public struct Composition {
             &tree)
         layers = placed.map { $0.positioned(in: &tree) }
         sounds = tree.sounds
+        var outlines: [Measure.Glyph.Shape: Layer.Path] = [:]
+        func gather(_ layers: [Layer]) {
+            for layer in layers {
+                if case .text(let text) = layer.content {
+                    for glyph in text.lines.flatMap({ $0.glyphs }) where outlines[glyph.shape] == nil {
+                        if let outline = measure.outline(glyph.shape) { outlines[glyph.shape] = outline }
+                    }
+                }
+                gather(layer.sublayers)
+            }
+        }
+        gather(layers)
+        self.outlines = outlines
     }
 
     /// A sound in a scene, a video's or an audio's: which moment of its file sounds, and how loud, at each moment of
@@ -148,7 +192,7 @@ public struct Layer {
         case box(Box)
         case text(Text)
         case line(Line)
-        case shape(Shape)
+        case path(PaintedPath)
         case image(Image)
         case video(Video)
         case group([Layer])
@@ -162,17 +206,18 @@ public struct Layer {
         switch content {
         case .group(let layers): layers
         case .masked(let layers, let mask): layers + mask
-        case .box, .text, .line, .shape, .image, .video: []
+        case .box, .text, .line, .path, .image, .video: []
         }
     }
 
     /// A path fitted into the frame, filled or stroked: its view box scaled to fit the frame, whole and in the middle.
-    public struct Shape {
+    public struct PaintedPath {
         /// In the frame's space.
         public let path: Path
         public let paint: Blink.Path.Paint
 
         init(_ path: Blink.Path) { (self.path, paint) = (Path(fitting: path), path.paint) }
+        init(path: Path, paint: Blink.Path.Paint) { (self.path, self.paint) = (path, paint) }
     }
 
     /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
@@ -214,7 +259,8 @@ public struct Layer {
         /// in lines.
         public let path: (path: Path, start: Animated<Double>)?
 
-        /// A line of the text: its middle, in the text's frame, how big it is, and where its characters are.
+        /// A line of the text: its middle, in the text's frame, how big it is, where its characters are, and the
+        /// glyphs it's drawn with.
         public struct Line: Hashable {
             public let string: String
             public let center: Point
@@ -223,6 +269,8 @@ public struct Layer {
             public let baseline: Distance
             /// How far from the line's left each character starts, then where the last ends.
             public let offsets: [Double]
+            /// Its glyphs, each from the line's left and its baseline; none from an engine that gives none.
+            public let glyphs: [Measure.Glyph]
         }
 
         /// A piece of the text drawn on its own: a line, or a word or character of one when the text is revealed by
@@ -381,7 +429,7 @@ public struct Picture {
         case box(Box)
         case text(Text)
         case line(Line)
-        case shape(Shape)
+        case path(PaintedPath)
         case image(Image)
         case video(Video)
         /// Items showing only through others.
@@ -394,7 +442,7 @@ public struct Picture {
             case .box(let box): box.identity
             case .text(let text): text.identity
             case .line(let line): line.identity
-            case .shape(let shape): shape.identity
+            case .path(let path): path.identity
             case .image(let image): image.identity
             case .video(let video): video.identity
             case .masked(let masked): masked.identity
@@ -408,7 +456,7 @@ public struct Picture {
             switch self {
             case .masked(let masked): masked.items + masked.mask
             case .filtered(let filtered): filtered.items
-            case .box, .text, .line, .shape, .image, .video: []
+            case .box, .text, .line, .path, .image, .video: []
             }
         }
     }
@@ -502,7 +550,7 @@ public struct Picture {
                         Filtered(
                             identity: filtered.identity, items: Self.items(filtered.items, before: identity),
                             filter: filtered.filter)))
-            case .box, .text, .line, .shape, .image, .video: break
+            case .box, .text, .line, .path, .image, .video: break
             }
             return kept
         }
@@ -549,9 +597,9 @@ public struct Picture {
             case .text(let text): include(center: text.center, size: text.size, rotation: text.rotation)
             case .image(let image): include(center: image.center, size: image.size, rotation: image.rotation)
             case .video(let video): include(center: video.center, size: video.size, rotation: video.rotation)
-            case .shape(let shape):
-                let width: Double = if case .stroke(_, let width, _, _, _) = shape.paint { width.points } else { 0 }
-                include(shape.path, width: width)
+            case .path(let painted):
+                let width: Double = if case .stroke(_, let width, _, _, _) = painted.paint { width.points } else { 0 }
+                include(painted.path, width: width)
             case .line(let line):
                 include(line.drawing.path, width: line.width.points)
                 for head in line.drawing.arrowheads { for point in head { include(point) } }
@@ -590,8 +638,8 @@ public struct Picture {
         public let opacity: Opacity
     }
 
-    /// A shape, its path where it is in the scene.
-    public struct Shape {
+    /// A path painted, where it is in the scene.
+    public struct PaintedPath {
         public let identity: Identity
         public let path: Layer.Path
         public let paint: Paint
@@ -752,9 +800,9 @@ public struct Picture {
                             color: value(line.color), width: value(line.width).scaled(scale), cap: line.cap,
                             opacity: opacity))
                 ]
-            case .shape(let shape):
-                let paint: Shape.Paint =
-                    switch shape.paint {
+            case .path(let painted):
+                let paint: PaintedPath.Paint =
+                    switch painted.paint {
                     case .fill(let color): .fill(value(color))
                     case .stroke(let stroke):
                         {
@@ -768,9 +816,10 @@ public struct Picture {
                         }()
                     }
                 return [
-                    .shape(
-                        Shape(
-                            identity: layer.identity, path: shape.path.map(inner.point), paint: paint, opacity: opacity)
+                    .path(
+                        PaintedPath(
+                            identity: layer.identity, path: painted.path.map(inner.point), paint: paint,
+                            opacity: opacity)
                     )
                 ]
             case .image(let image):
@@ -837,4 +886,29 @@ extension Composition {
                 if case .text(let text) = $0.content, case .typeface(let face) = text.font.face { face } else { nil }
             })
     }
+}
+
+extension Layer.Content {
+    /// A shape painted, filling a frame this big: a rectangle as a box, so its corners can move and every output draws
+    /// it as one; any other outline as a path fitted to the frame.
+    init(_ outline: Outline, _ paint: Blink.Path.Paint, in size: Size) {
+        switch outline {
+        case .rect(let radius):
+            let painted: Blink.Box.Paint =
+                switch paint {
+                case .fill(let color): .fill(color)
+                case .stroke(let stroke): .stroke(stroke.color, width: stroke.width)
+                }
+            self = .box(Layer.Box(radius: radius, paint: painted))
+        case .circle:
+            self = .path(Layer.PaintedPath(path: Layer.Path(Circle().path(in: size)), paint: paint))
+        case .path(let path):
+            self = .path(Layer.PaintedPath(path: Layer.Path(path(size)), paint: paint))
+        }
+    }
+}
+
+extension Layer.Path {
+    /// A path element's geometry as it is, in its own view box.
+    init(_ path: Blink.Path) { self.init(start: path.start, segments: path.segments) }
 }

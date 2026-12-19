@@ -178,9 +178,10 @@
             blur.encode(commandBuffer: buffer, sourceTexture: backdrop, destinationTexture: soft)
             let encoder2 = buffer.makeComputeCommandEncoder()!
             encoder2.setComputePipelineState(glass)
-            for (index, texture) in [backdrop, soft, silhouette.onBlack, silhouette.onWhite, field, shadow, picture]
-                .enumerated()
-            {
+            for (index, texture) in [
+                backdrop, soft, silhouette.onBlack, silhouette.onWhite, field, shadow, picture, distances,
+            ]
+            .enumerated() {
                 encoder2.setTexture(texture, index: index)
             }
             encoder2.setBytes(&settings, length: MemoryLayout<Settings>.stride, index: 0)
@@ -224,7 +225,8 @@
             var brighten: SIMD2<Float>
             var colourful: SIMD2<Float>
             /// How much of the measured light along its edges it has, and how wide its edge is.
-            var shine: Float
+            /// 1 for regular glass, 0 for clear: which measured light it has.
+            var regular: Float
             var rim: Float
             /// Its shadow: how soft, how far down, how dark.
             var shadowSoftness: Float
@@ -247,7 +249,9 @@
                     SIMD2(Float(optics.brighten.base), Float(optics.brighten.slope)),
                     SIMD2(Float(optics.colourful.base), Float(optics.colourful.slope))
                 )
-                (softness, frost, shine) = (Float(optics.softness(inner: 150)) * points, 1, Float(optics.shine))
+                (softness, frost, regular) = (
+                    Float(optics.softness(inner: 150)) * points, 1, look.variant == .regular ? 1 : 0
+                )
                 (shadowDarkness, shadowSoftness, shadowDrop) = (
                     Float(optics.shadow.darkness), Float(optics.shadow.softness) * points,
                     Float(optics.shadow.drop) * points
@@ -282,7 +286,9 @@
                 GlassOptics.outline(facing: 0), GlassOptics.outline(facing: 0) - GlassOptics.outline(facing: 1),
                 GlassOptics.outline(facing: 0) - GlassOptics.outline(facing: -1)
             )
-            return table("rimShift", GlassOptics.rimShift) + "\n" + table("rimLight", GlassOptics.rimLightTable)
+            return table("rimShift", GlassOptics.rimShift) + "\n"
+                + table("rimLightClear", GlassOptics(.clear).rimLightTable) + "\n"
+                + table("rimLightRegular", GlassOptics(.regular).rimLightTable)
                 + "\nfloat outline(float y) { return \(o0) - \((o1 + o2) / 2) * y * y - \((o1 - o2) / 2) * y; }\n"
         }
 
@@ -293,7 +299,7 @@
             struct Settings {
                 float bevel, bend, softness;
                 float2 brighten, colourful;
-                float shine, rim, shadowSoftness, shadowDrop, shadowDarkness;
+                float regular, rim, shadowSoftness, shadowDrop, shadowDarkness;
                 float smoothing, frost, point, inner;
                 float4 tint;
             };
@@ -367,6 +373,7 @@
                               texture2d<float, access::sample> field [[texture(4)]],
                               texture2d<float, access::sample> shadow [[texture(5)]],
                               texture2d<float, access::write> picture [[texture(6)]],
+                              texture2d<float, access::read> distances [[texture(7)]],
                               constant Settings &look [[buffer(0)]],
                               uint2 at [[thread_position_in_grid]]) {
                 uint2 size = uint2(picture.get_width(), picture.get_height());
@@ -410,7 +417,9 @@
                 // points and a capsule 74 points tall, whose rim reads in as far as its middle and no further.
                 float strength = \(GlassOptics.strengthAtSmallest) + (1.0 - \(GlassOptics.strengthAtSmallest))
                     * clamp((look.inner - \(GlassOptics.smallest)) / (\(GlassOptics.largest - GlassOptics.smallest)), 0.0, 1.0);
-                float depth = toEdge / look.point;
+                // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
+                // distance only says which way the edge faces.
+                float depth = max(distances.read(at).r - 0.5, 0.0) / look.point;
                 float shift = min(strength * rimShift(depth), max(look.inner - depth, 0.0));
                 float2 seen = here - out * shift * look.point;
                 float3 sharp = behind.sample(linear, seen).rgb;
@@ -424,7 +433,7 @@
                 colour = mix(colour, look.tint.rgb, look.tint.a * 0.5);
                 // Light along its top and bottom edges, none at its sides: as Apple's glass adds it, measured over plain
                 // colours.
-                colour += look.shine * rimLight(toEdge / look.point) * out.y * out.y;
+                colour += (look.regular > 0.5 ? rimLightRegular(depth) : rimLightClear(depth)) * out.y * out.y;
                 colour = clamp(colour, 0.0, 1.0);
                 // Over its shadow where it doesn't cover the whole pixel.
                 picture.write(float4(colour * covered, covered + under), at);

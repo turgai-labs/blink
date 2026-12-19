@@ -171,7 +171,7 @@
                 case .box(let box): draw(box, in: context)
                 case .text(let text): draw(text, in: context)
                 case .line(let line): draw(line, in: context)
-                case .shape(let shape): draw(shape, in: context)
+                case .path(let painted): draw(painted, in: context)
                 case .image(let image): draw(image, in: context)
                 case .video(let video):
                     frames(video).map { draw(video, frame: $0, in: context) }
@@ -271,7 +271,7 @@
         }
 
         /// A shape: filled, or its outline trimmed as SwiftUI trims.
-        private static func draw(_ shape: BlinkLayout.Picture.Shape, in context: GraphicsContext) {
+        private static func draw(_ shape: BlinkLayout.Picture.PaintedPath, in context: GraphicsContext) {
             var drawing = context
             drawing.opacity = shape.opacity.value
             let path = swiftUIPath(shape.path)

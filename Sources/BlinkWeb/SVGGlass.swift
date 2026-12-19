@@ -1,3 +1,5 @@
+internal import BlinkGlassMap
+
 extension SVGRenderer {
     /// What a glass sees behind it in a drawing, which SVG can't read: the layers drawn before it that ever pass
     /// under its area while both show, copied, level by level from the scene down to the glass's own holder.
@@ -25,7 +27,7 @@ extension SVGRenderer {
                     }
                     switch layer.content {
                     case .group(let held), .masked(let held, mask: _): walk(held, chain: here, before: earlier)
-                    case .box, .text, .line, .shape, .image, .video: break
+                    case .box, .text, .line, .path, .image, .video: break
                     }
                 }
             }
@@ -41,7 +43,7 @@ extension SVGRenderer {
                 for item in items {
                     switch item {
                     case .masked, .filtered: continue
-                    case .box, .text, .line, .shape, .image, .video:
+                    case .box, .text, .line, .path, .image, .video:
                         guard let rect = Picture.bounds(of: [item]) else { continue }
                         bounds[item.identity] = bounds[item.identity].map { $0.union(rect) } ?? rect
                     }
@@ -50,7 +52,9 @@ extension SVGRenderer {
                     let identity = chain[chain.count - 1].identity
                     let area = items.lazy.compactMap { item -> Rect? in
                         guard case .filtered(let filtered) = item, case .glass(let look) = filtered.filter,
-                            Picture.everyItem(of: filtered.items).contains(where: { $0.identity == identity })
+                            Picture.everyItem(of: filtered.items).contains(where: {
+                                $0.identity.steps.starts(with: identity.steps)
+                            })
                         else { return nil }
                         return Picture.area(of: filtered, look)
                     }.first
@@ -99,8 +103,8 @@ extension Rect {
 extension SVGRenderer.Drawing {
     /// Glass, in its layer's own space, so it moves, scales and turns with it: what's behind it copied and turned
     /// back into the scene's space, then softened, bent at its rim by a map of its shape, coloured as Apple's glass
-    /// colours, tinted and lit, through its shape; under it its shadow, around it its outline. Bending, light and
-    /// outline are drawn for boxes, whose shape is known here; any other shape's glass is softened and coloured only.
+    /// colours, tinted and lit, through its shape; under it its shadow, around it its outline. A box's map is in nine
+    /// pieces, exact as it grows; any other's is made from what its drawing covers, as the pixel renderers make theirs.
     func glass(_ look: Glass, over shape: String, layer: Layer, filter index: Int, timing: Timing) -> String {
         let optics = GlassOptics(look.variant)
         let name = "\(SVGRenderer.Format.id("blink-glass", layer.identity))-\(index)"
@@ -141,14 +145,50 @@ extension SVGRenderer.Drawing {
         ]
         // Bending: what's behind read from further in, by the map of its shape.
         var lit = false
-        if box != nil {
-            primitives.append(map(measures: measures, sizes: sizes))
-            primitives.append(
-                "<feDisplacementMap in=\"soft\" in2=\"map\" scale=\"\(SVGRenderer.Format.number(Map.reach * 2))\" "
-                    + "xChannelSelector=\"R\" yChannelSelector=\"G\" result=\"seen\"/>")
-            lit = true
+        var drawnOutline = ""
+        var drawnLight = ""
+        let bend =
+            "<feDisplacementMap in=\"soft\" in2=\"map\" scale=\"\(SVGRenderer.Format.number(Map.reach * 2))\" "
+            + "xChannelSelector=\"R\" yChannelSelector=\"G\" result=\"seen\"/>"
+        // A box whose size or corners move gets its map in nine pieces, which stay exact as it grows; any other glass
+        // gets its whole map at once, one picture, made once: far less for a browser to do each frame.
+        let stretches = box != nil && (Set(sizes.values).count > 1 || measures.values.count > 1)
+        // Frosted glass isn't bent: a box whose map is in pieces then needs none, and any other glass's map gives only
+        // its light and outline.
+        let bends = glassDrawing == .exact
+        if stretches {
+            if bends {
+                primitives.append(map(measures: measures, sizes: sizes, optics: optics) + bend)
+                lit = true
+            }
+        } else if let own = firstShown(layer),
+            let built = GlassMap(covered(layer, own: own, width: width, height: height), optics: optics)
+        {
+            let pictures = Self.pictures(of: built)
+            // Its whole map at once, and its outline beside it unless it's a box, whose outline is drawn as a line.
+            let f = SVGRenderer.Format.number
+            let place =
+                "x=\"\(f(pictures.origin.x, 3))\" y=\"\(f(pictures.origin.y, 3))\" "
+                + "width=\"\(f(pictures.size.width, 3))\" height=\"\(f(pictures.size.height, 3))\""
+            if bends {
+                primitives.append(
+                    "<feImage href=\"\(pictures.map)\" \(place) preserveAspectRatio=\"none\" result=\"map\"/>" + bend)
+                lit = true
+            }
+            if box == nil {
+                drawnOutline = "<image href=\"\(pictures.outline)\" \(place) preserveAspectRatio=\"none\"/>"
+            }
+            // Its light added over it, as a picture: what's behind doesn't change it, so it needn't be a filter's.
+            drawnLight =
+                "<image href=\"\(Self.light(of: built))\" \(place) preserveAspectRatio=\"none\" "
+                + "style=\"mix-blend-mode:plus-lighter\"/>"
         }
         let seen = lit ? "seen" : "soft"
+        // Bending in one filter, colour in another around it: Safari draws the two apart in about half the time it
+        // draws them as one. Not for a box whose map is in pieces, whose light is a filter's.
+        let split = lit && !stretches
+        let bending = primitives.count
+        let colourFrom = split ? "SourceGraphic" : seen
         // Its colour, exactly as measured, in three steps: the brightness; each channel's distance from it, halved
         // about a half so it never clips; and the two multiplied and added as the measured lines say.
         let (lift, keep) = (optics.brighten, optics.colourful)
@@ -159,8 +199,8 @@ extension SVGRenderer.Drawing {
             (0..<3).map { n(0.5 * ((row == $0 ? 1 : 0) - weights[$0])) }.joined(separator: " ") + " 0 0.5"
         }.joined(separator: " ")
         primitives.append(
-            "<feColorMatrix in=\"\(seen)\" type=\"matrix\" values=\"\(luma) 0 0 0 1 0\" result=\"luma\"/>"
-                + "<feColorMatrix in=\"\(seen)\" type=\"matrix\" values=\"\(chroma) 0 0 0 1 0\" result=\"chroma\"/>"
+            "<feColorMatrix in=\"\(colourFrom)\" type=\"matrix\" values=\"\(luma) 0 0 0 1 0\" result=\"luma\"/>"
+                + "<feColorMatrix in=\"\(colourFrom)\" type=\"matrix\" values=\"\(chroma) 0 0 0 1 0\" result=\"chroma\"/>"
                 + "<feComposite in=\"chroma\" in2=\"luma\" operator=\"arithmetic\" k1=\"\(n(2 * keep.slope))\" "
                 + "k2=\"\(n(2 * keep.base))\" k3=\"\(n(lift.slope - keep.slope))\" k4=\"\(n(lift.base - keep.base))\" "
                 + "result=\"coloured\"/>")
@@ -184,15 +224,23 @@ extension SVGRenderer.Drawing {
                         ]))
             last = "tinted"
         }
-        // Light along its top and bottom edges, which the map holds in its blue, doubled.
-        if lit {
-            let s = n(optics.shine / 2)
+        // Light along its top and bottom edges, which the map holds in its blue, doubled: here only for a box whose map
+        // is in pieces; any other's is drawn over it.
+        if lit && !split {
+            let s = n(0.5)
             primitives.append(
                 "<feColorMatrix in=\"map\" type=\"matrix\" values=\"0 0 \(s) 0 0 0 0 \(s) 0 0 0 0 \(s) 0 0 0 0 0 0 1\" "
                     + "result=\"light\"/><feComposite in=\"\(last)\" in2=\"light\" operator=\"arithmetic\" k1=\"0\" "
                     + "k2=\"1\" k3=\"1\" k4=\"0\"/>")
         }
-        let filter = SVGRenderer.element("filter", [.plain("id=\"\(name)\" \(region)")], holding: primitives.joined())
+        let filter =
+            split
+            ? SVGRenderer.element(
+                "filter", [.plain("id=\"\(name)\" \(region)")], holding: primitives[..<bending].joined())
+                + SVGRenderer.element(
+                    "filter", [.plain("id=\"\(name)-colour\" \(region)")], holding: primitives[bending...].joined())
+            : SVGRenderer.element("filter", [.plain("id=\"\(name)\" \(region)")], holding: primitives.joined())
+        let bent = SVGRenderer.element("g", [.plain("filter=\"url(#\(name))\"")], holding: behind(layer.identity))
         let mask = SVGRenderer.element(
             "mask",
             [
@@ -202,11 +250,12 @@ extension SVGRenderer.Drawing {
             ], holding: shape)
         let glass = SVGRenderer.element(
             "g", [.plain("mask=\"url(#\(name)-shape)\"")],
-            holding: SVGRenderer.element(
-                "g", [.plain("filter=\"url(#\(name))\"")], holding: behind(layer.identity)))
+            holding: split ? SVGRenderer.element("g", [.plain("filter=\"url(#\(name)-colour)\"")], holding: bent) : bent
+        )
         return filter + mask + shadow(optics, over: shape, name: name, width: width, height: height) + glass
+            + drawnLight
             + (box.map { outline(name: name, measures: measures, sizes: sizes, radius: $0.radius, timing: timing) }
-                ?? "")
+                ?? drawnOutline)
     }
 
     /// Its shadow: its shape blurred, a little below, as dark as measured; under the glass, so it shows only outside.
@@ -269,6 +318,60 @@ extension SVGRenderer.Drawing {
                     attribute("height", sizes.map { n($0.height.points + 0.5) }),
                     attribute("rx", keys(radius, timing: timing).map { n($0.points + 0.25) }),
                 ])
+    }
+
+    /// The first moment a glass shows, as its own time and the scene's: what its map is drawn at.
+    private func firstShown(_ layer: Layer) -> (own: Moment, scene: Moment)? {
+        let chain = backdrops[layer.identity]?.chain ?? [layer]
+        let count = max(1, Int((length.seconds * Double(sampling.count)).rounded(.up)))
+        for index in 0...count {
+            let scene = Moment.seconds(Double(index) / Double(sampling.count))
+            if let own = chain.reduce(
+                Optional(scene), { holder, link in holder.flatMap { link.moment(at: $0, inputs) } })
+            {
+                return (own, scene)
+            }
+        }
+        return nil
+    }
+
+    /// What a glass's own layer covers, drawn into pixels over its frame and a margin around it.
+    private func covered(_ layer: Layer, own: (own: Moment, scene: Moment), width: Double, height: Double)
+        -> Coverage
+    {
+        var coverage = Coverage(
+            origin: Point(x: -2, y: -2), width: width + 4, height: height + 4, pixels: Map.pixels)
+        if let outline = layer.outline(own: own.own, scene: own.scene, inputs, glyphs: outlines) {
+            coverage.draw(outline)
+        }
+        return coverage
+    }
+
+    /// A glass map's light as a picture to add over the glass: white, as opaque as the light is, as much as the
+    /// glass has of it.
+    private static func light(of map: GlassMap) -> String {
+        var pixels = [UInt8](repeating: 255, count: map.columns * map.rows * 4)
+        for index in 0..<(map.columns * map.rows) {
+            pixels[index * 4 + 3] = UInt8(min(255, (Double(map.bending[index * 3 + 2]) / 2).rounded()))
+        }
+        return "data:image/png;base64,"
+            + SVGRenderer.Format.base64(
+                SVGRenderer.PNG.file(width: map.columns, height: map.rows, channels: 4, pixels: pixels))
+    }
+
+    /// A glass map as the pictures a drawing embeds: its bending as an RGB PNG, its outline as a black one whose
+    /// opacity is the line's darkness; where they go, and how big they are, in points.
+    private static func pictures(of map: GlassMap) -> (
+        map: String, outline: String, origin: Point, size: (width: Double, height: Double)
+    ) {
+        var outline = [UInt8](repeating: 0, count: map.columns * map.rows * 4)
+        for (index, darkness) in map.outline.enumerated() { outline[index * 4 + 3] = darkness }
+        func url(_ file: [UInt8]) -> String { "data:image/png;base64," + SVGRenderer.Format.base64(file) }
+        return (
+            url(SVGRenderer.PNG.file(width: map.columns, height: map.rows, pixels: map.bending)),
+            url(SVGRenderer.PNG.file(width: map.columns, height: map.rows, channels: 4, pixels: outline)), map.origin,
+            (map.size.width.points, map.size.height.points)
+        )
     }
 
     // MARK: What's behind
@@ -368,12 +471,13 @@ extension SVGRenderer.Drawing {
     /// The map of a box's bending and light, in nine pieces, so it stays exact while the box grows: four corners
     /// that keep their size, four edges that stretch along themselves, as bending across an edge doesn't change along
     /// it, and a middle that doesn't bend.
-    private func map(measures: SVGRenderer.Keys<Measures>, sizes: SVGRenderer.Keys<Size>) -> String {
+    private func map(measures: SVGRenderer.Keys<Measures>, sizes: SVGRenderer.Keys<Size>, optics: GlassOptics) -> String
+    {
         // While the pieces hold, they're placed by the box's size as it moves; else moment by moment.
         let pieces = measures.map(\.pieces)
         let steady = Set(pieces.values).count == 1
         let places: SVGRenderer.Keys<Size> = steady ? sizes : measures.map(\.size)
-        let made = Dictionary(Set(pieces.values).map { ($0, Map.images($0)) }) { first, _ in first }
+        let made = Dictionary(Set(pieces.values).map { ($0, Map.images($0, optics: optics)) }) { first, _ in first }
         func number(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 3) }
         func place(_ piece: Map.Piece, _ part: (Size, Map.Pieces) -> Double) -> SVGRenderer.Keys<String> {
             if steady { return places.map { number(part($0, pieces.values[0])) } }
@@ -426,13 +530,15 @@ extension SVGRenderer.Drawing {
 
     enum Map {
         /// How far in, in points, bending can read at most: twice it is the displacement's scale.
-        static var reach: Double { GlassOptics.rimShift.map { $0.1 }.max() ?? 0 }
+        static var reach: Double { GlassMap.reach }
         /// How deep, in points, a box's edge bends or is lit: past this its map is flat.
         static var band: Double {
-            max(GlassOptics.rimShift.last?.0 ?? 0, GlassOptics.rimLightTable.last?.0 ?? 0)
+            max(
+                GlassOptics.rimShift.last?.0 ?? 0, GlassOptics(.clear).rimLightTable.last?.0 ?? 0,
+                GlassOptics(.regular).rimLightTable.last?.0 ?? 0)
         }
         /// Pixels a point in its pictures.
-        static var pixels: Double { 2 }
+        static let pixels: Double = 2
 
         /// What the pieces of a box's map depend on, rounded to a hundredth of a point.
         struct Pieces: Hashable {
@@ -469,7 +575,7 @@ extension SVGRenderer.Drawing {
 
         /// Each piece's picture as a data URL: in red and green how far in to read across and down, a half for none,
         /// over the displacement's scale; in blue the light, doubled.
-        static func images(_ pieces: Pieces) -> [Piece: String] {
+        static func images(_ pieces: Pieces, optics: GlassOptics) -> [Piece: String] {
             let strength = GlassOptics.strength(inner: pieces.inner)
             /// Bending and light at a point of the top left quarter, by its distances from the left and the top.
             func pixel(_ left: Double, _ top: Double, flipX: Bool, flipY: Bool) -> [UInt8] {
@@ -488,7 +594,7 @@ extension SVGRenderer.Drawing {
                 if flipX { out.x = -out.x }
                 if flipY { out.y = -out.y }
                 let shift = min(strength * GlassOptics.along(GlassOptics.rimShift, depth), max(pieces.inner - depth, 0))
-                let light = min(1, 2 * GlassOptics.rimLight(depth: depth) * out.y * out.y)
+                let light = min(1, 2 * optics.rimLight(depth: depth) * out.y * out.y)
                 func byte(_ value: Double) -> UInt8 { UInt8(max(0, min(255, (value * 255).rounded()))) }
                 return [
                     byte(0.5 - out.x * shift / (2 * reach)), byte(0.5 - out.y * shift / (2 * reach)), byte(light),
@@ -508,7 +614,7 @@ extension SVGRenderer.Drawing {
                     }
                 }
                 return "data:image/png;base64,"
-                    + SVGRenderer.Format.base64(SVGRenderer.PNG.file(width: columns, height: rows, rgb: rgb))
+                    + SVGRenderer.Format.base64(SVGRenderer.PNG.file(width: columns, height: rows, pixels: rgb))
             }
             let (k, d, far) = (pieces.side, pieces.depth, 1e6)
             return [
@@ -523,5 +629,24 @@ extension SVGRenderer.Drawing {
                 .right: picture(d, 1 / pixels) { x, _ in pixel(d - x, far, flipX: true, flipY: false) },
             ]
         }
+    }
+}
+
+extension Layer.Path {
+    /// The same path, every point moved by an amount.
+    func moved(by amount: Point) -> Layer.Path {
+        func move(_ point: Point) -> Point { Point(x: point.x + amount.x, y: point.y + amount.y) }
+        return Layer.Path(
+            start: move(start),
+            segments: segments.map { segment in
+                switch segment {
+                case .move(let to): .move(to: move(to))
+                case .line(let to): .line(to: move(to))
+                case .quadratic(let control, let to): .quadratic(control: move(control), to: move(to))
+                case .cubic(let control1, let control2, let to):
+                    .cubic(control1: move(control1), control2: move(control2), to: move(to))
+                case .close: .close
+                }
+            })
     }
 }

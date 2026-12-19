@@ -100,7 +100,9 @@ extension Composition {
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.map { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
-            case .path(let path): (.shape(Layer.Shape(path)), .constant(path.size))
+            case .path(let path): (.path(Layer.PaintedPath(path)), .constant(path.size))
+            // A shape fills the room it's offered, as a box does.
+            case .shape(let outline, let paint): (Layer.Content(outline, paint, in: inner), .constant(inner))
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
             // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
@@ -185,16 +187,21 @@ extension Composition {
             size: natural,
             scale: 1,
             rotation: .constant(.zero), opacity: 1, filters: [], windows: [])
-        let background = node.background.map { box in
+        let background = node.background.map { background in
             let behind = identity.appending(.background)
-            let size = filling(box.size, frame)
+            let (content, size): (Layer.Content, Animated<Size>) =
+                switch background {
+                case .box(let box): (.box(Layer.Box(box)), filling(box.size, frame))
+                case .shape(let outline, let paint):
+                    (Layer.Content(outline, paint, in: frame.value(at: .start, .none)), frame)
+                }
             tree.add(
                 behind, in: identity, slot: .zero,
                 placement: frame.map { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
                 anchor: .frame(.center),
                 size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
             return Layer(
-                identity: behind, content: .box(Layer.Box(box)), position: .own(.constant(.zero)),
+                identity: behind, content: content, position: .own(.constant(.zero)),
                 anchor: .own(.constant(.zero)),
                 size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: node.backgroundFilters,
                 windows: [])
@@ -224,6 +231,7 @@ extension Composition {
         case .box(let box): return box.size.value(at: .start, .none).size(filling: room)
         case .line: return .zero
         case .path(let path): return path.size
+        case .shape: return room
         case .image(let image): return image.size
         case .video(let video): return video.size
         case .audio: return .zero
@@ -287,7 +295,7 @@ extension Composition {
             defer { top += height + text.lineSpacing.points }
             return Layer.Text.Line(
                 string: line.string, center: Point(x: x, y: top + height / 2), size: line.size, baseline: line.baseline,
-                offsets: line.offsets)
+                offsets: line.offsets, glyphs: line.glyphs)
         }
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (
@@ -349,7 +357,7 @@ extension Layer {
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .box, .text, .shape, .image, .video: self.content
+            case .box, .text, .path, .image, .video: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity),

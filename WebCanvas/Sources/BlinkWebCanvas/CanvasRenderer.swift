@@ -135,7 +135,7 @@ public final class CanvasRenderer {
             case .box(let box): try draw(box, on: context)
             case .text(let text): try draw(text, on: context)
             case .line(let line): try draw(line, on: context)
-            case .shape(let shape): try draw(shape, on: context)
+            case .path(let painted): try draw(painted, on: context)
             case .image(let image): try draw(image, on: context)
             case .masked(let masked): try draw(masked, on: context, depth: depth)
             case .filtered(let filtered): try draw(filtered, on: context, depth: depth)
@@ -339,7 +339,7 @@ public final class CanvasRenderer {
         }
     }
 
-    private func draw(_ shape: Picture.Shape, on context: CanvasContext) throws(JSException) {
+    private func draw(_ shape: Picture.PaintedPath, on context: CanvasContext) throws(JSException) {
         try context.setTransform(1, 0, 0, 1, 0, 0)
         try context.setGlobalAlpha(shape.opacity.value)
         switch shape.paint {

@@ -11,33 +11,58 @@
         /// and ligatures included, without the spaces it broke at, and as high as a line of the font: ascent, descent
         /// and leading.
         public static var coreText: Measure {
-            Measure { string, font, width in
-                let font = font.coreText
-                let height = Distance(
-                    clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
-                // Core Text sets a line's letters its ascent down from its top.
-                let baseline = Distance(clamping: CTFontGetAscent(font))
-                return string.split(separator: "\n", omittingEmptySubsequences: false).flatMap { paragraph in
-                    lines(of: String(paragraph), in: font, width: width).map {
-                        Line(
-                            $0.string, size: Size(width: Distance(clamping: $0.width), height: height),
-                            baseline: baseline, offsets: $0.offsets)
+            // The faces its lines' glyphs are in, by the name it gives them, to draw their outlines from.
+            let faces = Faces()
+            return Measure(
+                { string, font, width in
+                    let font = font.coreText
+                    let height = Distance(
+                        clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
+                    // Core Text sets a line's letters its ascent down from its top.
+                    let baseline = Distance(clamping: CTFontGetAscent(font))
+                    return string.split(separator: "\n", omittingEmptySubsequences: false).flatMap { paragraph in
+                        lines(of: String(paragraph), in: font, width: width, faces: faces).map {
+                            Line(
+                                $0.string, size: Size(width: Distance(clamping: $0.width), height: height),
+                                baseline: baseline, offsets: $0.offsets, glyphs: $0.glyphs)
+                        }
                     }
-                }
+                },
+                outline: { glyph in
+                    guard let font = faces.fonts[glyph.face],
+                        let path = CTFontCreatePathForGlyph(font, CGGlyph(glyph.id), nil)
+                    else { return nil }
+                    return Layer.Path(path)
+                })
+        }
+
+        /// The faces a measure's glyphs are in, by name: its own, as the measure itself is a value.
+        private final class Faces {
+            var fonts: [String: CTFont] = [:]
+
+            /// A face's name, the same for the same font at the same size and variation, kept to draw it from.
+            func name(of font: CTFont) -> String {
+                let variation = (CTFontCopyVariation(font) as? [NSNumber: NSNumber] ?? [:])
+                    .sorted { $0.key.intValue < $1.key.intValue }.map { "\($0.key)=\($0.value)" }
+                let name =
+                    "\(CTFontCopyPostScriptName(font) as String) \(CTFontGetSize(font))"
+                    + (variation.isEmpty ? "" : " " + variation.joined(separator: ","))
+                if fonts[name] == nil { fonts[name] = font }
+                return name
             }
         }
 
         /// A paragraph's lines, as Core Text's typesetter breaks them to fit a width; one line when there's none.
-        private static func lines(of paragraph: String, in font: CTFont, width: Distance?) -> [(
-            string: String, width: Double, offsets: [Double]
+        private static func lines(of paragraph: String, in font: CTFont, width: Distance?, faces: Faces) -> [(
+            string: String, width: Double, offsets: [Double], glyphs: [Glyph]
         )] {
             let units = Array(paragraph.utf16)
             guard !units.isEmpty,
                 let attributed = CFAttributedStringCreate(
                     nil, paragraph as CFString, [kCTFontAttributeName: font] as CFDictionary)
-            else { return [("", 0, [0])] }
+            else { return [("", 0, [0], [])] }
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-            var lines: [(string: String, width: Double, offsets: [Double])] = []
+            var lines: [(string: String, width: Double, offsets: [Double], glyphs: [Glyph])] = []
             var start = 0
             while start < units.count {
                 let suggested = width.map { CTTypesetterSuggestLineBreak(typesetter, start, $0.points) } ?? units.count
@@ -54,10 +79,54 @@
                             line, start + string.utf16.distance(from: string.startIndex, to: index), nil))
                 }
                 offsets.append(width)
-                lines.append((string, width, offsets))
+                // Its glyphs, run by run, each in the face Core Text drew that run in: up from the baseline in Core
+                // Text, down in Blink.
+                var glyphs: [Glyph] = []
+                for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
+                    let count = CTRunGetGlyphCount(run)
+                    // The face it's in, as Core Foundation types it: a font, checked, as its attributes are any.
+                    guard count > 0, let attribute = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName],
+                        CFGetTypeID(attribute as CFTypeRef) == CTFontGetTypeID(),
+                        case let runFont = attribute as! CTFont
+                    else { continue }
+                    let face = faces.name(of: runFont)
+                    var ids = [CGGlyph](repeating: 0, count: count)
+                    var positions = [CGPoint](repeating: .zero, count: count)
+                    CTRunGetGlyphs(run, CFRange(location: 0, length: count), &ids)
+                    CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+                    for (id, position) in zip(ids, positions) {
+                        glyphs.append(
+                            Glyph(Glyph.Shape(face: face, id: Int(id)), at: Point(x: position.x, y: -position.y)))
+                    }
+                }
+                lines.append((string, width, offsets, glyphs))
                 start += count
             }
             return lines
+        }
+    }
+
+    extension Layer.Path {
+        /// A Core Graphics path, up positive, as Blink's, down positive; none drawn, none.
+        init?(_ path: CGPath) {
+            var start: Point?
+            var segments: [Segment] = []
+            path.applyWithBlock { element in
+                let points = element.pointee.points
+                func point(_ index: Int) -> Point { Point(x: points[index].x, y: -points[index].y) }
+                switch element.pointee.type {
+                case .moveToPoint:
+                    if start == nil { start = point(0) } else { segments.append(.move(to: point(0))) }
+                case .addLineToPoint: segments.append(.line(to: point(0)))
+                case .addQuadCurveToPoint: segments.append(.quadratic(control: point(0), to: point(1)))
+                case .addCurveToPoint:
+                    segments.append(.cubic(control1: point(0), control2: point(1), to: point(2)))
+                case .closeSubpath: segments.append(.close)
+                @unknown default: break
+                }
+            }
+            guard let start, !segments.isEmpty else { return nil }
+            self.init(start: start, segments: segments)
         }
     }
 

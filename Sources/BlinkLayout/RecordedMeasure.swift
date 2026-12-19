@@ -30,35 +30,44 @@ extension Measure {
     /// Where a recording measure writes: a place of its own, as the measure itself is a value.
     public final class Record {
         public private(set) var answers: [Answer] = []
+        /// The outline of each glyph the answers' lines are drawn with, once each.
+        public private(set) var outlines: [Glyph.Shape: Layer.Path] = [:]
 
         public init() {}
 
         fileprivate func add(_ answer: Answer) { answers.append(answer) }
+        fileprivate func add(_ outline: Layer.Path, of glyph: Glyph.Shape) { outlines[glyph] = outline }
     }
 
-    /// This measure, writing each new question and its answer into a record.
+    /// This measure, writing each new question and its answer into a record, with the outlines of the glyphs it
+    /// answered with.
     public func recording(into record: Record) -> Measure {
-        Measure { string, font, width in
-            let lines = lines(string, font, width)
-            if !record.answers.contains(where: { $0.answers(string, font, width) }) {
-                record.add(
-                    Answer(
-                        string: string, typeface: font.typefaceName, size: font.size, weight: font.weight, width: width,
-                        lines: lines))
-            }
-            return lines
-        }
+        Measure(
+            { string, font, width in
+                let lines = lines(string, font, width)
+                if !record.answers.contains(where: { $0.answers(string, font, width) }) {
+                    record.add(
+                        Answer(
+                            string: string, typeface: font.typefaceName, size: font.size, weight: font.weight,
+                            width: width, lines: lines))
+                }
+                for glyph in lines.flatMap({ $0.glyphs }) where record.outlines[glyph.shape] == nil {
+                    if let outline = outline(glyph.shape) { record.add(outline, of: glyph.shape) }
+                }
+                return lines
+            }, outline: outline)
     }
 
     /// A measure that answers only what was recorded: the same layout asks the same questions. A question that
-    /// wasn't recorded stops the program, as its text can't be laid out.
-    public static func replaying(_ answers: [Answer]) -> Measure {
-        Measure { string, font, width in
-            guard let answer = answers.first(where: { $0.answers(string, font, width) }) else {
-                preconditionFailure("no measure was recorded for this text")
-            }
-            return answer.lines
-        }
+    /// wasn't recorded stops the program, as its text can't be laid out. Its glyphs' outlines are those recorded.
+    public static func replaying(_ answers: [Answer], outlines: [Glyph.Shape: Layer.Path] = [:]) -> Measure {
+        Measure(
+            { string, font, width in
+                guard let answer = answers.first(where: { $0.answers(string, font, width) }) else {
+                    preconditionFailure("no measure was recorded for this text")
+                }
+                return answer.lines
+            }, outline: { outlines[$0] })
     }
 }
 

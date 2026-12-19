@@ -244,7 +244,7 @@
                 case .box(let box): show(box, depth: depth, in: parent)
                 case .text(let text): show(text, depth: depth, in: parent)
                 case .line(let line): show(line, depth: depth, in: parent)
-                case .shape(let shape): show(shape, depth: depth, in: parent)
+                case .path(let painted): show(painted, depth: depth, in: parent)
                 case .image(let image): show(image, depth: depth, in: parent)
                 case .video(let video): show(video, depth: depth, in: parent)
                 case .masked(let masked): show(masked, depth: depth, in: parent)
@@ -437,7 +437,7 @@
             }
         }
 
-        private func show(_ shape: Picture.Shape, depth: Int, in parent: CALayer) {
+        private func show(_ shape: Picture.PaintedPath, depth: Int, in parent: CALayer) {
             let layer: CAShapeLayer
             if case .shape(let existing) = drawn[shape.identity] {
                 layer = existing

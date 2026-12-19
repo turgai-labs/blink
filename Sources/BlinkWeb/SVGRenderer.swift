@@ -13,6 +13,15 @@ public import Elementary
 /// time are sampled; inputs take the values given. Typefaces of our own are embedded, so the page draws what layout
 /// measured.
 public enum SVGRenderer {
+    /// How faithfully a drawing draws glass: as every output does, or frosted, which a browser draws for less.
+    public enum GlassDrawing: Hashable {
+        /// Bent at its rim, coloured, lit and outlined, as the other outputs draw it.
+        case exact
+        /// As exact glass, but not bent: what's behind only softened and coloured. Safari, which draws SVG's filters
+        /// on the CPU, draws it for about three quarters of what exact glass takes.
+        case frosted
+    }
+
     /// How often a spring or a function of time is sampled.
     public struct SamplesPerSecond: Hashable, ExpressibleByIntegerLiteral {
         public let count: Int
@@ -28,9 +37,10 @@ public enum SVGRenderer {
     }
 
     /// A laid-out scene's drawing, as SVG markup.
-    public static func drawing(of composition: Composition, inputs: Inputs = .none, sampling: SamplesPerSecond = 30)
-        -> String
-    {
+    public static func drawing(
+        of composition: Composition, inputs: Inputs = .none, sampling: SamplesPerSecond = 30,
+        glass: GlassDrawing = .exact
+    ) -> String {
         let scene = composition.scene
         precondition(
             !composition.everyLayer.contains { if case .video = $0.content { true } else { false } },
@@ -46,7 +56,7 @@ public enum SVGRenderer {
         let drawing = Drawing(
             length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs, backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
-            scene: (scene.size, scene.background))
+            scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass)
         let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
         let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
@@ -61,11 +71,12 @@ public enum SVGRenderer {
 public struct SceneSVG: HTML {
     public let composition: Composition
     public let inputs: Inputs
+    public let glass: SVGRenderer.GlassDrawing
 
-    public init(_ composition: Composition, inputs: Inputs = .none) {
-        (self.composition, self.inputs) = (composition, inputs)
+    public init(_ composition: Composition, inputs: Inputs = .none, glass: SVGRenderer.GlassDrawing = .exact) {
+        (self.composition, self.inputs, self.glass) = (composition, inputs, glass)
     }
-    public var body: some HTML { HTMLRaw(SVGRenderer.drawing(of: composition, inputs: inputs)) }
+    public var body: some HTML { HTMLRaw(SVGRenderer.drawing(of: composition, inputs: inputs, glass: glass)) }
 }
 
 extension SVGRenderer {
@@ -113,6 +124,10 @@ extension SVGRenderer {
         let copied: Set<Identity>
         /// The scene's size and background, which every glass sees behind all else.
         let scene: (size: Size, background: Blink.Color)
+        /// The outline of each glyph its text is drawn with, which glass in the shape of text follows.
+        let outlines: [Measure.Glyph.Shape: Layer.Path]
+        /// How faithfully glass is drawn.
+        let glassDrawing: GlassDrawing
         /// A step too short to see, to put two values at one moment: a jump.
         static var instant: Length { .microseconds(100) }
 
@@ -207,7 +222,7 @@ extension SVGRenderer {
             case .text(let text): return self.text(text, timing: timing)
             case .line(let line): return self.line(line, timing: timing)
             case .video: preconditionFailure("BlinkWeb doesn't draw video yet")
-            case .shape(let shape): return self.shape(shape, timing: timing)
+            case .path(let painted): return self.shape(painted, timing: timing)
             case .image(let image):
                 // The file's picture, a pixel a point, scaled to where it's drawn.
                 let (x, y) = (
@@ -380,7 +395,7 @@ extension SVGRenderer {
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
         /// length of 1 long with SVG's own dash, showing its part of the fractions shown, so its trim runs across all
         /// its subpaths as the other renderers' does.
-        private func shape(_ shape: Layer.Shape, timing: Timing) -> String {
+        private func shape(_ shape: Layer.PaintedPath, timing: Timing) -> String {
             let d = Format.path(shape.path)
             switch shape.paint {
             case .fill(let color):

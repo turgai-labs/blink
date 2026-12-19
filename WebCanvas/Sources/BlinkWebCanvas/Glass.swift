@@ -76,13 +76,16 @@ final class CanvasGlass {
         // The glass, on this canvas, then drawn over what's behind.
         try pass(
             "glass", into: nil,
-            ["behind": "soft", "shape": "shape", "field": "field", "shadow": "shadow", "largest": source]
+            [
+                "behind": "soft", "shape": "shape", "field": "field", "distances": "distances", "shadow": "shadow",
+                "largest": source,
+            ]
         ) { program in
             func uniform(_ name: String) -> JSValue { self.gl.getUniformLocation!(program, name) }
             _ = self.gl.uniform1f!(uniform("point"), point)
             _ = self.gl.uniform2f!(uniform("brighten"), optics.brighten.base, optics.brighten.slope)
             _ = self.gl.uniform2f!(uniform("colourful"), optics.colourful.base, optics.colourful.slope)
-            _ = self.gl.uniform1f!(uniform("shine"), optics.shine)
+            _ = self.gl.uniform1i!(uniform("regular"), look.variant == .regular ? 1 : 0)
             _ = self.gl.uniform4f!(
                 uniform("castShadow"), optics.shadow.darkness, optics.shadow.drop * point, 0, 0)
             let tint = look.tint
@@ -237,7 +240,8 @@ final class CanvasGlass {
             // The glass's area: what's outside it is from earlier glass, never read.
             uniform ivec4 area;
             \(table("rimShift", GlassOptics.rimShift))
-            \(table("rimLight", GlassOptics.rimLightTable))
+            \(table("rimLightClear", GlassOptics(.clear).rimLightTable))
+            \(table("rimLightRegular", GlassOptics(.regular).rimLightTable))
             \(table("regularSoftness", GlassOptics(.regular).softnessTable))
             \(table("clearSoftness", GlassOptics(.clear).softnessTable))
             float outline(float y) {
@@ -356,12 +360,13 @@ final class CanvasGlass {
         uniform sampler2D behind;
         uniform sampler2D shape;
         uniform sampler2D field;
+        uniform sampler2D distances;
         uniform sampler2D shadow;
         uniform sampler2D largest;
         uniform float point;
         uniform vec2 brighten;
         uniform vec2 colourful;
-        uniform float shine;
+        uniform int regular;
         uniform vec4 castShadow;
         uniform vec4 tint;
         void main() {
@@ -383,20 +388,21 @@ final class CanvasGlass {
                 result = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - under) * (1.0 - line));
                 return;
             }
-            float toEdge = texture(field, here / frame).r;
             vec2 rising = vec2(
                 texture(field, (here + vec2(1.0, 0.0)) / frame).r - texture(field, (here - vec2(1.0, 0.0)) / frame).r,
                 texture(field, (here + vec2(0.0, 1.0)) / frame).r - texture(field, (here - vec2(0.0, 1.0)) / frame).r);
             vec2 outward = length(rising) > 1e-4 ? -normalize(rising) : vec2(0.0);
             float inner = texelFetch(largest, ivec2(0), 0).r / point;
-            float depth = toEdge / point;
+            // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
+            // distance only says which way the edge faces.
+            float depth = max(texelFetch(distances, at, 0).r - 0.5, 0.0) / point;
             float shift = min(strength(inner) * rimShift(depth), max(inner - depth, 0.0));
             vec3 colour = texture(behind, (here - outward * shift * point) / frame).rgb;
             float luma = dot(colour, vec3(0.2126, 0.7152, 0.0722));
             float lifted = brighten.x + brighten.y * luma;
             colour = clamp(lifted + (colourful.x + colourful.y * luma) * (colour - luma), 0.0, 1.0);
             colour = mix(colour, tint.rgb, tint.a * 0.5);
-            colour += shine * rimLight(depth) * outward.y * outward.y;
+            colour += (regular == 1 ? rimLightRegular(depth) : rimLightClear(depth)) * outward.y * outward.y;
             colour = clamp(colour, 0.0, 1.0);
             result = vec4(colour * covered, covered + under);
         }

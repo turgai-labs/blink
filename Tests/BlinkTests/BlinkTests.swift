@@ -887,10 +887,10 @@ struct MaskTests {
 }
 
 struct PathTests {
-    func shape(_ path: some Element) -> Picture.Shape? {
+    func shape(_ path: some Element) -> Picture.PaintedPath? {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) { path.at(Point(x: 500, y: 250)) }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
-            if case .shape(let shape) = $0 { shape } else { nil }
+            if case .path(let painted) = $0 { painted } else { nil }
         }.first
     }
 

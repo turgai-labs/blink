@@ -35,6 +35,12 @@ public enum ElementBuilder {
 
 /// An element as data: what it is, and where, how big and how opaque it is, with what's around and behind it. What
 /// layout reads, and turns into nodes.
+/// What's drawn behind an element, filling its frame: a box, or a shape painted.
+public enum Background {
+    case box(Box)
+    case shape(Outline, Path.Paint)
+}
+
 public struct Node: Element {
     /// What a node holds.
     public enum Content {
@@ -42,6 +48,8 @@ public struct Node: Element {
         case text(Text)
         case line(Line)
         case path(Path)
+        /// A shape, painted: what a `Shape` is drawn as.
+        case shape(Outline, Path.Paint)
         case image(Image)
         case video(Video)
         /// A sound: nothing to draw, and no room taken.
@@ -70,7 +78,7 @@ public struct Node: Element {
     public internal(set) var opacity: Animated<Opacity> = 1
     public internal(set) var padding: Insets = .zero
     /// What's drawn behind it, filling its frame; none when nothing is.
-    public internal(set) var background: Box?
+    public internal(set) var background: Background?
     /// What's done to its background's picture; none when nothing is.
     public internal(set) var backgroundFilters: [Filter] = []
     /// What it shows through, laid out in its frame: it shows where they're opaque. None when it all shows.
@@ -111,6 +119,7 @@ public struct Node: Element {
         case .box: "box"
         case .line: "line"
         case .path: "path"
+        case .shape: "shape"
         case .image: "image"
         case .video: "video"
         case .audio: "audio"
@@ -247,7 +256,7 @@ extension Element {
     }
     /// A box drawn behind the element, filling its frame unless its size says otherwise.
     public func background(_ box: Box) -> some Element {
-        eachNode { $0.modified(.background) { ($0.background, $0.backgroundFilters) = (box, []) } }
+        eachNode { $0.modified(.background) { ($0.background, $0.backgroundFilters) = (.box(box), []) } }
     }
     /// Shows only where the mask's elements are opaque, and as opaque as they are, as SwiftUI's `mask` and Core
     /// Animation's mask layer do. They're laid out in the element's frame, in its middle, and can move as any element

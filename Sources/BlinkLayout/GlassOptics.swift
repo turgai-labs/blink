@@ -8,8 +8,6 @@ public struct GlassOptics {
     /// brightness it keeps, a line in the brightness: fitted to 32 colours, within 3 to 4 levels of 255 on average.
     public let brighten: (base: Double, slope: Double)
     public let colourful: (base: Double, slope: Double)
-    /// How much of the light along its top and bottom edges it has.
-    public let shine: Double
     /// Its shadow: how dark at most, how soft as a Gaussian's deviation, and how far below, in points.
     public let shadow: (darkness: Double, softness: Double, drop: Double)
 
@@ -17,10 +15,10 @@ public struct GlassOptics {
         self.variant = variant
         switch variant {
         case .regular:
-            (brighten, colourful, shine) = ((0.4765, 0.492), (0.832, 0.329), 0.5)
+            (brighten, colourful) = ((0.4765, 0.492), (0.832, 0.329))
             shadow = (0.1, 15, 6)
         case .clear:
-            (brighten, colourful, shine) = ((0.168, 0.865), (0.931, 0.0765), 1)
+            (brighten, colourful) = ((0.168, 0.865), (0.931, 0.0765))
             shadow = (0, 15, 6)
         }
     }
@@ -68,13 +66,27 @@ public struct GlassOptics {
         (14.5, 2.7), (18, 0.4), (21, 0),
     ]
 
-    /// How much light clear glass adds where its edge faces up or down, at a depth in points: measured over black and
-    /// grey, the same added to both.
-    public static func rimLight(depth: Double) -> Double { along(rimLightTable, depth) }
+    /// How much light it adds where its edge faces up or down, at a depth in points from its edge, exactly: Apple's,
+    /// measured as its glass less ours with none, at the top of a clear circle 240 points across and of a regular panel
+    /// 320 points by 160, over smooth sky.
+    public func rimLight(depth: Double) -> Double { Self.along(rimLightTable, depth) }
 
-    public static let rimLightTable: [(Double, Double)] = [
-        (0, 0.45), (0.5, 0.3), (1, 0.086), (1.5, 0.063), (2, 0.051), (3, 0.027), (4, 0.02), (6, 0.004), (8, 0),
-    ]
+    /// The measured light: depth in points, then how much it adds, from 0 to 1. Regular glass has about a third of
+    /// clear's at the edge, and about half of it further in.
+    public var rimLightTable: [(Double, Double)] {
+        switch variant {
+        case .clear:
+            [
+                (0, 0.3), (0.75, 0.3), (1.25, 0.111), (1.75, 0.075), (2.25, 0.057), (2.75, 0.045), (3.75, 0.028),
+                (4.75, 0.018), (5.75, 0.01), (6.75, 0.005), (8, 0),
+            ]
+        case .regular:
+            [
+                (0, 0.093), (0.25, 0.093), (0.75, 0.063), (1.25, 0.031), (1.75, 0.025), (2.25, 0.023), (2.75, 0.02),
+                (3.75, 0.016), (4.75, 0.012), (5.75, 0.006), (6.75, 0.003), (8, 0),
+            ]
+        }
+    }
 
     /// How dark the half-point line just outside its edge is, by which way the edge faces, its y from −1, up, to 1,
     /// down: darkest at its sides, lighter at its top and bottom, as measured over white and grey.
