@@ -15,6 +15,10 @@ jobs:
       - uses: actions/checkout@v7
       - name: Swift
         run: swift --version
+      # BlinkUI's glass shader is a .metal file, whose compiler Xcode downloads apart from itself.
+      - name: Metal Toolchain
+        timeout-minutes: 20
+        run: xcodebuild -downloadComponent MetalToolchain
       - name: test
         timeout-minutes: 30
         run: swift test
@@ -49,6 +53,9 @@ jobs:
       - name: core and layout, Embedded
         timeout-minutes: 30
         run: swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target BlinkLayout
+      - name: the glass map, Embedded
+        timeout-minutes: 30
+        run: swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target BlinkGlassMap
       # BridgeJS, which writes the canvas player's calls into the browser, runs Node while it builds.
       - name: Node
         run: apt-get update && apt-get install -y --no-install-recommends nodejs

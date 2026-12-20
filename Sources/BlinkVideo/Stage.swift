@@ -2,6 +2,7 @@
     internal import Blink
     internal import BlinkCoreText
     internal import BlinkLayout
+    internal import BlinkGlassMap
     internal import BlinkMetal
     internal import CoreImage
     internal import CoreText
@@ -32,6 +33,10 @@
         private var glazed: [Identity: (image: CGImage, frame: CGRect)] = [:]
         /// Glass drawn on the GPU, made the first time a picture has glass.
         private var glazing: Glazing?
+        /// Each glass's shape, made from its drawing and kept while it holds still in itself: what it's made for, how big
+        /// in pixels, and where it was within its first pixel when made.
+        private var shapes:
+            [Identity: (key: GlassMap.Key, size: (Int, Int), phase: (x: Double, y: Double), shape: Glazing.Shape)] = [:]
         private let device: any MTLDevice
         private let scale: Double
         /// The scene's background.
@@ -135,29 +140,42 @@
                 guard case .glass(let look) = filtered.filter, let area = Picture.area(of: filtered, look) else {
                     continue
                 }
-                // Its area in the frame's pixels, whole pixels out, within the frame.
-                let (x0, y0) = (
-                    max(0, Int((area.origin.x * scale).rounded(.down))),
-                    max(0, Int((area.origin.y * scale).rounded(.down)))
-                )
+                // Its area in the frame's pixels: from the pixel its corner is in, as many as it spans and one more, so a
+                // glass that moves keeps its size; within the frame.
+                let (left, top) = (area.origin.x * scale, area.origin.y * scale)
+                let (x0, y0) = (max(0, Int(left.rounded(.down))), max(0, Int(top.rounded(.down))))
                 let (x1, y1) = (
-                    min(width, Int(((area.origin.x + area.size.width.points) * scale).rounded(.up))),
-                    min(height, Int(((area.origin.y + area.size.height.points) * scale).rounded(.up)))
+                    min(width, Int(left.rounded(.down)) + Int((area.size.width.points * scale).rounded(.up)) + 1),
+                    min(height, Int(top.rounded(.down)) + Int((area.size.height.points * scale).rounded(.up)) + 1)
                 )
                 guard x1 > x0, y1 > y0 else { continue }
                 let part = (x: x0, y: y0, width: x1 - x0, height: y1 - y0)
+                let phase = (x: left - Double(x0), y: top - Double(y0))
                 let glazing = try self.glazing ?? Glazing(device: device, commands: commands)
                 self.glazing = glazing
+                // Its shape, kept while it holds still in itself; else made again from its drawing on black and on
+                // white, where it is as opaque as the two are alike: Core Animation's offscreen frames are opaque, so its
+                // own alpha can't say.
+                let key = GlassMap.Key(filtered, look, in: area)
+                let shape: Glazing.Shape
+                let offset: (x: Double, y: Double)
+                if let kept = shapes[filtered.identity], kept.key == key, kept.size == (part.width, part.height) {
+                    (shape, offset) = (kept.shape, (phase.x - kept.phase.x, phase.y - kept.phase.y))
+                } else {
+                    render(filtered.items, on: CGColor(gray: 0, alpha: 1), in: part)
+                    let onBlack = try glazing.copy(target, part)
+                    render(filtered.items, on: CGColor(gray: 1, alpha: 1), in: part)
+                    let onWhite = try glazing.copy(target, part)
+                    guard let made = try glazing.shape(look, onBlack: onBlack, onWhite: onWhite, scale: scale) else {
+                        continue
+                    }
+                    shapes[filtered.identity] = (key, (part.width, part.height), phase, made)
+                    (shape, offset) = (made, (0, 0))
+                }
                 render(Picture.items(picture.items, before: filtered.identity), on: ground, in: part)
                 let behind = try glazing.copy(target, part)
-                // Its shape alone, on black and on white: where it is, the two are as alike as it's opaque. Core
-                // Animation's offscreen frames are opaque, so its own alpha can't say.
-                render(filtered.items, on: CGColor(gray: 0, alpha: 1), in: part)
-                let onBlack = try glazing.copy(target, part)
-                render(filtered.items, on: CGColor(gray: 1, alpha: 1), in: part)
-                let onWhite = try glazing.copy(target, part)
                 let image = try glazing.glass(
-                    look, behind: behind, shape: (onBlack, onWhite), scale: scale, colorSpace: colorSpace)
+                    look, behind: behind, shape: shape, offset: offset, scale: scale, colorSpace: colorSpace)
                 glazed[filtered.identity] = (
                     image,
                     CGRect(

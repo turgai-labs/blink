@@ -16,6 +16,8 @@ public struct GlassMap {
     public let bending: [UInt8]
     /// One byte a pixel: how dark the line just outside the edge is there.
     public let outline: [UInt8]
+    /// The radius in points of the biggest circle inside its shape: how big the glass is, which its softening goes by.
+    public let inner: Double
 
     /// How far in, in points, bending reads at most: what the map's red and green are fractions of, doubled.
     public static let reach: Double = GlassOptics.rimShift.map { $0.1 }.max() ?? 0
@@ -87,8 +89,8 @@ public struct GlassMap {
                 bending[index * 3 + 2] = byte(2 * optics.rimLight(depth: depth) * out.y * out.y)
             }
         }
-        (self.origin, self.columns, self.rows, self.pixels, self.bending, self.outline) = (
-            coverage.origin, columns, rows, pixels, bending, outline
+        (self.origin, self.columns, self.rows, self.pixels, self.bending, self.outline, self.inner) = (
+            coverage.origin, columns, rows, pixels, bending, outline, inner
         )
     }
 

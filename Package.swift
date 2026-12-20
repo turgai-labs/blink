@@ -1,6 +1,14 @@
 // swift-tools-version: 6.4
 import PackageDescription
 
+// BlinkUI's glass shader, which SwiftUI runs: building it needs Xcode's Metal Toolchain. Where there's no SwiftUI,
+// BlinkUI is empty and the shader is left out.
+#if canImport(Darwin)
+    let glassShader: (resources: [Resource], exclude: [String]) = ([.process("Glass.metal")], [])
+#else
+    let glassShader: (resources: [Resource], exclude: [String]) = ([], ["Glass.metal"])
+#endif
+
 let package = Package(
     name: "Blink",
     platforms: [.macOS(.v26), .iOS(.v26), .visionOS(.v26)],
@@ -11,6 +19,7 @@ let package = Package(
         .library(name: "BlinkVideo", targets: ["BlinkVideo"]),
         .library(name: "BlinkWeb", targets: ["BlinkWeb"]),
         .library(name: "BlinkUI", targets: ["BlinkUI"]),
+        .library(name: "BlinkGlassMap", targets: ["BlinkGlassMap"]),
     ],
     dependencies: [
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0")
@@ -27,13 +36,15 @@ let package = Package(
         // Videos' frames and sound as AVFoundation decodes and mixes them, for the renderers on Apple platforms.
         .target(name: "BlinkAVFoundation", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
         // Glass drawn with Metal, for the renderers on Apple platforms: the video and SwiftUI.
-        .target(name: "BlinkMetal", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
+        .target(
+            name: "BlinkMetal", dependencies: ["BlinkLayout", "BlinkGlassMap"], swiftSettings: [.defaultIsolation(nil)]),
         // The glass map from a shape's outline, in the standard library only: every output draws glass with it.
         .target(name: "BlinkGlassMap", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
         // A scene as a video: Core Animation drawn offscreen, encoded with AVFoundation. Apple platforms. Nonisolated: it
         // renders in the isolation of whoever calls it.
         .target(
-            name: "BlinkVideo", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkMetal"],
+            name: "BlinkVideo",
+            dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkMetal", "BlinkGlassMap"],
             swiftSettings: [.defaultIsolation(nil)]),
         // A scene as SVG that animates itself, no JavaScript, for pages built with Elementary. Any platform.
         .target(
@@ -42,7 +53,8 @@ let package = Package(
             swiftSettings: [.defaultIsolation(nil)]),
         // A scene in SwiftUI, playing or held at a frame. Main actor by default, as SwiftUI is.
         .target(
-            name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkMetal"],
+            name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkGlassMap"],
+            exclude: glassShader.exclude, resources: glassShader.resources,
             swiftSettings: [.defaultIsolation(MainActor.self)]),
         .testTarget(
             name: "BlinkTests",

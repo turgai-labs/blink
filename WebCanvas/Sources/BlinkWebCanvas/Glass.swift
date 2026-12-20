@@ -1,19 +1,26 @@
+internal import BlinkGlassMap
 public import BlinkLayout
 public import JavaScriptKit
 
-/// Glass on the canvas, drawn with WebGL 2: the same steps as the video output's Metal glass, written for WebGL, with
-/// the same measured numbers, `GlassOptics`', its tables made from them. What's drawn behind the glass and its shape
-/// are taken from their canvases as textures, the glass drawn on a WebGL canvas of its own, and that drawn over what's
-/// behind. Its size, the radius of its biggest inner circle, is found on the GPU too, so nothing is read back.
+/// Glass on the canvas, drawn with WebGL 2. Each glass's shape is made into textures once, from what its drawing
+/// covers, read back from the GPU: its map, the same every output draws with, made in Swift, how much of each pixel it
+/// covers, its outline and its shadow; kept while it holds still in itself. Each frame then takes what's drawn behind it
+/// from its canvas, softens it, and draws the glass from it on a WebGL canvas of its own, which is drawn over what's
+/// behind. Every pass works on the glass's area alone.
 final class CanvasGlass {
     private let canvas: CanvasElement
     private let gl: JSObject
     private let (width, height): (Int, Int)
     private var programs: [String: JSObject] = [:]
-    private var textures: [String: JSObject] = [:]
+    private var textures: [String: (texture: JSObject, size: (Int, Int))] = [:]
     private let framebuffer: JSObject
     /// The area of the frame the glass being drawn works on: its left, top, width and height in pixels.
     private var area = (x: 0, y: 0, width: 0, height: 0)
+    /// Each glass's shape: what it's made for, how big in pixels, where it was within its first pixel when made, and
+    /// the radius in points of the biggest circle inside it.
+    private var shapes:
+        [Identity: (key: GlassMap.Key, size: (Int, Int), phase: (x: Double, y: Double), inner: Double)] =
+            [:]
 
     /// Glass for a canvas this big; none where the page has no WebGL 2 or can't draw to half floats.
     init?(width: Int, height: Int) throws(JSException) {
@@ -31,63 +38,46 @@ final class CanvasGlass {
     }
 
     /// Draws glass in the shape of what's drawn on `shape`, over what's drawn on `behind`, the canvas `context` draws
-    /// on: every pass in the glass's area alone.
-    func draw(_ look: Picture.Glass, shape: CanvasElement, behind: CanvasContext, in glassArea: Rect)
-        throws(JSException)
-    {
+    /// on: its shape's textures kept while its key holds, every pass in the glass's area alone.
+    func draw(
+        _ look: Picture.Glass, key: GlassMap.Key, of identity: Identity, shape: CanvasElement, behind: CanvasContext,
+        in glassArea: Rect
+    ) throws(JSException) {
         let optics = GlassOptics(look.variant)
         let point = look.scale
-        let x0 = max(0, Int(glassArea.origin.x.rounded(.down)))
-        let y0 = max(0, Int(glassArea.origin.y.rounded(.down)))
-        let x1 = min(width, Int((glassArea.origin.x + glassArea.size.width.points).rounded(.up)))
-        let y1 = min(height, Int((glassArea.origin.y + glassArea.size.height.points).rounded(.up)))
-        guard x1 > x0, y1 > y0 else { return }
+        // From the pixel its corner is in, as many as it spans and one more, so a glass that moves keeps its size.
+        let (left, top) = (glassArea.origin.x, glassArea.origin.y)
+        let (x0, y0) = (max(0, Int(left.rounded(.down))), max(0, Int(top.rounded(.down))))
+        let x1 = min(width, Int(left.rounded(.down)) + Int(glassArea.size.width.points.rounded(.up)) + 1)
+        let y1 = min(height, Int(top.rounded(.down)) + Int(glassArea.size.height.points.rounded(.up)) + 1)
+        guard x1 > x0, y1 > y0, let behindCanvas = behind.jsObject.canvas.object else { return }
         area = (x0, y0, x1 - x0, y1 - y0)
-        try upload(shape.jsObject, into: "shape", filter: GL.nearest)
-        guard let behindCanvas = behind.jsObject.canvas.object else { return }
-        try upload(behindCanvas, into: "behind", filter: GL.linear)
-        // Each pixel's nearest pixel outside the shape, by jumps halving from the largest power of two.
-        try pass("seed", into: "seedsA", format: GL.rg32f, ["shape": "shape"])
-        var (from, to) = ("seedsA", "seedsB")
-        var step = 1
-        while step * 2 <= max(area.width, area.height) { step *= 2 }
-        while step >= 1 {
-            try pass("jump", into: to, format: GL.rg32f, ["from": from]) { program in
-                _ = self.gl.uniform1i!(self.gl.getUniformLocation!(program, "step"), Double(step))
-            }
-            (from, to) = (to, from)
-            step /= 2
+        let phase = (x: left - Double(x0), y: top - Double(y0))
+        let names = (map: "map \(identity)", outline: "outline \(identity)", shadow: "shadow \(identity)")
+        // Its shape, kept while it holds still in itself; else made again from what its drawing covers.
+        let made: (key: GlassMap.Key, size: (Int, Int), phase: (x: Double, y: Double), inner: Double)
+        if let kept = shapes[identity], kept.key == key, kept.size == (area.width, area.height) {
+            made = kept
+        } else {
+            guard let inner = try makeShape(look, optics: optics, from: shape, names: names) else { return }
+            made = (key, (area.width, area.height), phase, inner)
+            shapes[identity] = made
         }
-        // Distances from the edge, smoothed; the largest, halved down to one pixel; what's behind softened by the
-        // glass's size; its shadow.
-        try pass("measure", into: "distances", ["seeds": from])
-        try blur("distances", into: "field", sigma: 2 * point)
-        var (size, source, level) = ((width, height), "distances", 0)
-        while size.0 > 1 || size.1 > 1 {
-            size = ((size.0 + 1) / 2, (size.1 + 1) / 2)
-            let target = "largest\(level)"
-            try pass("largest", into: target, size: size, whole: true, ["source": source]) { program in
-                _ = self.gl.uniform1i!(self.gl.getUniformLocation!(program, "first"), level == 0 ? 1 : 0)
-            }
-            (source, level) = (target, level + 1)
-        }
-        try blur("behind", into: "soft", sigma: 0, bySize: source, look: look)
-        try blur("shape", into: "shadow", sigma: optics.shadow.softness * point, alpha: true)
+        try upload(behindCanvas, into: "behind")
+        try blur("behind", into: "soft", sigma: optics.softness(inner: made.inner) * point)
         // The glass, on this canvas, then drawn over what's behind.
         try pass(
             "glass", into: nil,
-            [
-                "behind": "soft", "shape": "shape", "field": "field", "distances": "distances", "shadow": "shadow",
-                "largest": source,
-            ]
+            ["behind": "soft", "map": names.map, "outline": names.outline, "shadow": names.shadow]
         ) { program in
             func uniform(_ name: String) -> JSValue { self.gl.getUniformLocation!(program, name) }
-            _ = self.gl.uniform1f!(uniform("point"), point)
+            _ = self.gl.uniform2f!(uniform("offset"), phase.x - made.phase.x, phase.y - made.phase.y)
+            _ = self.gl.uniform2f!(uniform("local"), Double(self.area.x), Double(self.area.y))
+            _ = self.gl.uniform2f!(uniform("localSize"), Double(self.area.width), Double(self.area.height))
+            _ = self.gl.uniform1f!(uniform("bend"), 2 * GlassMap.reach * point)
             _ = self.gl.uniform2f!(uniform("brighten"), optics.brighten.base, optics.brighten.slope)
             _ = self.gl.uniform2f!(uniform("colourful"), optics.colourful.base, optics.colourful.slope)
-            _ = self.gl.uniform1i!(uniform("regular"), look.variant == .regular ? 1 : 0)
-            _ = self.gl.uniform4f!(
-                uniform("castShadow"), optics.shadow.darkness, optics.shadow.drop * point, 0, 0)
+            _ = self.gl.uniform4f!(uniform("castShadow"), optics.shadow.darkness, optics.shadow.drop * point, 0, 0)
             let tint = look.tint
             _ = self.gl.uniform4f!(
                 uniform("tint"), tint?.red ?? 0, tint?.green ?? 0, tint?.blue ?? 0, tint?.alpha.value ?? 0)
@@ -100,83 +90,134 @@ final class CanvasGlass {
         try behind.drawCanvasPart(canvas, ax, ay, aw, ah, ax, ay, aw, ah)
     }
 
+    /// A glass's shape as textures of its area: its map, red and green how far in to read, blue its light, opacity how
+    /// much of each pixel its drawing covers; its outline; its shadow. Read back once from its drawing's opacity, made
+    /// into its map in Swift. The radius in points of the biggest circle inside it; none when it covers nothing.
+    private func makeShape(
+        _ look: Picture.Glass, optics: GlassOptics, from shape: CanvasElement,
+        names: (map: String, outline: String, shadow: String)
+    ) throws(JSException) -> Double? {
+        try upload(shape.jsObject, into: "shape")
+        guard let shapeTexture = textures["shape"]?.texture else { return nil }
+        _ = gl.bindFramebuffer!(GL.framebuffer, framebuffer)
+        _ = gl.framebufferTexture2D!(GL.framebuffer, GL.colorAttachment0, GL.texture2D, shapeTexture, 0)
+        let (columns, rows) = (area.width, area.height)
+        let read = JSTypedArray<UInt8>(length: columns * rows * 4)
+        // More arguments than a call by name takes here: through the function itself.
+        _ = gl.readPixels.function?(
+            this: gl,
+            arguments: [
+                .number(Double(area.x)), .number(Double(area.y)), .number(Double(columns)), .number(Double(rows)),
+                .number(GL.rgba), .number(GL.unsignedByte), read.jsValue,
+            ])
+        let opacity = read.withUnsafeBytes { bytes in (0..<(columns * rows)).map { bytes[$0 * 4 + 3] } }
+        guard
+            let map = GlassMap(
+                Coverage(
+                    origin: .zero, columns: columns, rows: rows, pixels: look.scale,
+                    covered: opacity.map { $0 >= 128 }),
+                optics: optics)
+        else { return nil }
+        var mapped = [UInt8](repeating: 0, count: columns * rows * 4)
+        var outline = [UInt8](repeating: 0, count: columns * rows * 4)
+        for index in 0..<(columns * rows) {
+            (mapped[index * 4], mapped[index * 4 + 1], mapped[index * 4 + 2], mapped[index * 4 + 3]) = (
+                map.bending[index * 3], map.bending[index * 3 + 1], map.bending[index * 3 + 2], opacity[index]
+            )
+            outline[index * 4] = map.outline[index]
+        }
+        try upload(mapped, into: names.map, size: (columns, rows))
+        try upload(outline, into: names.outline, size: (columns, rows))
+        try blur(names.map, into: names.shadow, sigma: optics.shadow.softness * look.scale, alpha: true, local: true)
+        return map.inner
+    }
+
     // MARK: WebGL
 
-    /// A canvas's pixels into a texture of their own, top row first.
-    private func upload(_ source: JSObject, into name: String, filter: Double) throws(JSException) {
-        let texture = try self.texture(name, format: GL.rgba8, size: (width, height), filter: filter)
+    /// A canvas's pixels into a texture as big as this one, top row first.
+    private func upload(_ source: JSObject, into name: String) throws(JSException) {
+        let texture = try self.texture(name, format: GL.rgba8, size: (width, height))
         _ = gl.bindTexture!(GL.texture2D, texture)
         _ = gl.texSubImage2D!(GL.texture2D, 0, 0, 0, GL.rgba, GL.unsignedByte, source)
     }
 
-    /// A texture by name, made the first time, of a format and size, filtered as given.
-    private func texture(_ name: String, format: Double, size: (Int, Int), filter: Double) throws(JSException)
-        -> JSObject
-    {
-        if let made = textures[name] { return made }
+    /// Bytes, four a pixel, into a texture of a size, top row first.
+    private func upload(_ bytes: [UInt8], into name: String, size: (Int, Int)) throws(JSException) {
+        let texture = try self.texture(name, format: GL.rgba8, size: size)
+        _ = gl.bindTexture!(GL.texture2D, texture)
+        _ = gl.texSubImage2D.function?(
+            this: gl,
+            arguments: [
+                .number(GL.texture2D), .number(0), .number(0), .number(0), .number(Double(size.0)),
+                .number(Double(size.1)),
+                .number(GL.rgba), .number(GL.unsignedByte), JSTypedArray<UInt8>(bytes).jsValue,
+            ])
+    }
+
+    /// A texture by name, of a format and size, filtered smoothly: made the first time, made again when its size
+    /// changes.
+    private func texture(_ name: String, format: Double, size: (Int, Int)) throws(JSException) -> JSObject {
+        if let made = textures[name] {
+            if made.size == size { return made.texture }
+            _ = gl.deleteTexture!(made.texture)
+        }
         guard let texture = gl.createTexture!().object else { throw JSException(message: "no texture") }
         _ = gl.bindTexture!(GL.texture2D, texture)
         _ = gl.texStorage2D!(GL.texture2D, 1, format, Double(size.0), Double(size.1))
         for (key, value) in [
-            (GL.minFilter, filter), (GL.magFilter, filter), (GL.wrapS, GL.clampToEdge), (GL.wrapT, GL.clampToEdge),
+            (GL.minFilter, GL.linear), (GL.magFilter, GL.linear), (GL.wrapS, GL.clampToEdge),
+            (GL.wrapT, GL.clampToEdge),
         ] {
             _ = gl.texParameteri!(GL.texture2D, key, value)
         }
-        textures[name] = texture
+        textures[name] = (texture, size)
         return texture
     }
 
-    /// Softened as a Gaussian of a deviation in pixels, across then down; with `bySize`, as much as the glass whose
-    /// largest inner radius is in that one-pixel texture is softened; with `alpha`, its opacity only.
-    private func blur(
-        _ source: String, into target: String, sigma: Double, bySize: String? = nil, look: Picture.Glass? = nil,
-        alpha: Bool = false
-    ) throws(JSException) {
-        for (direction, from, to) in [((1.0, 0.0), source, target + "Across"), ((0.0, 1.0), target + "Across", target)]
-        {
-            try pass("blur", into: to, ["source": from, "largest": bySize ?? source]) { program in
+    /// Softened as a Gaussian of a deviation in pixels, across then down; with `alpha`, its opacity only; with
+    /// `local`, a texture of the glass's area alone, rather than one as big as this canvas.
+    private func blur(_ source: String, into target: String, sigma: Double, alpha: Bool = false, local: Bool = false)
+        throws(JSException)
+    {
+        for (direction, from, to) in [
+            ((1.0, 0.0), source, target + " across"), ((0.0, 1.0), target + " across", target),
+        ] {
+            try pass("blur", into: to, local: local, ["source": from]) { program in
                 func uniform(_ name: String) -> JSValue { self.gl.getUniformLocation!(program, name) }
                 _ = self.gl.uniform2f!(uniform("direction"), direction.0, direction.1)
                 _ = self.gl.uniform1f!(uniform("sigma"), sigma)
-                _ = self.gl.uniform1i!(uniform("bySize"), bySize == nil ? 0 : 1)
-                _ = self.gl.uniform1i!(uniform("regular"), look?.variant == .regular ? 1 : 0)
-                _ = self.gl.uniform1f!(uniform("point"), look?.scale ?? 1)
                 _ = self.gl.uniform1i!(uniform("alphaOnly"), alpha ? 1 : 0)
             }
         }
     }
 
-    /// One pass of a program over a target, half floats unless said, or over this canvas when there's none.
+    /// One pass of a program over the glass's area, into a half-float target, or this canvas when there's none; with
+    /// `local`, into a target as big as the area alone.
     private func pass(
-        _ name: String, into target: String?, format: Double = GL.rgba16f, size: (Int, Int)? = nil, whole: Bool = false,
-        _ inputs: [String: String], uniforms: (JSObject) -> Void = { _ in }
+        _ name: String, into target: String?, local: Bool = false, _ inputs: [String: String],
+        uniforms: (JSObject) -> Void = { _ in }
     ) throws(JSException) {
         let program = try self.program(name)
-        let full = size ?? (width, height)
         if let target {
             let texture = try self.texture(
-                target, format: format, size: full, filter: format == GL.rg32f ? GL.nearest : GL.linear)
+                target, format: GL.rgba16f, size: local ? (area.width, area.height) : (width, height))
             _ = gl.bindFramebuffer!(GL.framebuffer, framebuffer)
             _ = gl.framebufferTexture2D!(GL.framebuffer, GL.colorAttachment0, GL.texture2D, texture, 0)
         } else {
             _ = gl.bindFramebuffer!(GL.framebuffer, JSValue.null)
         }
         // The glass's area, rows counted from the top in textures, from the bottom on this canvas.
-        if whole {
-            _ = gl.viewport!(0, 0, Double(full.0), Double(full.1))
-        } else if target == nil {
-            _ = gl.viewport!(
-                Double(area.x), Double(height - area.y - area.height), Double(area.width), Double(area.height))
-        } else {
-            _ = gl.viewport!(Double(area.x), Double(area.y), Double(area.width), Double(area.height))
-        }
+        let corner =
+            local ? (x: 0, y: 0) : (x: area.x, y: target == nil ? height - area.y - area.height : area.y)
+        _ = gl.viewport!(Double(corner.x), Double(corner.y), Double(area.width), Double(area.height))
         _ = gl.useProgram!(program)
+        let reach = local ? (x: 0, y: 0) : (x: area.x, y: area.y)
         _ = gl.uniform4i!(
-            gl.getUniformLocation!(program, "area"), Double(area.x), Double(area.y), Double(area.x + area.width - 1),
-            Double(area.y + area.height - 1))
+            gl.getUniformLocation!(program, "area"), Double(reach.x), Double(reach.y),
+            Double(reach.x + area.width - 1), Double(reach.y + area.height - 1))
         for (unit, (uniform, texture)) in inputs.sorted(by: { $0.key < $1.key }).enumerated() {
             _ = gl.activeTexture!(GL.texture0 + Double(unit))
-            _ = gl.bindTexture!(GL.texture2D, textures[texture].map(JSValue.object) ?? .null)
+            _ = gl.bindTexture!(GL.texture2D, textures[texture].map { JSValue.object($0.texture) } ?? .null)
             _ = gl.uniform1i!(gl.getUniformLocation!(program, uniform), Double(unit))
         }
         uniforms(program)
@@ -218,192 +259,80 @@ final class CanvasGlass {
         }
         """
 
-    /// What every fragment program starts with: its output, and the measured tables as functions.
-    private static var header: String {
-        func table(_ name: String, _ rows: [(Double, Double)]) -> String {
-            var body = "float \(name)(float x) {\n    if (x <= \(literal(rows[0].0))) return \(literal(rows[0].1));\n"
-            for index in 1..<rows.count {
-                let (a, b) = (rows[index - 1], rows[index])
-                body +=
-                    "    if (x <= \(literal(b.0))) return mix(\(literal(a.1)), \(literal(b.1)), (x - \(literal(a.0))) / \(literal(b.0 - a.0)));\n"
-            }
-            return body + "    return \(literal(rows[rows.count - 1].1));\n}\n"
-        }
-        let (o0, top, bottom) = (
-            GlassOptics.outline(facing: 0), GlassOptics.outline(facing: -1), GlassOptics.outline(facing: 1)
-        )
-        return """
-            #version 300 es
-            precision highp float;
-            precision highp int;
-            out vec4 result;
-            // The glass's area: what's outside it is from earlier glass, never read.
-            uniform ivec4 area;
-            \(table("rimShift", GlassOptics.rimShift))
-            \(table("rimLightClear", GlassOptics(.clear).rimLightTable))
-            \(table("rimLightRegular", GlassOptics(.regular).rimLightTable))
-            \(table("regularSoftness", GlassOptics(.regular).softnessTable))
-            \(table("clearSoftness", GlassOptics(.clear).softnessTable))
-            float outline(float y) {
-                return \(literal(o0)) - \(literal((2 * o0 - top - bottom) / 2)) * y * y - \(literal((top - bottom) / 2)) * y;
-            }
-            float strength(float inner) {
-                return \(literal(GlassOptics.strengthAtSmallest)) + (1.0 - \(literal(GlassOptics.strengthAtSmallest)))
-                    * clamp((inner - \(literal(GlassOptics.smallest))) / \(literal(GlassOptics.largest - GlassOptics.smallest)), 0.0, 1.0);
-            }
+    /// What every fragment program starts with: its output, and the area it works on.
+    private static let header = """
+        #version 300 es
+        precision highp float;
+        precision highp int;
+        out vec4 result;
+        // The glass's area: what's outside it is from earlier glass, never read.
+        uniform ivec4 area;
 
-            """
-    }
-
-    /// A number as GLSL writes one: always with a point.
-    private static func literal(_ value: Double) -> String {
-        let text = "\(value)"
-        return text.contains(".") || text.contains("e") ? text : text + ".0"
-    }
+        """
 
     private static let fragments: [String: String] = [
-        // Outside the shape a pixel is its own nearest outside pixel; inside, not yet found.
-        "seed": """
-        uniform sampler2D shape;
-        void main() {
-            ivec2 at = ivec2(gl_FragCoord.xy);
-            float covered = texelFetch(shape, at, 0).a;
-            result = vec4(covered >= 0.5 ? vec2(-1e6) : vec2(at), 0.0, 1.0);
-        }
-        """,
-        "jump": """
-        uniform sampler2D from;
-        uniform int step;
-        void main() {
-            ivec2 at = ivec2(gl_FragCoord.xy), size = textureSize(from, 0);
-            vec2 here = vec2(at);
-            vec2 best = texelFetch(from, at, 0).xy;
-            float bestDistance = best.x > -1e5 ? distance(best, here) : 1e9;
-            for (int dy = -1; dy <= 1; dy++) {
-                for (int dx = -1; dx <= 1; dx++) {
-                    ivec2 there = at + ivec2(dx, dy) * step;
-                    if (there.x < area.x || there.y < area.y || there.x > area.z || there.y > area.w) continue;
-                    vec2 candidate = texelFetch(from, there, 0).xy;
-                    float d = distance(candidate, here);
-                    if (candidate.x > -1e5 && d < bestDistance) { best = candidate; bestDistance = d; }
-                }
-            }
-            result = vec4(best, 0.0, 1.0);
-        }
-        """,
-        "measure": """
-        uniform sampler2D seeds;
-        void main() {
-            ivec2 at = ivec2(gl_FragCoord.xy);
-            vec2 nearest = texelFetch(seeds, at, 0).xy;
-            result = vec4(nearest.x > -1e5 ? distance(nearest, vec2(at)) : 0.0);
-        }
-        """,
-        // The largest of each two by two, halving toward one pixel.
-        "largest": """
-        uniform sampler2D source;
-        uniform int first;
-            // On the first halving only the glass's area counts; after it, everything halved from it.
-            bool inside(ivec2 p) {
-                return first == 0 || (p.x >= area.x && p.y >= area.y && p.x <= area.z && p.y <= area.w);
-            }
-            void main() {
-            ivec2 at = ivec2(gl_FragCoord.xy) * 2, size = textureSize(source, 0) - 1;
-            float a = inside(at) ? texelFetch(source, min(at, size), 0).r : 0.0;
-            float b = inside(at + ivec2(1, 0)) ? texelFetch(source, min(at + ivec2(1, 0), size), 0).r : 0.0;
-            float c = inside(at + ivec2(0, 1)) ? texelFetch(source, min(at + ivec2(0, 1), size), 0).r : 0.0;
-            float d = inside(at + ivec2(1, 1)) ? texelFetch(source, min(at + ivec2(1, 1), size), 0).r : 0.0;
-            result = vec4(max(max(a, b), max(c, d)));
-        }
-        """,
-        // A Gaussian along one direction, of a given deviation in pixels, or of the deviation glass of the size in
-        // `largest` is softened by.
+        // A Gaussian along one direction, of a deviation in pixels, held at the area's edges.
         "blur": """
         uniform sampler2D source;
-        uniform sampler2D largest;
         uniform vec2 direction;
         uniform float sigma;
-        uniform float point;
-        uniform int bySize;
-        uniform int regular;
         uniform int alphaOnly;
         void main() {
-            ivec2 at = ivec2(gl_FragCoord.xy), size = textureSize(source, 0) - 1;
-            float deviation = sigma;
-            if (bySize == 1) {
-                float inner = texelFetch(largest, ivec2(0), 0).r / point;
-                deviation = (regular == 1 ? regularSoftness(inner) : clearSoftness(inner)) * point;
-            }
-            if (deviation < 0.3) {
+            ivec2 at = ivec2(gl_FragCoord.xy);
+            if (sigma < 0.3) {
                 vec4 kept = texelFetch(source, at, 0);
                 result = alphaOnly == 1 ? vec4(kept.a) : kept;
                 return;
             }
-            int reach = int(ceil(3.0 * deviation));
+            int reach = int(ceil(3.0 * sigma));
             vec4 sum = vec4(0.0);
             float total = 0.0;
             for (int i = -reach; i <= reach; i++) {
                 float offset = float(i);
-                float weight = exp(-offset * offset / (2.0 * deviation * deviation));
-                ivec2 there = clamp(at + ivec2(direction * offset), area.xy, area.zw);
-                vec4 value = texelFetch(source, there, 0);
+                float weight = exp(-offset * offset / (2.0 * sigma * sigma));
+                vec4 value = texelFetch(source, clamp(at + ivec2(direction * offset), area.xy, area.zw), 0);
                 sum += weight * (alphaOnly == 1 ? vec4(value.a) : value);
                 total += weight;
             }
             result = sum / total;
         }
         """,
-        // The glass: what's behind softened, read from further in near the edge, its colour as Apple's glass makes
-        // it, tinted, lit along its top and bottom edges; outside it, its shadow and the dark line along its edge. On
-        // the canvas, whose rows count from the bottom.
+        // The glass, from what's behind it softened and its shape's map, read where the glass was when its shape was
+        // made: what's behind read from further in near its edges, its colour as Apple's glass makes it, tinted, its
+        // light added. Outside it, its shadow and the dark line along its edge. On this canvas, whose rows count from
+        // the bottom.
         "glass": """
         uniform sampler2D behind;
-        uniform sampler2D shape;
-        uniform sampler2D field;
-        uniform sampler2D distances;
+        uniform sampler2D map;
+        uniform sampler2D outline;
         uniform sampler2D shadow;
-        uniform sampler2D largest;
-        uniform float point;
+        uniform vec2 offset;
+        uniform vec2 local;
+        uniform vec2 localSize;
+        uniform float bend;
         uniform vec2 brighten;
         uniform vec2 colourful;
-        uniform int regular;
         uniform vec4 castShadow;
         uniform vec4 tint;
         void main() {
-            ivec2 size = textureSize(shape, 0);
-            ivec2 at = ivec2(int(gl_FragCoord.x), size.y - 1 - int(gl_FragCoord.y));
-            vec2 here = vec2(at) + 0.5, frame = vec2(size);
-            float covered = texelFetch(shape, at, 0).a;
-            float shade = texture(shadow, (here - vec2(0.0, castShadow.y)) / frame).r * castShadow.x;
-            float under = shade * (1.0 - covered);
+            vec2 frame = vec2(textureSize(behind, 0));
+            vec2 here = vec2(gl_FragCoord.x, frame.y - gl_FragCoord.y);
+            vec2 there = here - local - offset;
+            vec4 shape = texture(map, there / localSize);
+            float covered = shape.a;
+            float under = texture(shadow, (there - vec2(0.0, castShadow.y)) / localSize).r * castShadow.x
+                * (1.0 - covered);
             if (covered <= 0.0) {
-                vec2 inward = vec2(0.0);
-                for (int dy = -1; dy <= 1; dy++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        ivec2 near = clamp(at + ivec2(dx, dy), area.xy, area.zw);
-                        inward += vec2(float(dx), float(dy)) * texelFetch(shape, near, 0).a;
-                    }
-                }
-                float line = length(inward) > 0.01 ? outline(-normalize(inward).y) * min(1.0, 0.5 * point) : 0.0;
+                float line = texture(outline, there / localSize).r;
                 result = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - under) * (1.0 - line));
                 return;
             }
-            vec2 rising = vec2(
-                texture(field, (here + vec2(1.0, 0.0)) / frame).r - texture(field, (here - vec2(1.0, 0.0)) / frame).r,
-                texture(field, (here + vec2(0.0, 1.0)) / frame).r - texture(field, (here - vec2(0.0, 1.0)) / frame).r);
-            vec2 outward = length(rising) > 1e-4 ? -normalize(rising) : vec2(0.0);
-            float inner = texelFetch(largest, ivec2(0), 0).r / point;
-            // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
-            // distance only says which way the edge faces.
-            float depth = max(texelFetch(distances, at, 0).r - 0.5, 0.0) / point;
-            float shift = min(strength(inner) * rimShift(depth), max(inner - depth, 0.0));
-            vec3 colour = texture(behind, (here - outward * shift * point) / frame).rgb;
+            vec3 colour = texture(behind, (here + (shape.rg - 0.5) * bend) / frame).rgb;
             float luma = dot(colour, vec3(0.2126, 0.7152, 0.0722));
             float lifted = brighten.x + brighten.y * luma;
             colour = clamp(lifted + (colourful.x + colourful.y * luma) * (colour - luma), 0.0, 1.0);
             colour = mix(colour, tint.rgb, tint.a * 0.5);
-            colour += (regular == 1 ? rimLightRegular(depth) : rimLightClear(depth)) * outward.y * outward.y;
-            colour = clamp(colour, 0.0, 1.0);
+            colour = clamp(colour + shape.b * 0.5, 0.0, 1.0);
             result = vec4(colour * covered, covered + under);
         }
         """,

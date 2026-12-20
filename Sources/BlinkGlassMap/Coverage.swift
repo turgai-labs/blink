@@ -12,6 +12,12 @@ public struct Coverage {
     public let pixels: Double
     public internal(set) var covered: [Bool]
 
+    /// Pixels already known to be covered or not, row by row from the top left: from a picture's opacity.
+    public init(origin: Point, columns: Int, rows: Int, pixels: Double, covered: [Bool]) {
+        precondition(covered.count == columns * rows, "coverage has every pixel")
+        (self.origin, self.columns, self.rows, self.pixels, self.covered) = (origin, columns, rows, pixels, covered)
+    }
+
     public init(origin: Point, width: Double, height: Double, pixels: Double) {
         (self.origin, self.pixels) = (origin, pixels)
         (columns, rows) = (max(1, Int((width * pixels).rounded(.up))), max(1, Int((height * pixels).rounded(.up))))

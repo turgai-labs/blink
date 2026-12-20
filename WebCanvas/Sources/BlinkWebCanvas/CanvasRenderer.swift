@@ -1,4 +1,5 @@
 public import Blink
+internal import BlinkGlassMap
 public import BlinkLayout
 internal import JavaScriptEventLoop
 public import JavaScriptKit
@@ -171,7 +172,9 @@ public final class CanvasRenderer {
                 return
             }
             guard let area = Picture.area(of: filtered, look) else { return }
-            try glass.draw(look, shape: held.canvas, behind: context, in: area)
+            try glass.draw(
+                look, key: GlassMap.Key(filtered, look, in: area), of: filtered.identity, shape: held.canvas,
+                behind: context, in: area)
         case .blur(let radius) where radius.points < 0.01:
             try context.drawCanvas(held.canvas, 0, 0)
         case .blur(let radius) where try hasFilter():

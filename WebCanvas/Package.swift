@@ -17,7 +17,8 @@ let package = Package(
             name: "BlinkWebCanvas",
             dependencies: [
                 .product(name: "Blink", package: "blink"), .product(name: "BlinkLayout", package: "blink"),
-                "JavaScriptKit", .product(name: "JavaScriptEventLoop", package: "JavaScriptKit"),
+                .product(name: "BlinkGlassMap", package: "blink"), "JavaScriptKit",
+                .product(name: "JavaScriptEventLoop", package: "JavaScriptKit"),
             ],
             // The one file of JavaScript the bindings ship with, which BridgeJS copies and SwiftPM doesn't build.
             exclude: ["JavaScript"],
