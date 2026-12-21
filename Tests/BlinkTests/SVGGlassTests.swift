@@ -109,4 +109,15 @@ struct SVGGlassTests {
         context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 2))
         #expect((0..<4).flatMap { Array(pixels[$0 * 4..<$0 * 4 + 3]) } == rgb)
     }
+
+    /// Glass in a capsule is masked to a capsule in SVG, as in every output: its corners half its shorter side, though
+    /// a capsule's radius is endless, which SVG can't write.
+    @Test func capsuleGlassIsACapsule() {
+        let scene = Scene(size: Size(width: 300, height: 200), length: .seconds(1), background: .black) {
+            Box(size: Size(width: 150, height: 74)).fill(Color.white.with(alpha: 0)).glassEffect(.regular, in: .capsule)
+                .at(Point(x: 150, y: 100))
+        }
+        let drawing = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
+        #expect(drawing.contains("<rect width=\"150\" height=\"74\" rx=\"37\""))
+    }
 }

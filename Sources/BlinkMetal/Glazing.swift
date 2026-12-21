@@ -135,23 +135,39 @@
         ) throws -> CGImage {
             let points = look.scale * scale
             let optics = GlassOptics(look.variant)
-            var settings = Settings(look, optics: optics, pixelsPerPoint: points, offset: offset)
+            // The tint in the frame's own space, its table as the shader reads it; none, untinted.
+            let space: GlassOptics.Space = colorSpace.name == CGColorSpace.displayP3 ? .displayP3 : .sRGB
+            let tinting = look.tint.map { GlassOptics.Tinting($0, in: space) }
+            var settings = Settings(
+                look, optics: optics, pixelsPerPoint: points, offset: offset, tinting: tinting, space: space,
+                inner: shape.inner)
+            var table =
+                tinting?.table.map { SIMD4(Float($0.red), Float($0.green), Float($0.blue), 0) }
+                ?? [SIMD4<Float>](repeating: .zero, count: GlassOptics.Tinting.steps)
             let (width, height) = (backdrop.width, backdrop.height)
-            let (soft, picture) = (
-                try texture(.rgba16Float, width, height), try texture(.rgba16Float, width, height)
-            )
+            let (core, picture) = (try texture(.rgba16Float, width, height), try texture(.rgba16Float, width, height))
             let buffer = commands.makeCommandBuffer()!
-            // What's behind, softened as much as glass this big is.
-            let blur = MPSImageGaussianBlur(
-                device: device, sigma: Float(max(0.01, optics.softness(inner: shape.inner) * points)))
-            blur.edgeMode = .clamp
-            blur.encode(commandBuffer: buffer, sourceTexture: backdrop, destinationTexture: soft)
+            // What's behind, softened as much as glass this big is: by its core, and wide by its halo, which lightens
+            // the core's as much as its share.
+            func soften(into soft: any MTLTexture, by sigma: Double) {
+                let blur = MPSImageGaussianBlur(device: device, sigma: Float(max(0.01, sigma * points)))
+                blur.edgeMode = .clamp
+                blur.encode(commandBuffer: buffer, sourceTexture: backdrop, destinationTexture: soft)
+            }
+            soften(into: core, by: optics.softness(inner: shape.inner))
+            let halo = optics.halo(inner: shape.inner)
+            var spread = core
+            if halo.share > 0 {
+                spread = try texture(.rgba16Float, width, height)
+                soften(into: spread, by: halo.softness)
+            }
             let encoder = buffer.makeComputeCommandEncoder()!
             encoder.setComputePipelineState(glass)
-            for (index, texture) in [soft, shape.map, shape.outline, shape.shadow, picture].enumerated() {
+            for (index, texture) in [core, shape.map, shape.outline, shape.shadow, picture, spread].enumerated() {
                 encoder.setTexture(texture, index: index)
             }
             encoder.setBytes(&settings, length: MemoryLayout<Settings>.stride, index: 0)
+            encoder.setBytes(&table, length: MemoryLayout<SIMD4<Float>>.stride * table.count, index: 1)
             encoder.dispatchThreadgroups(
                 MTLSize(width: (width + 15) / 16, height: (height + 15) / 16, depth: 1),
                 threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
@@ -187,33 +203,41 @@
             var offset: SIMD2<Float>
             /// How far, in pixels, the map's red and green reach from one end to the other.
             var bend: Float
-            /// Its brightness out, a line in its brightness in, and how much of a colour's distance from its
-            /// brightness it keeps, a line in its brightness: as Apple's glass does it, measured.
-            var brighten: SIMD2<Float>
-            var colourful: SIMD2<Float>
-            /// The tint, its opacity how much.
-            var tint: SIMD4<Float>
+            /// Its colour, as `GlassOptics` has it: a lightness lifted on a line, its saturation; and whether the frame
+            /// is in sRGB (1), so the colour is worked out in P3 and back, or already in P3 (0).
+            var lift: SIMD2<Float>
+            var saturation: Float
+            var convert: Float
+            /// How much of it is tinted, and whether its tint reads the lightness behind (1) or each channel (0).
+            var tintAmount: Float
+            var tintReadsLightness: Float
             /// Its shadow: how dark, how far down in pixels.
             var shadowDarkness: Float
             var shadowDrop: Float
+            /// How much its halo lightens what's behind, of the difference where it's lighter.
+            var haloShare: Float
 
             init(
                 _ look: Picture.Glass, optics: GlassOptics, pixelsPerPoint points: Double,
-                offset: (x: Double, y: Double)
+                offset: (x: Double, y: Double), tinting: GlassOptics.Tinting?, space: GlassOptics.Space, inner: Double
             ) {
                 self.offset = SIMD2(Float(offset.x), Float(offset.y))
                 bend = Float(2 * GlassMap.reach * points)
-                (brighten, colourful) = (
-                    SIMD2(Float(optics.brighten.base), Float(optics.brighten.slope)),
-                    SIMD2(Float(optics.colourful.base), Float(optics.colourful.slope))
-                )
-                tint =
-                    look.tint.map { SIMD4(Float($0.red), Float($0.green), Float($0.blue), Float($0.alpha.value)) }
-                    ?? .zero
+                let line = optics.lift(inner: inner)
+                (lift, saturation) = (SIMD2(Float(line.base), Float(line.slope)), Float(optics.saturation))
+                convert = space == .sRGB ? 1 : 0
+                tintAmount = Float(tinting?.amount ?? 0)
+                tintReadsLightness = tinting?.reads == .channels ? 0 : 1
                 (shadowDarkness, shadowDrop) = (Float(optics.shadow.darkness), Float(optics.shadow.drop * points))
+                haloShare = Float(optics.halo(inner: inner).share)
             }
         }
 
+        private static let last = GlassOptics.Tinting.steps - 1
+        /// A row of weights as Metal writes three numbers.
+        private static func row(_ weights: [Double]) -> String {
+            "float3(" + weights.map { "\(Float($0))" }.joined(separator: ", ") + ")"
+        }
         private static let source = """
             #include <metal_stdlib>
             using namespace metal;
@@ -221,10 +245,40 @@
             struct Settings {
                 float2 offset;
                 float bend;
-                float2 brighten, colourful;
-                float4 tint;
+                float2 lift;
+                float saturation, convert;
+                float tintAmount, tintReadsLightness;
                 float shadowDarkness, shadowDrop;
+                float haloShare;
             };
+
+            // sRGB's and P3's stored values to linear and back: one curve for both.
+            float3 decode(float3 c) {
+                float3 a = abs(c);
+                return sign(c) * select(pow((a + 0.055) / 1.055, 2.4), a / 12.92, a <= 0.04045);
+            }
+            float3 encode(float3 c) {
+                float3 a = abs(c);
+                return sign(c) * select(1.055 * pow(a, 1.0 / 2.4) - 0.055, a * 12.92, a <= 0.0031308);
+            }
+            float3 toP3(float3 c) {
+                return float3(dot(\(row(ColorSpace.sRGBToP3[0])), c), dot(\(row(ColorSpace.sRGBToP3[1])), c),
+                    dot(\(row(ColorSpace.sRGBToP3[2])), c));
+            }
+            float3 fromP3(float3 c) {
+                return float3(dot(\(row(ColorSpace.p3ToSRGB[0])), c), dot(\(row(ColorSpace.p3ToSRGB[1])), c),
+                    dot(\(row(ColorSpace.p3ToSRGB[2])), c));
+            }
+
+            // What's behind as the glass shows it, worked out in P3's stored values as Apple's glass works it: lifted
+            // to a lightness on a line in its own, each channel's distance from it kept times a saturation. Read from
+            // the frame's space, written back to it.
+            float3 glassColour(float3 behind, constant Settings &look) {
+                float3 p3 = look.convert > 0.5 ? encode(toP3(decode(behind))) : behind;
+                float lightness = dot(p3, \(row(ColorSpace.p3Lightness)));
+                float3 shown = clamp(look.lift.x + look.lift.y * lightness + look.saturation * (p3 - lightness), 0.0, 1.0);
+                return look.convert > 0.5 ? clamp(encode(fromP3(decode(shown))), 0.0, 1.0) : shown;
+            }
 
             // How much of each pixel the shape covers: drawn on black and on white, the two differ by what it doesn't.
             kernel void cover(texture2d<float, access::read> onBlack [[texture(0)]],
@@ -244,7 +298,9 @@
                               texture2d<float, access::sample> outline [[texture(2)]],
                               texture2d<float, access::sample> shadow [[texture(3)]],
                               texture2d<float, access::write> picture [[texture(4)]],
+                              texture2d<float, access::sample> halo [[texture(5)]],
                               constant Settings &look [[buffer(0)]],
+                              constant float4 *tint [[buffer(1)]],
                               uint2 at [[thread_position_in_grid]]) {
                 if (at.x >= picture.get_width() || at.y >= picture.get_height()) return;
                 constexpr sampler kept(filter::linear, address::clamp_to_zero, coord::pixel);
@@ -260,11 +316,22 @@
                     picture.write(float4(0, 0, 0, 1.0 - (1.0 - under) * (1.0 - line)), at);
                     return;
                 }
-                float3 colour = soft.sample(edge, here + (shape.rg - 0.5) * look.bend).rgb;
-                float luma = dot(colour, float3(0.2126, 0.7152, 0.0722));
-                float lifted = look.brighten.x + look.brighten.y * luma;
-                colour = clamp(lifted + (look.colourful.x + look.colourful.y * luma) * (colour - luma), 0.0, 1.0);
-                colour = mix(colour, look.tint.rgb, look.tint.a * 0.5);
+                float2 from = here + (shape.rg - 0.5) * look.bend;
+                float3 core = soft.sample(edge, from).rgb;
+                float3 behind = core + look.haloShare * max(halo.sample(edge, from).rgb - core, 0.0);
+                float luma = dot(behind, float3(0.2126, 0.7152, 0.0722));
+                float3 colour = glassColour(behind, look);
+                // Tinted: the tint's table at the lightness behind, or at each channel behind, mixed in as much as
+                // it's opaque.
+                if (look.tintAmount > 0.0) {
+                    float3 read = clamp(mix(behind, float3(luma), look.tintReadsLightness), 0.0, 1.0) * \(last).0;
+                    float3 tinted;
+                    for (int c = 0; c < 3; c++) {
+                        int step = min(int(read[c]), \(last - 1));
+                        tinted[c] = mix(tint[step][c], tint[step + 1][c], read[c] - float(step));
+                    }
+                    colour = mix(colour, tinted, look.tintAmount);
+                }
                 colour = clamp(colour + shape.b * 0.5, 0.0, 1.0);
                 picture.write(float4(colour * covered, covered + under), at);
             }

@@ -4,10 +4,12 @@ public import Blink
 /// captured from an active window, over dots, line patterns, plain colours and 32 colour patches. The one place these
 /// facts are written: each output's drawing reads them from here.
 public struct GlassOptics {
-    /// Its brightness out, a line in its brightness in (0 to 1), and how much of each channel's distance from that
-    /// brightness it keeps, a line in the brightness: fitted to 32 colours, within 3 to 4 levels of 255 on average.
-    public let brighten: (base: Double, slope: Double)
-    public let colourful: (base: Double, slope: Double)
+    /// Its colour, worked out as Apple's glass works it, in Display P3's stored values: what's behind lifted to a
+    /// lightness on a line in its own, P3's, and each channel's distance from that lightness kept times a saturation.
+    /// Fitted to 125 plain colours behind a 96 by 80 glass, its biggest inner circle 40 points across: within a level of
+    /// 255 on average for regular glass, half a level for clear. `lift(inner:)` gives the line for glass of any size.
+    let lift: (base: Double, slope: Double)
+    public let saturation: Double
     /// Its shadow: how dark at most, how soft as a Gaussian's deviation, and how far below, in points.
     public let shadow: (darkness: Double, softness: Double, drop: Double)
 
@@ -15,56 +17,98 @@ public struct GlassOptics {
         self.variant = variant
         switch variant {
         case .regular:
-            (brighten, colourful) = ((0.4765, 0.492), (0.832, 0.329))
+            (lift, saturation) = ((0.414, 0.590), 1.173)
             shadow = (0.1, 15, 6)
         case .clear:
-            (brighten, colourful) = ((0.168, 0.865), (0.931, 0.0765))
+            (lift, saturation) = ((0.126, 0.954), 1.060)
             shadow = (0, 15, 6)
         }
     }
 
     let variant: Glass.Variant
 
-    /// How soft what's behind it is, in points, given the radius in points of the biggest circle inside it.
-    public func softness(inner radius: Double) -> Double { Self.along(softnessTable, radius) }
-
-    /// How soft, as a Gaussian's deviation in points, by the radius of its biggest inner circle: regular glass softens
-    /// more the bigger it is, then no more, measured through lines: about 1.5 points 80 points across, 6 at 160, no
-    /// more at 300. Clear glass hardly at all.
-    public var softnessTable: [(Double, Double)] {
+    /// The line its lightness is lifted on, for glass whose biggest inner circle has this radius in points: regular
+    /// glass lifts its middle tones more as it grows, up to 6 or 7 levels of 255 at a radius of 80 and no more, measured
+    /// over five greys behind circles 40 to 260 points across; clear glass the same at every size.
+    public func lift(inner radius: Double) -> (base: Double, slope: Double) {
         switch variant {
-        case .regular: [(0, 0.3), (32.4, 0.3), (82, 6.5), (100_000, 6.5)]
-        case .clear: [(0, 0.6), (100_000, 0.6)]
+        case .regular:
+            (
+                lift.base + Self.along([(20, 0), (40, 0), (60, 0.004), (80, 0.008)], radius),
+                lift.slope + Self.along([(20, -0.011), (40, 0), (60, 0.016), (80, 0.026)], radius)
+            )
+        case .clear: lift
         }
     }
 
-    /// The colour of what's behind as the glass shows it, each channel 0 to 1, before its tint and light.
-    public func colour(_ red: Double, _ green: Double, _ blue: Double) -> (Double, Double, Double) {
-        let luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue
-        let (lifted, kept) = (brighten.base + brighten.slope * luma, colourful.base + colourful.slope * luma)
-        func channel(_ value: Double) -> Double { min(1, max(0, lifted + kept * (value - luma))) }
-        return (channel(red), channel(green), channel(blue))
+    /// How soft what's behind it is, in points, given the radius in points of the biggest circle inside it: its core's
+    /// deviation. What's behind is softened in its stored values by its core, then lightened towards its halo.
+    public func softness(inner radius: Double) -> Double { Self.along(softnessTable, radius) }
+
+    /// Its halo, as Apple's regular glass has one: what's behind softened wide, which lightens the core's softening
+    /// wherever it's lighter, by its share of the difference, and never darkens it: light spreads into the dark around
+    /// it, as over an edge or between bars, and dark doesn't into light. Its deviation in points, given the radius of
+    /// its biggest inner circle, and its share. Clear glass has none.
+    public func halo(inner radius: Double) -> (softness: Double, share: Double) {
+        switch variant {
+        case .regular: (Self.along(Self.haloTable, radius), 0.65)
+        case .clear: (0, 0)
+        }
     }
+
+    /// How soft its core is, as a Gaussian's deviation in points, by the radius of its biggest inner circle: regular
+    /// glass's sharp up to a radius of 30, then softer the bigger it is, then no more; measured with its halo through
+    /// grey edges and ramps behind circles 30 to 260 points across, Apple's to 1 or 2 levels of 255, and through bars,
+    /// which a big circle averages before its halo lightens them. Clear glass not at all: over an edge it stays sharp
+    /// to the pixel.
+    public var softnessTable: [(Double, Double)] {
+        switch variant {
+        case .regular: [(30, 0.5), (40, 1.5), (50, 3), (80, 6)]
+        case .clear: [(0, 0)]
+        }
+    }
+
+    /// Regular glass's halo's deviation in points, by the radius of its biggest inner circle.
+    static let haloTable: [(Double, Double)] = [(30, 13), (40, 16), (62, 16), (80, 20), (100, 20), (130, 25)]
 
     /// How far in from the edge what's behind is read, in points, at a depth in points from the edge, for glass whose
-    /// biggest inner circle has this radius: Apple's, measured through dots 60 points apart on a 300-point circle, the
-    /// same at every angle and on straight edges; weaker for smaller glass, and never past its middle.
-    public static func shift(depth: Double, inner radius: Double) -> Double {
-        min(strength(inner: radius) * along(rimShift, depth), max(radius - depth, 0))
+    /// biggest inner circle has this radius, never past its middle: Apple's, measured through grey ramps behind clear
+    /// and regular circles 30 to 260 points across. Clear glass bends by one profile, as deep at every size from a
+    /// radius of 26 and narrower below it, reading in as far as 1.07 times its radius at its edge, and 50 points at
+    /// most. Regular glass bends by the same profile, times a share that grows with it: about two thirds as far at a
+    /// radius of 30, three quarters at 45, as far at 100, a fifth further from 130; its small sizes fitted to Apple's
+    /// circles and capsules over thin bars.
+    public func shift(depth: Double, inner radius: Double) -> Double {
+        let (most, narrowing) = (
+            min(Self.farthest, Self.farthestPerPoint * radius), min(1, radius / Self.narrowestBelow)
+        )
+        let clear = most * Self.along(Self.bendingProfile, depth / narrowing)
+        let bent =
+            switch variant {
+            case .clear: clear
+            case .regular: Self.along(Self.regularBending, radius) * clear
+            }
+        return min(bent, max(radius - depth, 0))
     }
 
-    /// How strongly glass this big bends, against a 300-point circle's: weaker for smaller glass, measured on an
-    /// 80-point circle and a capsule 74 points tall.
-    public static func strength(inner radius: Double) -> Double {
-        strengthAtSmallest + (1 - strengthAtSmallest) * min(1, max(0, (radius - smallest) / (largest - smallest)))
-    }
-    public static let (strengthAtSmallest, smallest, largest) = (0.79, 38.0, 150.0)
-
-    /// The measured bending: depth in points, then how far in it reads.
-    public static let rimShift: [(Double, Double)] = [
-        (0, 62), (0.65, 54.4), (1.5, 41.2), (2.5, 31.3), (3.75, 25), (5.25, 19.4), (7, 14.5), (9, 9.9), (11.5, 6),
-        (14.5, 2.7), (18, 0.4), (21, 0),
+    /// Clear glass's bending: how far in at most, in points and in points of its inner radius, and the radius below which
+    /// its profile narrows.
+    static let (farthest, farthestPerPoint, narrowestBelow) = (50.0, 1.07, 26.0)
+    /// The profile it bends by: depth in points, then how far in it reads as a share of its most.
+    static let bendingProfile: [(Double, Double)] = [
+        (0, 1.03), (0.25, 1), (0.75, 0.877), (1.25, 0.78), (1.75, 0.709), (2.5, 0.636), (3.5, 0.535), (5, 0.418),
+        (7, 0.293), (9, 0.204), (12, 0.099), (15, 0.034), (18, 0),
     ]
+    /// Regular glass's bending as a share of clear glass's, by inner radius.
+    static let regularBending: [(Double, Double)] = [
+        (15, 0.55), (30, 0.65), (37, 0.7), (45, 0.77), (62, 0.8), (80, 0.85), (100, 1), (130, 1.2),
+    ]
+    /// How far in any glass reads at most, in points: as far as its map's red and green reach.
+    public static let farthestShift =
+        farthest * (bendingProfile.first?.1 ?? 1)
+        * (regularBending.map { $0.1 }.max() ?? 1)
+    /// How deep, in points, any glass bends: past this its edge's map is flat.
+    public static let bendingDepth = bendingProfile.last?.0 ?? 0
 
     /// How much light it adds where its edge faces up or down, at a depth in points from its edge, exactly: Apple's,
     /// measured as its glass less ours with none, at the top of a clear circle 240 points across and of a regular panel
@@ -110,7 +154,7 @@ extension Picture {
     public static func area(of glass: Filtered, _ look: Glass) -> Rect? {
         guard let bounds = bounds(of: glass.items) else { return nil }
         let optics = GlassOptics(look.variant)
-        let softest = optics.softnessTable.map { $0.1 }.max() ?? 0
+        let softest = max(optics.softnessTable.map { $0.1 }.max() ?? 0, optics.halo(inner: .infinity).softness)
         let reach = (3 * max(optics.shadow.softness, softest) + optics.shadow.drop + 1) * look.scale
         return Rect(
             origin: Point(x: bounds.origin.x - reach, y: bounds.origin.y - reach),

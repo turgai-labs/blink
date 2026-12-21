@@ -118,9 +118,9 @@ struct GlassTests {
                     image, in: CGRect(x: -x, y: y - image.height + 1, width: image.width, height: image.height))
                 return Int(pixel[1])
             }
-            // Clear lifts black to 0.168, regular to 0.4765, of white.
-            #expect(abs(try grey(100, 100) - 43) <= 3)
-            #expect(abs(try grey(300, 100) - 122) <= 3)
+            // Apple's 120-point circles over black: clear 32, regular 103.
+            #expect(abs(try grey(100, 100) - 32) <= 4)
+            #expect(abs(try grey(300, 100) - 103) <= 4)
             #expect(try grey(200, 20) <= 2)
         }
     }

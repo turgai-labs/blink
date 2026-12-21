@@ -34,25 +34,47 @@
                         y: optics.shadow.drop * scale, options: .shadowOnly))
                 shadowed.drawLayer { layer in draw(filtered.items, in: layer, frames: frames, glass: glazed) }
             }
-            let tint = look.tint ?? Blink.Color(sRGB: 0).with(alpha: 0)
+            // Its tint as a table of sRGB colours, the shader's space; untinted, a table of black that isn't read.
+            let tinting = look.tint.map { GlassOptics.Tinting($0, in: .sRGB) }
+            let table =
+                (tinting?.table
+                ?? [ColorSpace.Components](
+                    repeating: ColorSpace.Components(red: 0, green: 0, blue: 0), count: GlassOptics.Tinting.steps))
+                .flatMap { [Float($0.red), Float($0.green), Float($0.blue)] }
+            let lift = optics.lift(inner: made.inner)
             let shader = ShaderLibrary.bundle(.module).blinkGlass(
                 .image(made.bending), .float4(made.rect.minX, made.rect.minY, made.rect.width, made.rect.height),
                 .float(2 * GlassMap.reach * scale),
-                .float4(optics.brighten.base, optics.brighten.slope, optics.colourful.base, optics.colourful.slope),
-                .float4(tint.red, tint.green, tint.blue, tint.alpha.value))
+                .float4(lift.base, lift.slope, optics.saturation, 0),
+                .floatArray(
+                    (ColorSpace.sRGBToP3 + ColorSpace.p3ToSRGB + [ColorSpace.p3Lightness]).flatMap {
+                        $0.map(Float.init)
+                    }),
+                .floatArray(table), .float2(tinting?.amount ?? 0, tinting?.reads == .channels ? 0 : 1))
             // Clipped to the glass's own drawing: what's behind, softened, then bent, coloured and lit.
             var glass = context
             glass.clipToLayer { mask in draw(filtered.items, in: mask, frames: frames, glass: glazed) }
             glass.addFilter(
                 .layerShader(
                     shader, maxSampleOffset: CGSize(width: GlassMap.reach * scale, height: GlassMap.reach * scale)))
-            glass.addFilter(.blur(radius: optics.softness(inner: made.inner) * scale))
+            // What's behind, softened by the glass's core, then lightened towards its halo, softened wide, as much as
+            // its share of the difference where the halo's lighter.
+            let halo = optics.halo(inner: made.inner)
+            let under = under(made.rect, BlinkLayout.Picture.items(glazed.all, before: filtered.identity))
             glass.drawLayer { behind in
                 behind.clip(to: SwiftUI.Path(made.rect))
-                behind.fill(SwiftUI.Path(made.rect), with: .color(swiftUI(glazed.background)))
-                draw(
-                    under(made.rect, BlinkLayout.Picture.items(glazed.all, before: filtered.identity)), in: behind,
-                    frames: frames, glass: glazed)
+                for (softness, share, blend) in [
+                    (optics.softness(inner: made.inner), 1.0, GraphicsContext.BlendMode.normal),
+                    (halo.softness, halo.share, .lighten),
+                ] where share > 0 {
+                    var soft = behind
+                    (soft.opacity, soft.blendMode) = (share, blend)
+                    soft.addFilter(.blur(radius: softness * scale))
+                    soft.drawLayer { copy in
+                        copy.fill(SwiftUI.Path(made.rect), with: .color(swiftUI(glazed.background)))
+                        draw(under, in: copy, frames: frames, glass: glazed)
+                    }
+                }
             }
             context.draw(made.outline, in: made.rect)
         }

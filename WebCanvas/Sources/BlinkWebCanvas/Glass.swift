@@ -64,23 +64,39 @@ final class CanvasGlass {
             shapes[identity] = made
         }
         try upload(behindCanvas, into: "behind")
+        // What's behind, softened by the glass's core, and wide by its halo, which lightens the core's as much as its
+        // share.
         try blur("behind", into: "soft", sigma: optics.softness(inner: made.inner) * point)
+        let halo = optics.halo(inner: made.inner)
+        if halo.share > 0 { try blur("behind", into: "halo", sigma: halo.softness * point) }
+        // Its tint as a row of colours, one a step, read between them smoothly; untinted, none read.
+        let tinting = look.tint.map { GlassOptics.Tinting($0, in: .sRGB) }
+        if let tinting {
+            try upload(
+                tinting.table.flatMap { c in
+                    [c.red, c.green, c.blue].map { UInt8(($0 * 255).rounded()) } + [255]
+                }, into: "tint", size: (GlassOptics.Tinting.steps, 1))
+        }
         // The glass, on this canvas, then drawn over what's behind.
         try pass(
             "glass", into: nil,
-            ["behind": "soft", "map": names.map, "outline": names.outline, "shadow": names.shadow]
+            [
+                "behind": "soft", "halo": halo.share > 0 ? "halo" : "soft", "map": names.map, "outline": names.outline,
+                "shadow": names.shadow,
+                "tintTable": "tint",
+            ]
         ) { program in
             func uniform(_ name: String) -> JSValue { self.gl.getUniformLocation!(program, name) }
             _ = self.gl.uniform2f!(uniform("offset"), phase.x - made.phase.x, phase.y - made.phase.y)
             _ = self.gl.uniform2f!(uniform("local"), Double(self.area.x), Double(self.area.y))
             _ = self.gl.uniform2f!(uniform("localSize"), Double(self.area.width), Double(self.area.height))
             _ = self.gl.uniform1f!(uniform("bend"), 2 * GlassMap.reach * point)
-            _ = self.gl.uniform2f!(uniform("brighten"), optics.brighten.base, optics.brighten.slope)
-            _ = self.gl.uniform2f!(uniform("colourful"), optics.colourful.base, optics.colourful.slope)
+            _ = self.gl.uniform1f!(uniform("haloShare"), halo.share)
+            let lift = optics.lift(inner: made.inner)
+            _ = self.gl.uniform3f!(uniform("lines"), lift.base, lift.slope, optics.saturation)
             _ = self.gl.uniform4f!(uniform("castShadow"), optics.shadow.darkness, optics.shadow.drop * point, 0, 0)
-            let tint = look.tint
-            _ = self.gl.uniform4f!(
-                uniform("tint"), tint?.red ?? 0, tint?.green ?? 0, tint?.blue ?? 0, tint?.alpha.value ?? 0)
+            _ = self.gl.uniform2f!(
+                uniform("tinting"), tinting?.amount ?? 0, tinting?.reads == .channels ? 0 : 1)
         }
         try behind.setTransform(1, 0, 0, 1, 0, 0)
         try behind.setGlobalAlpha(1)
@@ -270,6 +286,17 @@ final class CanvasGlass {
 
         """
 
+    /// A row of weights as GLSL writes three numbers.
+    private static func row(_ weights: [Double]) -> String {
+        "vec3(" + weights.map { literal($0) }.joined(separator: ", ") + ")"
+    }
+
+    /// A number as GLSL writes one: always with a point.
+    private static func literal(_ value: Double) -> String {
+        let text = "\(value)"
+        return text.contains(".") || text.contains("e") ? text : text + ".0"
+    }
+
     private static let fragments: [String: String] = [
         // A Gaussian along one direction, of a deviation in pixels, held at the area's edges.
         "blur": """
@@ -277,10 +304,11 @@ final class CanvasGlass {
         uniform vec2 direction;
         uniform float sigma;
         uniform int alphaOnly;
+        vec4 read(ivec2 at) { return texelFetch(source, at, 0); }
         void main() {
             ivec2 at = ivec2(gl_FragCoord.xy);
             if (sigma < 0.3) {
-                vec4 kept = texelFetch(source, at, 0);
+                vec4 kept = read(at);
                 result = alphaOnly == 1 ? vec4(kept.a) : kept;
                 return;
             }
@@ -290,7 +318,7 @@ final class CanvasGlass {
             for (int i = -reach; i <= reach; i++) {
                 float offset = float(i);
                 float weight = exp(-offset * offset / (2.0 * sigma * sigma));
-                vec4 value = texelFetch(source, clamp(at + ivec2(direction * offset), area.xy, area.zw), 0);
+                vec4 value = read(clamp(at + ivec2(direction * offset), area.xy, area.zw));
                 sum += weight * (alphaOnly == 1 ? vec4(value.a) : value);
                 total += weight;
             }
@@ -303,6 +331,9 @@ final class CanvasGlass {
         // the bottom.
         "glass": """
         uniform sampler2D behind;
+        // What's behind softened by the halo, and how much of the difference it lightens by.
+        uniform sampler2D halo;
+        uniform float haloShare;
         uniform sampler2D map;
         uniform sampler2D outline;
         uniform sampler2D shadow;
@@ -310,10 +341,30 @@ final class CanvasGlass {
         uniform vec2 local;
         uniform vec2 localSize;
         uniform float bend;
-        uniform vec2 brighten;
-        uniform vec2 colourful;
+        // The lightness out, a base and a slope in P3's lightness in, then the saturation.
+        uniform vec3 lines;
+        // sRGB's stored values to linear and back, and linear sRGB into P3 and back.
+        vec3 decode(vec3 c) {
+            vec3 a = abs(c);
+            return sign(c) * mix(pow((a + 0.055) / 1.055, vec3(2.4)), a / 12.92, lessThanEqual(a, vec3(0.04045)));
+        }
+        vec3 encode(vec3 c) {
+            vec3 a = abs(c);
+            return sign(c) * mix(1.055 * pow(a, vec3(1.0 / 2.4)) - 0.055, a * 12.92, lessThanEqual(a, vec3(0.0031308)));
+        }
+        vec3 toP3(vec3 c) {
+            return vec3(dot(\(row(ColorSpace.sRGBToP3[0])), c), dot(\(row(ColorSpace.sRGBToP3[1])), c),
+                dot(\(row(ColorSpace.sRGBToP3[2])), c));
+        }
+        vec3 fromP3(vec3 c) {
+            return vec3(dot(\(row(ColorSpace.p3ToSRGB[0])), c), dot(\(row(ColorSpace.p3ToSRGB[1])), c),
+                dot(\(row(ColorSpace.p3ToSRGB[2])), c));
+        }
         uniform vec4 castShadow;
-        uniform vec4 tint;
+        // The tint's table, a colour at each evenly spaced step of what it reads behind; how much it's tinted, and
+        // whether its tint reads the lightness behind (1) or each channel (0).
+        uniform sampler2D tintTable;
+        uniform vec2 tinting;
         void main() {
             vec2 frame = vec2(textureSize(behind, 0));
             vec2 here = vec2(gl_FragCoord.x, frame.y - gl_FragCoord.y);
@@ -327,11 +378,23 @@ final class CanvasGlass {
                 result = vec4(0.0, 0.0, 0.0, 1.0 - (1.0 - under) * (1.0 - line));
                 return;
             }
-            vec3 colour = texture(behind, (here + (shape.rg - 0.5) * bend) / frame).rgb;
-            float luma = dot(colour, vec3(0.2126, 0.7152, 0.0722));
-            float lifted = brighten.x + brighten.y * luma;
-            colour = clamp(lifted + (colourful.x + colourful.y * luma) * (colour - luma), 0.0, 1.0);
-            colour = mix(colour, tint.rgb, tint.a * 0.5);
+            vec2 from = (here + (shape.rg - 0.5) * bend) / frame;
+            vec3 core = texture(behind, from).rgb;
+            vec3 seen = core + haloShare * max(texture(halo, from).rgb - core, 0.0);
+            float luma = dot(seen, vec3(0.2126, 0.7152, 0.0722));
+            // Its colour worked out in P3's stored values, as Apple's glass works it, then back in sRGB.
+            vec3 p3 = encode(toP3(decode(seen)));
+            float lightness = dot(p3, \(row(ColorSpace.p3Lightness)));
+            vec3 shown = clamp(lines.x + lines.y * lightness + lines.z * (p3 - lightness), 0.0, 1.0);
+            vec3 colour = clamp(encode(fromP3(decode(shown))), 0.0, 1.0);
+            if (tinting.x > 0.0) {
+                vec3 read = clamp(mix(seen, vec3(luma), tinting.y), 0.0, 1.0);
+                float steps = float(textureSize(tintTable, 0).x);
+                vec3 at = (read * (steps - 1.0) + 0.5) / steps;
+                vec3 tinted = vec3(texture(tintTable, vec2(at.r, 0.5)).r, texture(tintTable, vec2(at.g, 0.5)).g,
+                    texture(tintTable, vec2(at.b, 0.5)).b);
+                colour = mix(colour, tinted, tinting.x);
+            }
             colour = clamp(colour + shape.b * 0.5, 0.0, 1.0);
             result = vec4(colour * covered, covered + under);
         }

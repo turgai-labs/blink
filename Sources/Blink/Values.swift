@@ -135,27 +135,36 @@ public enum ColorSpace {
         public let red: Double
         public let green: Double
         public let blue: Double
+
+        public init(red: Double, green: Double, blue: Double) { (self.red, self.green, self.blue) = (red, green, blue) }
     }
 
-    static func decode(_ c: Double) -> Double {
+    /// A stored component, sRGB's or P3's, as linear light: the two share their curve.
+    public static func decode(_ c: Double) -> Double {
         let a = Swift.abs(c)
         return (a <= 0.04045 ? a / 12.92 : Math.pow((a + 0.055) / 1.055, 2.4)) * (c < 0 ? -1 : 1)
     }
-    static func encode(_ c: Double) -> Double {
+    /// Linear light as a stored component.
+    public static func encode(_ c: Double) -> Double {
         let a = Swift.abs(c)
         return (a <= 0.003_130_8 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * (c < 0 ? -1 : 1)
     }
-    static func sRGBToP3(_ r: Double, _ g: Double, _ b: Double) -> Components {
-        Components(
-            red: 0.822_462_1 * r + 0.177_538_0 * g,
-            green: 0.033_194_1 * r + 0.966_805_8 * g,
-            blue: 0.017_082_7 * r + 0.072_397_4 * g + 0.910_519_9 * b)
-    }
-    static func p3ToSRGB(_ r: Double, _ g: Double, _ b: Double) -> Components {
-        Components(
-            red: 1.224_940_1 * r - 0.224_940_4 * g,
-            green: -0.042_056_9 * r + 1.042_057_1 * g,
-            blue: -0.019_637_6 * r - 0.078_636_1 * g + 1.098_273_5 * b)
+    /// sRGB's linear components as Display P3's: a row of weights for each P3 channel.
+    public static let sRGBToP3: [[Double]] = [
+        [0.822_462_1, 0.177_538_0, 0], [0.033_194_1, 0.966_805_8, 0], [0.017_082_7, 0.072_397_4, 0.910_519_9],
+    ]
+    /// Display P3's linear components as sRGB's: a row of weights for each sRGB channel.
+    public static let p3ToSRGB: [[Double]] = [
+        [1.224_940_1, -0.224_940_4, 0], [-0.042_056_9, 1.042_057_1, 0], [-0.019_637_6, -0.078_636_1, 1.098_273_5],
+    ]
+    /// How much each of Display P3's linear components gives its lightness.
+    public static let p3Lightness = [0.228_974_6, 0.691_738_5, 0.079_286_9]
+
+    static func sRGBToP3(_ r: Double, _ g: Double, _ b: Double) -> Components { times(sRGBToP3, r, g, b) }
+    static func p3ToSRGB(_ r: Double, _ g: Double, _ b: Double) -> Components { times(p3ToSRGB, r, g, b) }
+    private static func times(_ rows: [[Double]], _ r: Double, _ g: Double, _ b: Double) -> Components {
+        let sums = rows.map { $0[0] * r + $0[1] * g + $0[2] * b }
+        return Components(red: sums[0], green: sums[1], blue: sums[2])
     }
 }
 

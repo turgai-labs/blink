@@ -20,7 +20,7 @@ public struct GlassMap {
     public let inner: Double
 
     /// How far in, in points, bending reads at most: what the map's red and green are fractions of, doubled.
-    public static let reach: Double = GlassOptics.rimShift.map { $0.1 }.max() ?? 0
+    public static let reach: Double = GlassOptics.farthestShift
 
     /// How big it is, in points.
     public var size: Size {
@@ -45,7 +45,6 @@ public struct GlassMap {
             $0.squareRoot()
         }
         let inner = (distance.max() ?? 0) / pixels
-        let strength = GlassOptics.strength(inner: inner)
         let smooth = Self.blurred(distance, columns: columns, rows: rows, sigma: 2 * pixels)
         func at(_ column: Int, _ row: Int) -> Double {
             smooth[min(rows - 1, max(0, row)) * columns + min(columns - 1, max(0, column))]
@@ -83,7 +82,7 @@ public struct GlassMap {
                 // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
                 // distance only says which way the edge faces.
                 let depth = max(0, distance[index] - 0.5) / pixels
-                let shift = min(strength * GlassOptics.along(GlassOptics.rimShift, depth), max(inner - depth, 0))
+                let shift = optics.shift(depth: depth, inner: inner)
                 bending[index * 3] = byte(0.5 - out.x * shift / (2 * reach))
                 bending[index * 3 + 1] = byte(0.5 - out.y * shift / (2 * reach))
                 bending[index * 3 + 2] = byte(2 * optics.rimLight(depth: depth) * out.y * out.y)

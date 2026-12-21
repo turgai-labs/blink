@@ -129,20 +129,42 @@ extension SVGRenderer.Drawing {
                     }
             } ?? .constant(Measures(size: sizes.values[0], radius: .zero))
         let softness = measures.map { optics.softness(inner: $0.inner) }
-        let margin = 3 * (softness.values.max() ?? 0) + 2
+        let halo = measures.map { optics.halo(inner: $0.inner) }
+        let margin = 3 * max(softness.values.max() ?? 0, halo.values.map(\.softness).max() ?? 0) + 2
         let region =
             "filterUnits=\"userSpaceOnUse\" primitiveUnits=\"userSpaceOnUse\" "
             + "x=\"\(SVGRenderer.Format.number(-margin))\" y=\"\(SVGRenderer.Format.number(-margin))\" "
             + "width=\"\(SVGRenderer.Format.number(width + 2 * margin))\" "
             + "height=\"\(SVGRenderer.Format.number(height + 2 * margin))\" color-interpolation-filters=\"sRGB\""
+        // What's behind softened as Apple's glass softens it: by its core, then lightened towards its halo, softened
+        // wide, as much as its share of the difference where the halo's lighter.
+        let lightens = halo.values.contains { $0.share > 0 }
         var primitives = [
             SVGRenderer.element(
                 "feGaussianBlur",
                 [
                     attribute("stdDeviation", softness.map { SVGRenderer.Format.number($0) }),
-                    .plain("in=\"SourceGraphic\" result=\"soft\""),
+                    .plain("in=\"SourceGraphic\" result=\"\(lightens ? "core" : "soft")\""),
                 ])
         ]
+        if lightens {
+            primitives.append(
+                SVGRenderer.element(
+                    "feGaussianBlur",
+                    [
+                        attribute("stdDeviation", halo.map { SVGRenderer.Format.number($0.softness) }),
+                        .plain("in=\"SourceGraphic\" result=\"halo\""),
+                    ])
+                    + "<feBlend in=\"halo\" in2=\"core\" mode=\"lighten\" result=\"lighter\"/>"
+                    + SVGRenderer.element(
+                        "feComposite",
+                        [
+                            .plain("in=\"core\" in2=\"lighter\" operator=\"arithmetic\" k1=\"0\" k4=\"0\""),
+                            attribute("k2", halo.map { SVGRenderer.Format.number(1 - $0.share) }),
+                            attribute("k3", halo.map { SVGRenderer.Format.number($0.share) }),
+                            .plain("result=\"soft\""),
+                        ]))
+        }
         // Bending: what's behind read from further in, by the map of its shape.
         var lit = false
         var drawnOutline = ""
@@ -189,38 +211,68 @@ extension SVGRenderer.Drawing {
         let split = lit && !stretches
         let bending = primitives.count
         let colourFrom = split ? "SourceGraphic" : seen
-        // Its colour, exactly as measured, in three steps: the brightness; each channel's distance from it, halved
-        // about a half so it never clips; and the two multiplied and added as the measured lines say.
-        let (lift, keep) = (optics.brighten, optics.colourful)
+        // Its colour, as Apple's glass works it out in P3's stored values: what's behind decoded, taken into P3 and
+        // encoded; lifted to a lightness on a line in its own, each channel's distance from it kept times a
+        // saturation, which is one matrix; then back into sRGB the same way. Each step clamps, as a screen does.
         func n(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 5) }
         let weights = [0.2126, 0.7152, 0.0722]
         let luma = (0..<3).map { _ in weights.map(n).joined(separator: " ") + " 0 0" }.joined(separator: " ")
-        let chroma = (0..<3).map { row in
-            (0..<3).map { n(0.5 * ((row == $0 ? 1 : 0) - weights[$0])) }.joined(separator: " ") + " 0 0.5"
-        }.joined(separator: " ")
+        func matrix(_ rows: [[Double]], plus offset: Double = 0) -> String {
+            rows.map { $0.map(n).joined(separator: " ") + " 0 " + n(offset) }.joined(separator: " ") + " 0 0 0 1 0"
+        }
+        let decoded = (0...32).map { n(ColorSpace.decode(Double($0) / 32)) }.joined(separator: " ")
+        let decode = ["R", "G", "B"].map { "<feFunc\($0) type=\"table\" tableValues=\"\(decoded)\"/>" }.joined()
+        let encode = ["R", "G", "B"].map {
+            "<feFunc\($0) type=\"gamma\" amplitude=\"1.055\" exponent=\"\(n(1 / 2.4))\" offset=\"-0.055\"/>"
+        }.joined()
+        // The rule as a matrix, for glass of each size it takes.
+        let (saturation, light) = (optics.saturation, ColorSpace.p3Lightness)
+        let rule = measures.map { measure in
+            let lift = optics.lift(inner: measure.inner)
+            let rows = (0..<3).map { row in
+                (0..<3).map { (row == $0 ? saturation : 0) + (lift.slope - saturation) * light[$0] }
+            }
+            return matrix(rows, plus: lift.base)
+        }
         primitives.append(
-            "<feColorMatrix in=\"\(colourFrom)\" type=\"matrix\" values=\"\(luma) 0 0 0 1 0\" result=\"luma\"/>"
-                + "<feColorMatrix in=\"\(colourFrom)\" type=\"matrix\" values=\"\(chroma) 0 0 0 1 0\" result=\"chroma\"/>"
-                + "<feComposite in=\"chroma\" in2=\"luma\" operator=\"arithmetic\" k1=\"\(n(2 * keep.slope))\" "
-                + "k2=\"\(n(2 * keep.base))\" k3=\"\(n(lift.slope - keep.slope))\" k4=\"\(n(lift.base - keep.base))\" "
-                + "result=\"coloured\"/>")
+            "<feComponentTransfer in=\"\(colourFrom)\">\(decode)</feComponentTransfer>"
+                + "<feColorMatrix type=\"matrix\" values=\"\(matrix(ColorSpace.sRGBToP3))\"/>"
+                + "<feComponentTransfer>\(encode)</feComponentTransfer>"
+                + SVGRenderer.element("feColorMatrix", [.plain("type=\"matrix\""), attribute("values", rule)])
+                + "<feComponentTransfer>\(decode)</feComponentTransfer>"
+                + "<feColorMatrix type=\"matrix\" values=\"\(matrix(ColorSpace.p3ToSRGB))\"/>"
+                + "<feComponentTransfer result=\"coloured\">\(encode)</feComponentTransfer>")
         var last = "coloured"
-        // Its tint, half as strong as it's opaque, as the other outputs mix it.
+        // Its tint, as Apple's glass makes it: what's behind read as its lightness, or each of its channels for a grey
+        // tint, through the tint's table, mixed in as much as the tint is opaque.
         if let tint = look.tint {
-            let colour = keys(tint, timing: timing)
+            let tinting = keys(tint, timing: timing).map { GlassOptics.Tinting($0, in: .sRGB) }
+            let identity = (0..<3).map { row in (0..<5).map { $0 == row ? "1" : "0" }.joined(separator: " ") }
+                .joined(separator: " ")
+            func table(_ channel: KeyPath<ColorSpace.Components, Double>) -> SVGRenderer.Attribute {
+                attribute(
+                    "tableValues", tinting.map { $0.table.map { n($0[keyPath: channel]) }.joined(separator: " ") })
+            }
             primitives.append(
                 SVGRenderer.element(
-                    "feFlood",
+                    "feColorMatrix",
                     [
-                        attribute("flood-color", colour.map { SVGRenderer.Format.color($0.with(alpha: 1)) }),
-                        .plain("result=\"tint\""),
+                        .plain("in=\"\(colourFrom)\" type=\"matrix\" result=\"read\""),
+                        attribute(
+                            "values",
+                            tinting.map { ($0.reads == .channels ? identity : luma) + " 0 0 0 1 0" }),
                     ])
+                    + SVGRenderer.element(
+                        "feComponentTransfer", [.plain("in=\"read\" result=\"tint\"")],
+                        holding: SVGRenderer.element("feFuncR", [.plain("type=\"table\""), table(\.red)])
+                            + SVGRenderer.element("feFuncG", [.plain("type=\"table\""), table(\.green)])
+                            + SVGRenderer.element("feFuncB", [.plain("type=\"table\""), table(\.blue)]))
                     + SVGRenderer.element(
                         "feComposite",
                         [
                             .plain("in=\"coloured\" in2=\"tint\" operator=\"arithmetic\" k1=\"0\" k4=\"0\""),
-                            attribute("k2", colour.map { n(1 - $0.alpha.value / 2) }),
-                            attribute("k3", colour.map { n($0.alpha.value / 2) }), .plain("result=\"tinted\""),
+                            attribute("k2", tinting.map { n(1 - $0.amount) }),
+                            attribute("k3", tinting.map { n($0.amount) }), .plain("result=\"tinted\""),
                         ]))
             last = "tinted"
         }
@@ -254,8 +306,7 @@ extension SVGRenderer.Drawing {
         )
         return filter + mask + shadow(optics, over: shape, name: name, width: width, height: height) + glass
             + drawnLight
-            + (box.map { outline(name: name, measures: measures, sizes: sizes, radius: $0.radius, timing: timing) }
-                ?? drawnOutline)
+            + (box == nil ? drawnOutline : outline(name: name, measures: measures, sizes: sizes, timing: timing))
     }
 
     /// Its shadow: its shape blurred, a little below, as dark as measured; under the glass, so it shows only outside.
@@ -278,8 +329,7 @@ extension SVGRenderer.Drawing {
     /// at its sides, lighter at its top and bottom. Along a rounded box's edge the way it faces up or down follows
     /// only how high the edge is, so a gradient top to bottom draws it.
     private func outline(
-        name: String, measures: SVGRenderer.Keys<Measures>, sizes: SVGRenderer.Keys<Size>, radius: Animated<Distance>,
-        timing: Timing
+        name: String, measures: SVGRenderer.Keys<Measures>, sizes: SVGRenderer.Keys<Size>, timing: Timing
     ) -> String {
         let first = measures.values[0]
         let (h, r) = (first.size.height.points, first.corner)
@@ -316,7 +366,7 @@ extension SVGRenderer.Drawing {
                     .plain("x=\"-0.25\" y=\"-0.25\" fill=\"none\" stroke=\"url(#\(gradient))\" stroke-width=\"0.5\""),
                     attribute("width", sizes.map { n($0.width.points + 0.5) }),
                     attribute("height", sizes.map { n($0.height.points + 0.5) }),
-                    attribute("rx", keys(radius, timing: timing).map { n($0.points + 0.25) }),
+                    attribute("rx", measures.map { n($0.corner + 0.25) }),
                 ])
     }
 
@@ -534,7 +584,7 @@ extension SVGRenderer.Drawing {
         /// How deep, in points, a box's edge bends or is lit: past this its map is flat.
         static var band: Double {
             max(
-                GlassOptics.rimShift.last?.0 ?? 0, GlassOptics(.clear).rimLightTable.last?.0 ?? 0,
+                GlassOptics.bendingDepth, GlassOptics(.clear).rimLightTable.last?.0 ?? 0,
                 GlassOptics(.regular).rimLightTable.last?.0 ?? 0)
         }
         /// Pixels a point in its pictures.
@@ -576,7 +626,6 @@ extension SVGRenderer.Drawing {
         /// Each piece's picture as a data URL: in red and green how far in to read across and down, a half for none,
         /// over the displacement's scale; in blue the light, doubled.
         static func images(_ pieces: Pieces, optics: GlassOptics) -> [Piece: String] {
-            let strength = GlassOptics.strength(inner: pieces.inner)
             /// Bending and light at a point of the top left quarter, by its distances from the left and the top.
             func pixel(_ left: Double, _ top: Double, flipX: Bool, flipY: Bool) -> [UInt8] {
                 let r = pieces.corner
@@ -593,7 +642,7 @@ extension SVGRenderer.Drawing {
                 }
                 if flipX { out.x = -out.x }
                 if flipY { out.y = -out.y }
-                let shift = min(strength * GlassOptics.along(GlassOptics.rimShift, depth), max(pieces.inner - depth, 0))
+                let shift = optics.shift(depth: depth, inner: pieces.inner)
                 let light = min(1, 2 * optics.rimLight(depth: depth) * out.y * out.y)
                 func byte(_ value: Double) -> UInt8 { UInt8(max(0, min(255, (value * 255).rounded()))) }
                 return [

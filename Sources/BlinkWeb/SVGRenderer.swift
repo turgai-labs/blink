@@ -252,10 +252,24 @@ extension SVGRenderer {
         private func box(_ box: Layer.Box, identity: Identity, size animated: Animated<Size>, timing: Timing) -> String
         {
             let size = keys(animated, timing: timing)
+            // Its corners never past half its shorter side, as every output rounds them: SVG would take a capsule's
+            // endless radius as none, and round past half the shorter side the other way.
+            let radius = keys(box.radius, timing: timing)
+            func corner(_ radius: Distance, _ size: Size) -> Double {
+                min(radius.points, size.width.points / 2, size.height.points / 2)
+            }
+            let corners: Keys<Double> =
+                radius.values.count == 1 && size.values.count == 1
+                ? .constant(corner(radius.values[0], size.values[0]))
+                : sampled(from: .start, to: end) { moment in
+                    corner(
+                        box.radius.value(at: timing.own(moment), inputs), animated.value(at: timing.own(moment), inputs)
+                    )
+                }
             let shape = [
                 attribute("width", size.map { Format.number($0.width.points) }),
                 attribute("height", size.map { Format.number($0.height.points) }),
-                attribute("rx", keys(box.radius, timing: timing).map { Format.number($0.points) }),
+                attribute("rx", corners.map { Format.number($0) }),
             ]
             var gradient = ""
             let paint: [Attribute] =
