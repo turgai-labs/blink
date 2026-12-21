@@ -211,20 +211,17 @@ extension SVGRenderer.Drawing {
         let split = lit && !stretches
         let bending = primitives.count
         let colourFrom = split ? "SourceGraphic" : seen
-        // Its colour, as Apple's glass works it out in P3's stored values: what's behind decoded, taken into P3 and
-        // encoded; lifted to a lightness on a line in its own, each channel's distance from it kept times a
-        // saturation, which is one matrix; then back into sRGB the same way. Each step clamps, as a screen does.
+        // Its colour, as Apple's glass works it out in P3's stored values: what's behind taken into P3 by a matrix in
+        // linear light, the browser decoding before it and encoding after; lifted to a lightness on a line in its
+        // own, each channel's distance from it kept times a saturation, which is one matrix on stored values; then
+        // back into sRGB the same way. Three steps, as the browser's own conversions cost far less than drawn ones.
+        // Each step clamps, as a screen does.
         func n(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 5) }
         let weights = [0.2126, 0.7152, 0.0722]
         let luma = (0..<3).map { _ in weights.map(n).joined(separator: " ") + " 0 0" }.joined(separator: " ")
         func matrix(_ rows: [[Double]], plus offset: Double = 0) -> String {
             rows.map { $0.map(n).joined(separator: " ") + " 0 " + n(offset) }.joined(separator: " ") + " 0 0 0 1 0"
         }
-        let decoded = (0...32).map { n(ColorSpace.decode(Double($0) / 32)) }.joined(separator: " ")
-        let decode = ["R", "G", "B"].map { "<feFunc\($0) type=\"table\" tableValues=\"\(decoded)\"/>" }.joined()
-        let encode = ["R", "G", "B"].map {
-            "<feFunc\($0) type=\"gamma\" amplitude=\"1.055\" exponent=\"\(n(1 / 2.4))\" offset=\"-0.055\"/>"
-        }.joined()
         // The rule as a matrix, for glass of each size it takes.
         let (saturation, light) = (optics.saturation, ColorSpace.p3Lightness)
         let rule = measures.map { measure in
@@ -235,13 +232,11 @@ extension SVGRenderer.Drawing {
             return matrix(rows, plus: lift.base)
         }
         primitives.append(
-            "<feComponentTransfer in=\"\(colourFrom)\">\(decode)</feComponentTransfer>"
-                + "<feColorMatrix type=\"matrix\" values=\"\(matrix(ColorSpace.sRGBToP3))\"/>"
-                + "<feComponentTransfer>\(encode)</feComponentTransfer>"
+            "<feColorMatrix in=\"\(colourFrom)\" type=\"matrix\" color-interpolation-filters=\"linearRGB\" "
+                + "values=\"\(matrix(ColorSpace.sRGBToP3))\"/>"
                 + SVGRenderer.element("feColorMatrix", [.plain("type=\"matrix\""), attribute("values", rule)])
-                + "<feComponentTransfer>\(decode)</feComponentTransfer>"
-                + "<feColorMatrix type=\"matrix\" values=\"\(matrix(ColorSpace.p3ToSRGB))\"/>"
-                + "<feComponentTransfer result=\"coloured\">\(encode)</feComponentTransfer>")
+                + "<feColorMatrix type=\"matrix\" color-interpolation-filters=\"linearRGB\" "
+                + "values=\"\(matrix(ColorSpace.p3ToSRGB))\" result=\"coloured\"/>")
         var last = "coloured"
         // Its tint, as Apple's glass makes it: what's behind read as its lightness, or each of its channels for a grey
         // tint, through the tint's table, mixed in as much as the tint is opaque.
