@@ -18,9 +18,11 @@ public struct GlassOptics {
         switch variant {
         case .regular:
             (lift, saturation) = ((0.414, 0.590), 1.173)
+            sRGB = (lift: (0.417, 0.575), saturation: 1.146)
             shadow = (0.1, 15, 6)
         case .clear:
             (lift, saturation) = ((0.126, 0.954), 1.060)
+            sRGB = (lift: (0.129, 0.948), saturation: 1.050)
             shadow = (0, 15, 6)
         }
     }
@@ -31,13 +33,31 @@ public struct GlassOptics {
     /// glass lifts its middle tones more as it grows, up to 6 or 7 levels of 255 at a radius of 80 and no more, measured
     /// over five greys behind circles 40 to 260 points across; clear glass the same at every size.
     public func lift(inner radius: Double) -> (base: Double, slope: Double) {
+        let growth = growth(inner: radius)
+        return (lift.base + growth.base, lift.slope + growth.slope)
+    }
+
+    /// Its colour as one matrix on sRGB's stored values: the same shape, a lightness, sRGB's, lifted on a line and a
+    /// saturation, fitted to the same 125 colours; for an output that can't afford working in P3, as SVG in Safari,
+    /// which filters on the CPU. Within 2.8 levels of 255 on average for regular glass, 10 at worst on pure green; 1.4
+    /// for clear glass, 6 at worst. It grows with the glass as the P3 line does: over greys the two are the same.
+    public func sRGBColour(inner radius: Double) -> (lift: (base: Double, slope: Double), saturation: Double) {
+        let growth = growth(inner: radius)
+        return ((sRGB.lift.base + growth.base, sRGB.lift.slope + growth.slope), sRGB.saturation)
+    }
+
+    /// The fitted lines in sRGB's stored values, for a 96 by 80 glass.
+    let sRGB: (lift: (base: Double, slope: Double), saturation: Double)
+
+    /// How much more regular glass lifts as it grows past an inner radius of 40, measured over five greys.
+    private func growth(inner radius: Double) -> (base: Double, slope: Double) {
         switch variant {
         case .regular:
             (
-                lift.base + Self.along([(20, 0), (40, 0), (60, 0.004), (80, 0.008)], radius),
-                lift.slope + Self.along([(20, -0.011), (40, 0), (60, 0.016), (80, 0.026)], radius)
+                Self.along([(20, 0), (40, 0), (60, 0.004), (80, 0.008)], radius),
+                Self.along([(20, -0.011), (40, 0), (60, 0.016), (80, 0.026)], radius)
             )
-        case .clear: lift
+        case .clear: (0, 0)
         }
     }
 
@@ -149,13 +169,19 @@ public struct GlassOptics {
 
 extension Picture {
     /// Where glass changes the picture and what it reads there, in the scene's points: its shape's bounds, out as far
-    /// as its shadow, the softening of what's behind it and its outline reach. Bending reads only inward, never past
-    /// its middle, so needs no more. A renderer draws glass here only; none where the glass holds nothing.
+    /// as its shadow, the softening of what's behind it and its outline reach, softening as glass this big at most
+    /// does: its inner radius is never past half its shorter side. Bending reads only inward, never past its middle, so
+    /// needs no more. A renderer draws glass here only, so the smaller it is, the less every step draws; none where
+    /// the glass holds nothing.
     public static func area(of glass: Filtered, _ look: Glass) -> Rect? {
         guard let bounds = bounds(of: glass.items) else { return nil }
         let optics = GlassOptics(look.variant)
-        let softest = max(optics.softnessTable.map { $0.1 }.max() ?? 0, optics.halo(inner: .infinity).softness)
-        let reach = (3 * max(optics.shadow.softness, softest) + optics.shadow.drop + 1) * look.scale
+        let inner = min(bounds.size.width.points, bounds.size.height.points) / 2 / look.scale
+        let softest = max(optics.softness(inner: inner), optics.halo(inner: inner).softness)
+        // Its shadow only when it casts one: clear glass doesn't.
+        let shadow: (softness: Double, drop: Double) =
+            optics.shadow.darkness > 0 ? (optics.shadow.softness, optics.shadow.drop) : (0, 0)
+        let reach = (3 * max(shadow.softness, softest) + shadow.drop + 1) * look.scale
         return Rect(
             origin: Point(x: bounds.origin.x - reach, y: bounds.origin.y - reach),
             size: Size(

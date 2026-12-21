@@ -211,32 +211,30 @@ extension SVGRenderer.Drawing {
         let split = lit && !stretches
         let bending = primitives.count
         let colourFrom = split ? "SourceGraphic" : seen
-        // Its colour, as Apple's glass works it out in P3's stored values: what's behind taken into P3 by a matrix in
-        // linear light, the browser decoding before it and encoding after; lifted to a lightness on a line in its
-        // own, each channel's distance from it kept times a saturation, which is one matrix on stored values; then
-        // back into sRGB the same way. Three steps, as the browser's own conversions cost far less than drawn ones.
-        // Each step clamps, as a screen does.
+        // Its colour, as one matrix on sRGB's stored values: Apple's glass works it out in P3, which a filter would
+        // reach only through the browser's conversions into linear light and back, and Safari, filtering on the CPU,
+        // moves glass a third slower for them. A lightness, sRGB's, lifted on a line, each channel's distance from it
+        // kept times a saturation, fitted to the same colours; for glass of each size it takes. It clamps, as a screen
+        // does.
         func n(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 5) }
         let weights = [0.2126, 0.7152, 0.0722]
         let luma = (0..<3).map { _ in weights.map(n).joined(separator: " ") + " 0 0" }.joined(separator: " ")
         func matrix(_ rows: [[Double]], plus offset: Double = 0) -> String {
             rows.map { $0.map(n).joined(separator: " ") + " 0 " + n(offset) }.joined(separator: " ") + " 0 0 0 1 0"
         }
-        // The rule as a matrix, for glass of each size it takes.
-        let (saturation, light) = (optics.saturation, ColorSpace.p3Lightness)
         let rule = measures.map { measure in
-            let lift = optics.lift(inner: measure.inner)
+            let colour = optics.sRGBColour(inner: measure.inner)
             let rows = (0..<3).map { row in
-                (0..<3).map { (row == $0 ? saturation : 0) + (lift.slope - saturation) * light[$0] }
+                (0..<3).map {
+                    (row == $0 ? colour.saturation : 0) + (colour.lift.slope - colour.saturation) * weights[$0]
+                }
             }
-            return matrix(rows, plus: lift.base)
+            return matrix(rows, plus: colour.lift.base)
         }
         primitives.append(
-            "<feColorMatrix in=\"\(colourFrom)\" type=\"matrix\" color-interpolation-filters=\"linearRGB\" "
-                + "values=\"\(matrix(ColorSpace.sRGBToP3))\"/>"
-                + SVGRenderer.element("feColorMatrix", [.plain("type=\"matrix\""), attribute("values", rule)])
-                + "<feColorMatrix type=\"matrix\" color-interpolation-filters=\"linearRGB\" "
-                + "values=\"\(matrix(ColorSpace.p3ToSRGB))\" result=\"coloured\"/>")
+            SVGRenderer.element(
+                "feColorMatrix",
+                [.plain("in=\"\(colourFrom)\" type=\"matrix\" result=\"coloured\""), attribute("values", rule)]))
         var last = "coloured"
         // Its tint, as Apple's glass makes it: what's behind read as its lightness, or each of its channels for a grey
         // tint, through the tint's table, mixed in as much as the tint is opaque.
