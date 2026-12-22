@@ -6,8 +6,8 @@ import Testing
 /// `matchedGeometryEffect` has them.
 struct MatchedGeometryTests {
     static var hero: Namespace { Namespace("hero") }
-    static var small: Box { Box(size: Size(width: 40, height: 20)).fill(.white) }
-    static var large: Box { Box(size: Size(width: 200, height: 100)).fill(.white) }
+    static var small: Painted { Rectangle().size(Size(width: 40, height: 20)).fill(.white) }
+    static var large: Painted { Rectangle().size(Size(width: 200, height: 100)).fill(.white) }
 
     /// One thing until a second in, another from then, each change straight and a second long.
     static func scene(
@@ -84,7 +84,7 @@ struct MatchedGeometryTests {
     /// in a frame 100 by 10 is half as big.
     @Test func textFitsTheOthersFrame() {
         let scene = Self.scene {
-            Box(size: Size(width: 100, height: 10)).fill(.white).at(Placement.scene(x: 100, y: 100))
+            Rectangle().size(Size(width: 100, height: 10)).fill(.white).at(Placement.scene(x: 100, y: 100))
                 .matchedGeometryEffect(id: "title", in: Self.hero)
         } then: {
             Text("glass").font(.system(size: 40)).at(Placement.scene(x: 500, y: 300))
@@ -118,10 +118,10 @@ struct MatchedGeometryTests {
     /// Corners go with the frame, from the other's radius to its own: no jump as one takes the other's place.
     @Test func cornersAreMatched() {
         let scene = Self.scene {
-            Box(size: Size(width: 40, height: 20)).radius(10).fill(.white)
+            RoundedRectangle(cornerRadius: 10).size(Size(width: 40, height: 20)).fill(.white)
                 .at(Placement.scene(x: 100, y: 100)).matchedGeometryEffect(id: "card", in: Self.hero)
         } then: {
-            Box(size: Size(width: 200, height: 100)).radius(30).fill(.white)
+            RoundedRectangle(cornerRadius: 30).size(Size(width: 200, height: 100)).fill(.white)
                 .at(Placement.scene(x: 500, y: 300)).matchedGeometryEffect(id: "card", in: Self.hero)
         }
         #expect([0.5, 1, 1.5, 2].map { Self.boxes(scene, at: $0).map(\.radius) } == [[10], [10], [20], [30]])
@@ -166,10 +166,10 @@ struct MatchedGeometryTests {
     /// Corners look the same in the scene, however each is scaled: 10 in one twice as big is 20 there.
     @Test func cornersAreMatchedAsTheScenesOwn() {
         let scene = Self.scene {
-            Box(size: Size(width: 40, height: 40)).radius(10).fill(.white)
+            RoundedRectangle(cornerRadius: 10).size(Size(width: 40, height: 40)).fill(.white)
                 .matchedGeometryEffect(id: "card", in: Self.hero).scale(2).at(Placement.scene(x: 100, y: 100))
         } then: {
-            Box(size: Size(width: 200, height: 100)).radius(30).fill(.white)
+            RoundedRectangle(cornerRadius: 30).size(Size(width: 200, height: 100)).fill(.white)
                 .matchedGeometryEffect(id: "card", in: Self.hero).scale(0.5).at(Placement.scene(x: 500, y: 300))
         }
         let (before, after) = (Self.boxes(scene, at: 0.5).first, Self.boxes(scene, at: 1).first)
@@ -182,7 +182,7 @@ struct MatchedGeometryTests {
     @Test func coloursAreMatchedWhenAskedFor() {
         func starting(_ properties: MatchedGeometryProperties) -> Picture.Paint? {
             let scene = Self.scene {
-                Box(size: Size(width: 40, height: 20)).fill(.black).at(Placement.scene(x: 100, y: 100))
+                Rectangle().size(Size(width: 40, height: 20)).fill(.black).at(Placement.scene(x: 100, y: 100))
                     .matchedGeometryEffect(id: "card", in: Self.hero)
             } then: {
                 Self.large.at(Placement.scene(x: 500, y: 300))

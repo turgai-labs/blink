@@ -13,10 +13,11 @@ struct TransitionTests {
 
     /// A box at a point of the scene, in a run from 1 to 3 seconds, its transition animated over half a second,
     /// straight.
-    static func scene(_ transition: Transition, animated: Bool = true, own: (Box) -> some Element = { $0 }) -> Scene {
+    static func scene(_ transition: Transition, animated: Bool = true, own: (Painted) -> some Element = { $0 }) -> Scene
+    {
         Scene(size: Size(width: 400, height: 300), length: .seconds(4)) {
             let run = Run(from: Cue("in", at: .seconds(1)), until: Cue("out", at: .seconds(3))) {
-                own(Box(size: Size(width: 40, height: 20)).fill(.white)).at(Placement.scene(x: 100, y: 100))
+                own(Rectangle().size(Size(width: 40, height: 20)).fill(.white)).at(Placement.scene(x: 100, y: 100))
                     .transition(transition)
             }
             if animated { run.animation(.linear, over: .seconds(0.5)) } else { run }
@@ -68,9 +69,9 @@ struct TransitionTests {
     @Test func whatDoesNotGoOutIsCut() {
         let scene = Scene(size: Size(width: 400, height: 300), length: .seconds(4)) {
             Run(from: Cue("in", at: .seconds(1)), until: Cue("out", at: .seconds(3))) {
-                Box(size: Size(width: 10, height: 10)).fill(.white)
-                Box(size: Size(width: 20, height: 20)).fill(.white).transition(.opacity)
-                Box(size: Size(width: 30, height: 30)).fill(.white)
+                Rectangle().size(Size(width: 10, height: 10)).fill(.white)
+                Rectangle().size(Size(width: 20, height: 20)).fill(.white).transition(.opacity)
+                Rectangle().size(Size(width: 30, height: 30)).fill(.white)
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             .animation(.linear, over: .seconds(0.5))

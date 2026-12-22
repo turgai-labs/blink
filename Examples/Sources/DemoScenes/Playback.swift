@@ -35,7 +35,7 @@
                                 .hold(for: .seconds(1)).linear(to: .seconds(6), over: .milliseconds(3500))
                         )
                         .volume(Track(1).hold(for: .milliseconds(6500)).linear(to: 0, over: .milliseconds(500)))
-                        .mask { Box().radius(28) }
+                        .mask { RoundedRectangle(cornerRadius: 28) }
                     Text("Plays, holds a second, plays on").font(.custom(typeface, size: 34).weight(.medium))
                         .color(Self.muted)
                 }

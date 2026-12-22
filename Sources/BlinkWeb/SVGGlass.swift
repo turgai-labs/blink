@@ -27,7 +27,7 @@ extension SVGRenderer {
                     }
                     switch layer.content {
                     case .group(let held), .masked(let held, mask: _): walk(held, chain: here, before: earlier)
-                    case .box, .text, .line, .shape, .image, .video: break
+                    case .text, .line, .shape, .image, .video: break
                     }
                 }
             }
@@ -118,7 +118,6 @@ extension SVGRenderer.Drawing {
     /// A box's radius, or a rounded rectangle's, at a moment of its own.
     private func radius(of layer: Layer, at own: Moment) -> Distance {
         switch layer.content {
-        case .box(let box): return box.radius.value(at: own, inputs)
         case .shape(let shape):
             let geometry = shape.outline.value(at: own, inputs).geometry(in: layer.size.value(at: own, inputs))
             if case .rect(_, _, let radius) = geometry { return radius }
@@ -138,7 +137,6 @@ extension SVGRenderer.Drawing {
         // The corners' radius of a box, or of a shape that's one: a rounded rectangle always filling its frame.
         let box: SVGRenderer.Keys<Distance>? =
             switch layer.content {
-            case .box(let box): keys(box.radius, timing: timing)
             case .shape(let shape): filling(shape, layer: layer, timing: timing)
             default: nil
             }

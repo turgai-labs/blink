@@ -16,11 +16,11 @@ public struct Soft {
         Scene(size: Size(width: 1280, height: 720), length: .seconds(3), background: Color(sRGB: 0x09151e)) {
             Stack(.horizontal, spacing: 40) {
                 // A glow: a shadow with no offset, in a light colour.
-                Box(size: Size(width: 160, height: 160)).radius(80).fill(Self.blue)
+                Circle().size(Size(width: 160, height: 160)).fill(Self.blue)
                     .shadow(color: Self.light.with(alpha: 0.8), radius: 22)
                 // A shadow of a group, as one picture: the box and its text.
                 Stack(.layered) {
-                    Box(size: Size(width: 220, height: 120)).radius(24).fill(Self.surface)
+                    RoundedRectangle(cornerRadius: 24).size(Size(width: 220, height: 120)).fill(Self.surface)
                     Text("Chip").font(.custom(typeface, size: 44).weight(.semibold)).color(Self.ink)
                 }
                 .shadow(color: Color.black.with(alpha: 0.7), radius: 12, x: 0, y: 14)

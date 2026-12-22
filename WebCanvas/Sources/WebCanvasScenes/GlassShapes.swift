@@ -15,7 +15,7 @@ public struct GlassShapes {
             Image(horizon).size(Size(width: 1280, height: 720), contentMode: .fill).at(Point(x: 640, y: 360))
             Stack(.horizontal, spacing: 0) {
                 for index in 0..<32 {
-                    Box(size: Size(width: 40, height: 260)).fill(index % 2 == 0 ? Glassy.red : Glassy.blue)
+                    Rectangle().size(Size(width: 40, height: 260)).fill(index % 2 == 0 ? Glassy.red : Glassy.blue)
                 }
             }
             .at(Point(x: 640, y: 520))
@@ -25,9 +25,9 @@ public struct GlassShapes {
                 .glass(.regular).at(Point(x: 1040, y: 180))
             // Two circles under one glass: it covers what both do, as one.
             Stack(.layered) {
-                Box(size: Size(width: 290, height: 180)).fill(Color(sRGB: 0xffffff).with(alpha: 0))
-                Box(size: Size(width: 180, height: 180)).radius(90).fill(.white).at(Point(x: 90, y: 90))
-                Box(size: Size(width: 180, height: 180)).radius(90).fill(.white).at(Point(x: 200, y: 90))
+                Rectangle().size(Size(width: 290, height: 180)).fill(Color(sRGB: 0xffffff).with(alpha: 0))
+                Circle().size(Size(width: 180, height: 180)).fill(.white).at(Point(x: 90, y: 90))
+                Circle().size(Size(width: 180, height: 180)).fill(.white).at(Point(x: 200, y: 90))
             }
             .glass(.clear).at(Point(x: 300, y: 190))
         }

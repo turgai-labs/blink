@@ -270,10 +270,10 @@ public struct Placement: Hashable {
     }
 }
 
-/// How big a box is: a share of the frame it fills, plus a fixed size. A background fills the frame of the element it's
-/// behind; a box on its own fills the frame its starting size gives it. `.natural` fills it, a size is just that size.
+/// How big a shape is: a share of the frame it fills, plus a fixed size. A background fills the frame of the element it's
+/// behind; a shape on its own fills the frame its starting size gives it. `.natural` fills it, a size is just that size.
 public struct Extent: Hashable {
-    /// How much of the frame the box fills, 1 all of it.
+    /// How much of the frame the shape fills, 1 all of it.
     public let share: Double
     public let fixed: Size
 

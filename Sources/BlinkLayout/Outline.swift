@@ -60,16 +60,6 @@ extension Layer {
     ) -> Outline? {
         func opaque(_ color: Animated<Color>) -> Bool { color.value(at: own, inputs).alpha.value >= 0.5 }
         switch content {
-        case .box(let box):
-            let size = self.size.value(at: own, inputs)
-            let radius = box.radius.value(at: own, inputs).points
-            switch box.paint {
-            case .fill(let color): return opaque(color) ? .rect(size, radius: radius) : nil
-            case .gradient: return .rect(size, radius: radius)
-            case .stroke(let stroke):
-                guard opaque(stroke.color) else { return nil }
-                return .stroke(Path.rounded(size, radius: radius), width: stroke.width.value(at: own, inputs).points)
-            }
         case .text(let text):
             // Set along a path, its glyphs turn with it: not yet followed.
             guard text.path == nil, opaque(text.color) else { return nil }

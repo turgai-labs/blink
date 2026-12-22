@@ -47,7 +47,7 @@ public struct SceneGroup {
         let group = Node(
             .frame(
                 width: scene.size.width, height: scene.size.height, alignment: .center,
-                Box().fill(scene.background)._nodes + scene.nodes)
+                Rectangle().fill(scene.background)._nodes + scene.nodes)
         )
         .changed {
             // In its place in the middle, shifted while it comes in or goes out.

@@ -55,13 +55,15 @@
                     )
                     .padding(Insets(horizontal: 30, vertical: 14))
                     .background(
-                        Box()
-                            .size(
-                                Track(Extent.natural).hold(until: flies).slowInOut(
-                                    to: Extent(Size(width: 16, height: 16)), over: .milliseconds(400))
-                            )
-                            .radius(Track<Distance>(22).hold(until: flies).slowInOut(to: 8, over: .milliseconds(400)))
-                            .fill(Track(surface).hold(until: flies).slowInOut(to: ink, over: .milliseconds(400))))
+                        RoundedRectangle(
+                            cornerRadius: Track<Distance>(22).hold(until: flies).slowInOut(
+                                to: 8, over: .milliseconds(400))
+                        )
+                        .size(
+                            Track(Extent.natural).hold(until: flies).slowInOut(
+                                to: Extent(Size(width: 16, height: 16)), over: .milliseconds(400))
+                        )
+                        .fill(Track(surface).hold(until: flies).slowInOut(to: ink, over: .milliseconds(400))))
             }
         }
 
@@ -81,23 +83,22 @@
             let object = Placement.place(of: "object")
 
             return Blink.Scene(length: .seconds(6), background: Self.ground) {
-                Box()
-                    .size(
-                        Track(Size.zero).hold(for: .milliseconds(600)).spring(
-                            to: Size(width: 240, height: 240), over: .milliseconds(700), bounce: 0.35
-                        )
-                        .hold(until: card).slowInOut(to: Size(width: 560, height: 200), over: .milliseconds(800))
+                RoundedRectangle(
+                    cornerRadius: Track<Distance>(0).hold(for: .milliseconds(600)).spring(
+                        to: 120, over: .milliseconds(700), bounce: 0.35
+                    ).hold(until: card)
+                        .slowInOut(to: 36, over: .milliseconds(800))
+                )
+                .size(
+                    Track(Size.zero).hold(for: .milliseconds(600)).spring(
+                        to: Size(width: 240, height: 240), over: .milliseconds(700), bounce: 0.35
                     )
-                    .radius(
-                        Track<Distance>(0).hold(for: .milliseconds(600)).spring(
-                            to: 120, over: .milliseconds(700), bounce: 0.35
-                        ).hold(until: card)
-                            .slowInOut(to: 36, over: .milliseconds(800))
-                    )
-                    .fill(Self.blue)
-                    .shadow(color: Self.light.with(alpha: 0.8), radius: glow)
-                    .at(Point(x: 960, y: 680))
-                    .named("object")
+                    .hold(until: card).slowInOut(to: Size(width: 560, height: 200), over: .milliseconds(800))
+                )
+                .fill(Self.blue)
+                .shadow(color: Self.light.with(alpha: 0.8), radius: glow)
+                .at(Point(x: 960, y: 680))
+                .named("object")
 
                 Stack(.horizontal, spacing: 16) {
                     for (index, word) in Self.words.enumerated() {
@@ -162,7 +163,7 @@
                         Text(name)
                             .color(Self.ink)
                             .padding(Insets(horizontal: 30, vertical: 14))
-                            .background(Box().radius(22).fill(Self.blue))
+                            .background(RoundedRectangle(cornerRadius: 22).fill(Self.blue))
                             .named(name)
                     }
                 }

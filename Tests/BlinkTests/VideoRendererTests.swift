@@ -46,7 +46,7 @@
             defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
             let url = folder.appending(path: "draft.mov")
             let scene = Scene(size: Size(width: 64, height: 36), rate: .fps30, length: .seconds(2)) {
-                Box(size: Size(width: 20, height: 20)).fill(.white).at(Point(x: 32, y: 18))
+                Rectangle().size(Size(width: 20, height: 20)).fill(.white).at(Point(x: 32, y: 18))
             }
             let draft = try #require(VideoRenderer.Draft(scale: 1, everyNthFrame: 4))
             let written = try await VideoRenderer().render(scene, to: url, draft: draft)

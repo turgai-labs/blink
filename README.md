@@ -16,14 +16,14 @@ struct Chip: Element {
     var body: some Element {
         Text(word).font(.system(size: 40, weight: .semibold))
             .padding(Insets(horizontal: 30, vertical: 14))
-            .background(Box().radius(22).fill(Color(sRGB: 0x112530)))
+            .background(RoundedRectangle(cornerRadius: 22).fill(Color(sRGB: 0x112530)))
     }
 }
 
 let flies = Cue("flies", at: .milliseconds(1600))
 
 let scene = Scene(length: .seconds(4)) {
-    Box(size: Size(width: 240, height: 240)).radius(120).fill(Color(sRGB: 0x2864e8))
+    Circle().size(Size(width: 240, height: 240)).fill(Color(sRGB: 0x2864e8))
         .at(Point(x: 960, y: 680))
         .named("object")
     Stack(.horizontal, spacing: 16) {
@@ -53,15 +53,16 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 
 | Module | What it is | Platforms |
 | --- | --- | --- |
-| `Blink` | Elements (`Text`, `Box`, `Stack`, `Group`, `Run`, and parts you make), tracks, curves and cues, scenes and scene groups | Any, Linux included |
+| `Blink` | Elements (`Text`, shapes, `Stack`, `Group`, `Run`, and parts you make), tracks, curves and cues, scenes and scene groups | Any, Linux included |
 | `BlinkLayout` | A scene laid out once into a `Composition`: where every element is and how big, each value still a track; and its `Picture` at any moment | Any, Linux included |
 | `BlinkCoreText` | Text measured as Core Text lays it out, for the Apple renderers | Apple |
 | `BlinkVideo` | Core Animation drawn offscreen into Metal, encoded with AVFoundation: HEVC or ProRes, sRGB or Display P3 10-bit; stills, contact sheets and wedges | Apple |
 | `BlinkWeb` | SVG that animates itself with SVG's own animation; tracks become splines with the same curves, not samples; typefaces embedded | Any, Linux included |
 | `BlinkUI` | `SceneView`: the scene in SwiftUI, playing or held at a frame | Apple |
 
-- **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Box` is a rounded
-  rectangle, filled or outlined, with an optional glow. `Stack` lines elements up side by side, one under another, or
+- **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Rectangle`,
+  `RoundedRectangle`, `Capsule`, `Circle`, `Path` and any you make are shapes: every shape is filled, stroked, sized,
+  drawn on, matched and put behind things by the same modifiers. `Stack` lines elements up side by side, one under another, or
   layered on top of each other, moving as one. `Path` draws SVG path data, as icon sets ship it, filled or stroked and
   drawn on with `.trim`; text can be set along one with `.on(path, from:)`, each character turned the way it
   goes, as SVG's `textPath` and After Effects' Path Options set it. `Image` draws a PNG, JPEG, WebP or AVIF `ImageAsset`, fitted into its size or filling it. `Video` plays an MP4 or QuickTime `VideoAsset` the same way, and `Audio` an M4A, WAV or MP3 `AudioAsset`, which
@@ -75,8 +76,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   move, and a camera can sit anywhere, even inside a mask. `Group` groups elements with no layout of its own and gives each of
   them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time. A part is a struct whose
   `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes before them, as SwiftUI's do:
-  `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.scale`, `.rotation`, `.opacity`. A box
-  fills with a colour or a `.linearGradient`; text can `.reveal(by:)` its characters, words or lines, as After Effects'
+  `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.scale`, `.rotation`, `.opacity`.
+  Text can `.reveal(by:)` its characters, words or lines, as After Effects'
   text animators do.
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
   scene, another element's place (`.place(of:)`), one letter of a text (`.place(of:character:)`), or a mix of them, so it can move from its place in a stack to

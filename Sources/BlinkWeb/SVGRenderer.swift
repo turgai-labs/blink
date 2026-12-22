@@ -219,7 +219,6 @@ extension SVGRenderer {
 
         private func content(_ layer: Layer, timing: Timing) -> String {
             switch layer.content {
-            case .box(let box): return self.box(box, identity: layer.identity, size: layer.size, timing: timing)
             case .text(let text): return self.text(text, timing: timing)
             case .line(let line): return self.line(line, timing: timing)
             case .video: preconditionFailure("BlinkWeb doesn't draw video yet")
@@ -247,33 +246,6 @@ extension SVGRenderer {
                         "g", [.plain("mask=\"url(#\(id))\"")],
                         holding: layers.map { self.layer($0, timing: timing) }.joined())
             }
-        }
-
-        /// A box filling its frame.
-        private func box(_ box: Layer.Box, identity: Identity, size animated: Animated<Size>, timing: Timing) -> String
-        {
-            let size = keys(animated, timing: timing)
-            // Its corners never past half its shorter side, as every output rounds them: SVG would take a capsule's
-            // endless radius as none, and round past half the shorter side the other way.
-            let radius = keys(box.radius, timing: timing)
-            func corner(_ radius: Distance, _ size: Size) -> Double {
-                min(radius.points, size.width.points / 2, size.height.points / 2)
-            }
-            let corners: Keys<Double> =
-                radius.values.count == 1 && size.values.count == 1
-                ? .constant(corner(radius.values[0], size.values[0]))
-                : sampled(from: .start, to: end) { moment in
-                    corner(
-                        box.radius.value(at: timing.own(moment), inputs), animated.value(at: timing.own(moment), inputs)
-                    )
-                }
-            let shape = [
-                attribute("width", size.map { Format.number($0.width.points) }),
-                attribute("height", size.map { Format.number($0.height.points) }),
-                attribute("rx", corners.map { Format.number($0) }),
-            ]
-            let (gradient, paint) = painted(box.paint, identity: identity, size: animated, timing: timing)
-            return gradient + element("rect", shape + paint)
         }
 
         /// How an outline in a frame is painted: the gradient it's filled with, defined beside it, if it's one, and its

@@ -7,7 +7,7 @@ public struct LineFollowing {
     public var scene: Scene {
         let arrives = Cue("arrives", at: .seconds(1))
         return Scene(size: Size(width: 1280, height: 720), length: .seconds(3), background: Color(sRGB: 0x09151e)) {
-            Box(size: Size(width: 200, height: 120)).radius(24).fill(Color(sRGB: 0x2864e8))
+            RoundedRectangle(cornerRadius: 24).size(Size(width: 200, height: 120)).fill(Color(sRGB: 0x2864e8))
                 .at(
                     Track(Point(x: 320, y: 360)).hold(until: arrives).slowInOut(
                         to: Point(x: 900, y: 360), over: .seconds(1))

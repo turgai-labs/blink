@@ -88,7 +88,6 @@ struct MatchedMove {
         switch own {
         case .shape(let shape):
             return .shape(Layer.Shape(outline: course(shape.outline) { $0.outline }, paint: shape.paint))
-        case .box(let box): return .shape(Layer.Shape(outline: course(box.outline) { $0.outline }, paint: box.paint))
         default: return own
         }
     }
@@ -96,7 +95,6 @@ struct MatchedMove {
         guard let color = own.color.map({ course($0) { $0.other.color } }) else { return own }
         switch own {
         case .shape(let shape): return .shape(Layer.Shape(outline: shape.outline, paint: shape.paint.colored(color)))
-        case .box(let box): return .box(Layer.Box(radius: box.radius, paint: box.paint.colored(color)))
         case .text(let text):
             return .text(
                 Layer.Text(
@@ -173,15 +171,10 @@ extension LayerTree {
     }
 }
 
-extension Layer.Box {
-    var outline: Animated<Outline> { radius.mapLinearly { .rect(cornerRadius: $0) } }
-}
-
 extension Layer.Content {
     /// The outline of what fills its frame; none of anything else.
     var outline: Animated<Outline>? {
         switch self {
-        case .box(let box): box.outline
         case .shape(let shape): shape.outline
         default: nil
         }
@@ -189,7 +182,6 @@ extension Layer.Content {
     /// The one colour it's painted in; none when it has none, or a gradient.
     var color: Animated<Color>? {
         switch self {
-        case .box(let box): box.paint.color
         case .shape(let shape): shape.paint.color
         case .text(let text): text.color
         default: nil

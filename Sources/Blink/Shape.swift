@@ -1,8 +1,56 @@
+/// What's drawn for one element: an outline, how it's painted, and how big it is, each of them over time. Every shape is
+/// this, painted or not.
+public struct Drawn {
+    public let outline: Animated<Outline>
+    public let paint: Paint
+    public let size: ShapeSize
+}
+
+/// How big a shape is.
+public enum ShapeSize {
+    /// As much of the room it's offered as its extent says: all of it, or a size of its own, or on its way from one to
+    /// the other.
+    case extent(Animated<Extent>)
+    /// This big, unless it's in a frame, which it fills: a path, as big as its view box.
+    case ideal(Size)
+
+    /// As big as the room it's offered.
+    public static var filling: ShapeSize { .extent(.constant(.natural)) }
+
+    public var extent: Animated<Extent> {
+        switch self {
+        case .extent(let extent): extent
+        case .ideal(let size): .constant(Extent(size))
+        }
+    }
+
+    /// How big it is behind something, in that thing's whole frame.
+    package var behind: ShapeSize { framed(width: .zero, height: .zero) }
+
+    /// How big it is in a frame: as big as the frame, on the sides the frame has.
+    func framed(width: Distance?, height: Distance?) -> ShapeSize {
+        guard case .ideal(let size) = self else { return self }
+        if width != nil && height != nil { return .filling }
+        return .extent(.constant(Extent(Size(width: width ?? size.width, height: height ?? size.height))))
+    }
+}
+
+/// An element that's one outline, painted: a shape, or what `fill` and `stroke` make of one.
+public protocol Drawable: Element {
+    /// The element as data, which layout reads. Written by Blink, not by shapes you make.
+    var _drawn: Drawn { get }
+}
+
+extension Drawable {
+    public var body: Elements { Elements(_nodes) }
+    public var _nodes: [Node] { [Node(.shape(_drawn))] }
+}
+
 /// Geometry, as SwiftUI's `Shape` is: an outline that fills the frame it's given, with no paint of its own. Drawn
-/// alone it's filled white, as a box is; `fill` and `stroke` paint it; and it's what a pane of glass is put in. Blink's
-/// own are `Rectangle`, `RoundedRectangle`, `Capsule`, `Circle` and `Path`; one you make gives its outline in
+/// alone it's filled white; `fill` and `stroke` paint it; and it's what a pane of glass is put in. Blink's own are
+/// `Rectangle`, `RoundedRectangle`, `Capsule`, `Circle` and `Path`; one you make gives its outline in
 /// `path(in:)`, as SwiftUI's do.
-public protocol Shape: Element {
+public protocol Shape: Drawable {
     /// Its outline in a frame this big, from the frame's top left.
     func path(in size: Size) -> Path
     /// The shape as data, which layout reads: its outline over time, which moves as any value does. One you make is its
@@ -15,17 +63,15 @@ public protocol Shape: Element {
 extension Shape {
     public var _outline: Animated<Outline> { .constant(.path { self.path(in: $0) }) }
     public var _size: ShapeSize { .filling }
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.shape(_outline, .fill(.constant(.white)), _size))] }
+    public var _drawn: Drawn { Drawn(outline: _outline, paint: .fill(.constant(.white)), size: _size) }
 
     /// The shape filled with a colour.
-    public func fill(_ color: some AnimatedConvertible<Color>) -> Painted {
-        Painted(outline: _outline, paint: .fill(color.animated), size: _size)
-    }
+    public func fill(_ color: some AnimatedConvertible<Color>) -> Painted { painted(.fill(color.animated)) }
     public func fill(_ color: Color) -> Painted { fill(Animated.constant(color)) }
     /// The shape filled with a gradient, whose ends are points of its frame.
-    public func fill(_ gradient: LinearGradient) -> Painted {
-        Painted(outline: _outline, paint: .gradient(gradient), size: _size)
+    public func fill(_ gradient: LinearGradient) -> Painted { painted(.gradient(gradient)) }
+    private func painted(_ paint: Paint) -> Painted {
+        Painted(_drawn: Drawn(outline: _outline, paint: paint, size: _size))
     }
     /// The shape's outline drawn, as wide as given, joined round.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 1, cap: Line.Cap = .round)
@@ -34,57 +80,54 @@ extension Shape {
     public func stroke(_ color: Color, width: Animated<Distance> = 1, cap: Line.Cap = .round) -> Stroked {
         stroke(Animated.constant(color), width: width, cap: cap)
     }
+
+    /// The shape at a size of its own, whatever room it's given.
+    public func size(_ size: some AnimatedConvertible<Extent>) -> Sized {
+        Sized(_outline: _outline, _size: .extent(size.animated))
+    }
+    public func size(_ size: some AnimatedConvertible<Size>) -> Sized {
+        self.size(size.animated.mapLinearly { Extent($0) })
+    }
+    public func size(_ size: Size) -> Sized { self.size(Extent(size)) }
 }
 
-/// How big a shape is.
-public enum ShapeSize {
-    /// As big as the room it's offered.
-    case filling
-    /// This big, unless it's in a frame, which it fills: a path, as big as its view box.
-    case ideal(Size)
-    /// This big, whatever it's in.
-    case fixed(Size)
-
-    /// How big it is in a frame: as big as the frame, on the sides the frame has.
-    func framed(width: Distance?, height: Distance?) -> ShapeSize {
-        guard case .ideal(let size) = self else { return self }
-        if width != nil && height != nil { return .filling }
-        return .fixed(Size(width: width ?? size.width, height: height ?? size.height))
-    }
-
-    /// The size it is when it's offered some room.
-    public func size(offered room: Size) -> Size {
-        switch self {
-        case .filling: room
-        case .ideal(let size), .fixed(let size): size
-        }
-    }
+/// A shape at a size of its own: what `size` makes of one.
+public struct Sized: Shape {
+    public let _outline: Animated<Outline>
+    public let _size: ShapeSize
+    public func path(in size: Size) -> Path { _outline.value(at: .start, .none).path(in: size) }
 }
 
 /// A shape filled: what `fill` makes of one.
-public struct Painted: Element {
-    let outline: Animated<Outline>
-    let paint: Paint
-    let size: ShapeSize
+public struct Painted: Drawable {
+    public let _drawn: Drawn
 
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.shape(outline, paint, size))] }
-
-    /// Drawn at a size of its own, whatever frame it's in.
-    public func size(_ size: Size) -> Painted { Painted(outline: outline, paint: paint, size: .fixed(size)) }
+    /// Drawn at a size of its own, whatever room it's given.
+    public func size(_ size: some AnimatedConvertible<Extent>) -> Painted {
+        Painted(_drawn: Drawn(outline: _drawn.outline, paint: _drawn.paint, size: .extent(size.animated)))
+    }
+    public func size(_ size: some AnimatedConvertible<Size>) -> Painted {
+        self.size(size.animated.mapLinearly { Extent($0) })
+    }
+    public func size(_ size: Size) -> Painted { self.size(Extent(size)) }
 }
 
 /// A shape's outline drawn: what `stroke` makes of one. It can be drawn on.
-public struct Stroked: Element {
+public struct Stroked: Drawable {
     let outline: Animated<Outline>
     let stroke: Paint.Stroke
     let size: ShapeSize
 
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.shape(outline, .stroke(stroke), size))] }
+    public var _drawn: Drawn { Drawn(outline: outline, paint: .stroke(stroke), size: size) }
 
-    /// Drawn at a size of its own, whatever frame it's in.
-    public func size(_ size: Size) -> Stroked { Stroked(outline: outline, stroke: stroke, size: .fixed(size)) }
+    /// Drawn at a size of its own, whatever room it's given.
+    public func size(_ size: some AnimatedConvertible<Extent>) -> Stroked {
+        Stroked(outline: outline, stroke: stroke, size: .extent(size.animated))
+    }
+    public func size(_ size: some AnimatedConvertible<Size>) -> Stroked {
+        self.size(size.animated.mapLinearly { Extent($0) })
+    }
+    public func size(_ size: Size) -> Stroked { self.size(Extent(size)) }
 
     /// Shows only part of its outline, from 0 at its start to 1 at its end, across all its subpaths, as SwiftUI's
     /// `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.

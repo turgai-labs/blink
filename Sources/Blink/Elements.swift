@@ -35,20 +35,13 @@ public enum ElementBuilder {
 
 /// An element as data: what it is, and where, how big and how opaque it is, with what's around and behind it. What
 /// layout reads, and turns into nodes.
-/// What's drawn behind an element, filling its frame: a box, or a shape painted.
-public enum Background {
-    case box(Box)
-    case shape(Animated<Outline>, Paint)
-}
-
 public struct Node: Element {
     /// What a node holds.
     public enum Content {
-        case box(Box)
         case text(Text)
         case line(Line)
         /// A shape, painted, and how big it is: what a `Shape` is drawn as.
-        case shape(Animated<Outline>, Paint, ShapeSize)
+        case shape(Drawn)
         case image(Image)
         case video(Video)
         /// A sound: nothing to draw, and no room taken.
@@ -77,7 +70,7 @@ public struct Node: Element {
     public internal(set) var opacity: Animated<Opacity> = 1
     public internal(set) var padding: Insets = .zero
     /// What's drawn behind it, filling its frame; none when nothing is.
-    public internal(set) var background: Background?
+    public internal(set) var background: Drawn?
     /// What's done to its background's picture; none when nothing is.
     public internal(set) var backgroundFilters: [Filter] = []
     /// What it shows through, laid out in its frame: it shows where they're opaque. None when it all shows.
@@ -122,7 +115,6 @@ public struct Node: Element {
     /// The kind of element, which with its place among its siblings identifies it.
     var kind: String {
         switch content {
-        case .box: "box"
         case .line: "line"
         case .shape: "shape"
         case .image: "image"
@@ -147,8 +139,11 @@ public struct Node: Element {
 
     /// The node as a frame holds it: a shape as big as the frame says.
     func framed(width: Distance?, height: Distance?) -> Node {
-        guard case .shape(let outline, let paint, let size) = content else { return self }
-        return replacing(.shape(outline, paint, size.framed(width: width, height: height)))
+        guard case .shape(let drawn) = content else { return self }
+        return replacing(
+            .shape(
+                Drawn(outline: drawn.outline, paint: drawn.paint, size: drawn.size.framed(width: width, height: height))
+            ))
     }
 
     /// The node, everything it was given kept, holding something else.
@@ -335,9 +330,10 @@ extension Element {
             Node(.frame(width: width, height: height, alignment: alignment, [$0.framed(width: width, height: height)]))
         }
     }
-    /// A box drawn behind the element, filling its frame unless its size says otherwise.
-    public func background(_ box: Box) -> some Element {
-        eachNode { $0.modified(.background) { ($0.background, $0.backgroundFilters) = (.box(box), []) } }
+    /// A shape drawn behind the element, filling its frame unless its size says otherwise.
+    public func background(_ shape: some Drawable) -> some Element {
+        let drawn = shape._drawn
+        return eachNode { $0.modified(.background) { ($0.background, $0.backgroundFilters) = (drawn, []) } }
     }
     /// Shows only where the mask's elements are opaque, and as opaque as they are, as SwiftUI's `mask` and Core
     /// Animation's mask layer do. They're laid out in the element's frame, in its middle, and can move as any element
@@ -347,7 +343,7 @@ extension Element {
         return eachNode { $0.modified(.mask) { $0.mask = nodes } }
     }
     /// Shows only what's inside its frame, as SwiftUI's `clipped` does.
-    public func clipped() -> some Element { mask { Box() } }
+    public func clipped() -> some Element { mask { Rectangle() } }
     /// The font for every text in the element that has none of its own, as SwiftUI's `.font` sets its environment: a
     /// font closer to a text wins.
     public func font(_ font: Font) -> some Element {
@@ -361,45 +357,6 @@ extension Element {
     }
     /// Names the element: only where structure can't tell it apart, or something has to point at it.
     public func named(_ name: String) -> some Element { eachNode { $0.changed { $0.name = name } } }
-}
-
-/// A rounded rectangle; a circle is one whose radius is half its side.
-public struct Box: Element {
-    public private(set) var size: Animated<Extent> = .constant(.natural)
-    public private(set) var radius: Animated<Distance> = 0
-    public private(set) var paint: Paint = .fill(.constant(.white))
-
-    /// A box filling the frame it's given: as a background, the frame of what it's behind.
-    public init() {}
-    public init(size: Size) { self.size = .constant(Extent(size)) }
-
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.box(self))] }
-
-    public func size(_ size: some AnimatedConvertible<Extent>) -> Box { changed { $0.size = size.animated } }
-    public func size(_ size: Size) -> Box { self.size(Extent(size)) }
-    /// A size of its own, whatever room it's given.
-    public func size(_ size: some AnimatedConvertible<Size>) -> Box {
-        self.size(size.animated.mapLinearly(Extent.init))
-    }
-    /// The corners' radius; drawn never past half the shorter side.
-    public func radius(_ radius: Animated<Distance>) -> Box { changed { $0.radius = radius } }
-    public func radius(_ radius: some AnimatedConvertible<Distance>) -> Box { self.radius(radius.animated) }
-    public func fill(_ color: some AnimatedConvertible<Color>) -> Box { changed { $0.paint = .fill(color.animated) } }
-    public func fill(_ color: Color) -> Box { fill(Animated.constant(color)) }
-    public func fill(_ gradient: LinearGradient) -> Box { changed { $0.paint = .gradient(gradient) } }
-    public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance>) -> Box {
-        changed { $0.paint = .stroke(Paint.Stroke(color.animated, width: width)) }
-    }
-    public func stroke(_ color: Color, width: Animated<Distance>) -> Box {
-        stroke(Animated.constant(color), width: width)
-    }
-
-    private func changed(_ change: (inout Box) -> Void) -> Box {
-        var box = self
-        change(&box)
-        return box
-    }
 }
 
 /// Text: one line, or more where it breaks at `\n` or wraps to the width it's offered, as SwiftUI's does. Its frame is

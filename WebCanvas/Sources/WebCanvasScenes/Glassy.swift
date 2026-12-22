@@ -16,16 +16,17 @@ public struct Glassy {
             Image(horizon).size(Size(width: 1280, height: 720), contentMode: .fill).at(Point(x: 640, y: 360))
             Stack(.horizontal, spacing: 0) {
                 for index in 0..<16 {
-                    Box(size: Size(width: 40, height: 260)).fill(index % 2 == 0 ? Self.red : Self.blue)
+                    Rectangle().size(Size(width: 40, height: 260)).fill(index % 2 == 0 ? Self.red : Self.blue)
                 }
             }
             .at(Point(x: 960, y: 520))
             Text("behind the glass").font(.custom(typeface, size: 44).weight(.bold)).color(.white)
                 .at(Point(x: 330, y: 560))
-            Box(size: Size(width: 200, height: 200)).radius(100).glass(.clear)
+            Circle().size(Size(width: 200, height: 200)).glass(.clear)
                 .at(Track(Point(x: 820, y: 520)).slowInOut(to: Point(x: 1100, y: 520), over: .seconds(3)))
-            Box(size: Size(width: 150, height: 74)).radius(37).glass(.regular).at(Point(x: 330, y: 560))
-            Box(size: Size(width: 320, height: 160)).radius(32).glass(
+            RoundedRectangle(cornerRadius: 37).size(Size(width: 150, height: 74)).glass(.regular).at(
+                Point(x: 330, y: 560))
+            RoundedRectangle(cornerRadius: 32).size(Size(width: 320, height: 160)).glass(
                 .regular.tint(Color(sRGB: 0xffffff).with(alpha: 0.1))
             )
             .at(Point(x: 300, y: 250))

@@ -74,7 +74,7 @@
                         }
                     }
                     // The letters going solid.
-                    Box(size: size).fill(Self.ink)
+                    Rectangle().size(size).fill(Self.ink)
                         .opacity(Track<Opacity>(0).hold(until: settles).slowInOut(to: 1, over: .milliseconds(500)))
                 }
                 // The camera films only the word: it starts so close on the left of the g that the word is all the

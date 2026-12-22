@@ -14,13 +14,12 @@ struct SVGGlassTests {
     /// Glass over stripes, growing, beside a box it never reaches.
     static var scene: Scene {
         Scene(size: Size(width: 600, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 160, height: 160)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 100, y: 100))
-            Box(size: Size(width: 100, height: 100)).fill(Color(sRGB: 0x0a84ff)).at(Point(x: 520, y: 100))
+            Rectangle().size(Size(width: 160, height: 160)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 100, y: 100))
+            Rectangle().size(Size(width: 100, height: 100)).fill(Color(sRGB: 0x0a84ff)).at(Point(x: 520, y: 100))
             // A capsule growing wider: its map in nine pieces, whose sides have no area.
-            Box().size(
+            RoundedRectangle(cornerRadius: 37).size(
                 Track(Size(width: 150, height: 74)).slowInOut(to: Size(width: 200, height: 74), over: .seconds(1))
-            )
-            .radius(37).glass(.regular).at(Point(x: 120, y: 100))
+            ).glass(.regular).at(Point(x: 120, y: 100))
         }
     }
 
@@ -30,17 +29,17 @@ struct SVGGlassTests {
 
     @Test func glassCopiesOnlyWhatPassesUnderIt() {
         let copies = Self.drawing.matches(of: /<use href="#blink-layer-([^"]+)"/).map { String($0.output.1) }
-        #expect(copies == ["box_2d_0"])
+        #expect(copies == ["shape_2d_0"])
     }
 
     /// Glass in the shape of text finds what's behind it too, though its pieces are known by more than its layer.
     @Test func textGlassCopiesWhatPassesUnderIt() {
         let scene = Scene(size: Size(width: 600, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 600, height: 200)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 300, y: 100))
+            Rectangle().size(Size(width: 600, height: 200)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 300, y: 100))
             Text("Glass").font(.system(size: 60)).glass(.clear).at(Point(x: 300, y: 100))
         }
         let drawing = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
-        #expect(drawing.contains("<use href=\"#blink-layer-box_2d_0\""))
+        #expect(drawing.contains("<use href=\"#blink-layer-shape_2d_0\""))
     }
 
     /// Glass over a group sees what the group draws, as one: its two circles covered together, its see-through frame
@@ -48,9 +47,9 @@ struct SVGGlassTests {
     @Test func glassOverAGroupCoversWhatItDraws() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Stack(.layered) {
-                Box(size: Size(width: 290, height: 180)).fill(Color(sRGB: 0xffffff).with(alpha: 0))
-                Box(size: Size(width: 180, height: 180)).radius(90).fill(.white).at(Point(x: 90, y: 90))
-                Box(size: Size(width: 180, height: 180)).radius(90).fill(.white).at(Point(x: 200, y: 90))
+                Rectangle().size(Size(width: 290, height: 180)).fill(Color(sRGB: 0xffffff).with(alpha: 0))
+                Circle().size(Size(width: 180, height: 180)).fill(.white).at(Point(x: 90, y: 90))
+                Circle().size(Size(width: 180, height: 180)).fill(.white).at(Point(x: 200, y: 90))
             }
             .glass(.clear).at(Point(x: 200, y: 100))
         }
@@ -85,8 +84,9 @@ struct SVGGlassTests {
     /// Glass that holds still over stripes.
     static var still: Scene {
         Scene(size: Size(width: 600, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 160, height: 160)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 100, y: 100))
-            Box(size: Size(width: 150, height: 74)).radius(37).glass(.regular).at(Point(x: 120, y: 100))
+            Rectangle().size(Size(width: 160, height: 160)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 100, y: 100))
+            RoundedRectangle(cornerRadius: 37).size(Size(width: 150, height: 74)).glass(.regular).at(
+                Point(x: 120, y: 100))
         }
     }
 
@@ -119,8 +119,10 @@ struct SVGGlassTests {
     /// a capsule's radius is endless, which SVG can't write.
     @Test func capsuleGlassIsACapsule() {
         let scene = Scene(size: Size(width: 300, height: 200), length: .seconds(1), background: .black) {
-            Box(size: Size(width: 150, height: 74)).fill(Color.white.with(alpha: 0)).glassEffect(.regular, in: .capsule)
-                .at(Point(x: 150, y: 100))
+            Rectangle().size(Size(width: 150, height: 74)).fill(Color.white.with(alpha: 0)).glassEffect(
+                .regular, in: .capsule
+            )
+            .at(Point(x: 150, y: 100))
         }
         let drawing = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
         #expect(drawing.contains("<rect width=\"150\" height=\"74\" rx=\"37\""))

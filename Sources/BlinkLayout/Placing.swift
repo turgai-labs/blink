@@ -98,10 +98,9 @@ extension Composition {
         let inside = wrapped ? identity.appending(.content) : identity
         let (own, settled): (Layer.Content, Animated<Size>) =
             switch node.content {
-            case .box(let box): (.box(Layer.Box(box)), box.size.mapLinearly { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
-            case .shape(let outline, let paint, _):
-                (.shape(Layer.Shape(outline: outline, paint: paint)), .constant(start))
+            case .shape(let drawn):
+                (.shape(Layer.Shape(drawn)), drawn.size.extent.mapLinearly { $0.size(filling: inner) })
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
             // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
@@ -160,11 +159,7 @@ extension Composition {
         // it is, how big what fills its frame is, and how scaled what's as big as itself is.
         let move = tree.moves[identity]
         let placement = move?.placement(node.placement, at: node.anchor) ?? node.placement
-        let fills =
-            switch own {
-            case .box, .shape: true
-            default: false
-            }
+        let fills = if case .shape = own { true } else { false }
         let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
         let natural = fills ? move?.size(settled, inside: node.padding) ?? settled : settled
         let content = move?.content(own) ?? own
@@ -201,19 +196,14 @@ extension Composition {
             rotation: .constant(.zero), opacity: 1, filters: [], windows: [])
         let background = node.background.map { background in
             let behind = identity.appending(.background)
-            let (content, size): (Layer.Content, Animated<Size>) =
-                switch background {
-                case .box(let box): (.box(Layer.Box(box)), filling(box.size, frame))
-                case .shape(let outline, let paint):
-                    (.shape(Layer.Shape(outline: outline, paint: paint)), frame)
-                }
+            let size = filling(background.size.behind.extent, frame)
             tree.add(
                 behind, in: identity, slot: .zero,
                 placement: frame.mapLinearly { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
                 anchor: .frame(.center),
                 size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
             return Layer(
-                identity: behind, content: content, position: .own(.constant(.zero)),
+                identity: behind, content: .shape(Layer.Shape(background)), position: .own(.constant(.zero)),
                 anchor: .own(.constant(.zero)),
                 size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: node.backgroundFilters,
                 windows: [])
@@ -240,9 +230,8 @@ extension Composition {
     static func natural(_ node: Node, offered room: Size, font around: Font, _ measure: Measure) -> Size {
         let font = node.font(around: around)
         switch node.content {
-        case .box(let box): return box.size.value(at: .start, .none).size(filling: room)
         case .line: return .zero
-        case .shape(_, _, let size): return size.size(offered: room)
+        case .shape(let drawn): return drawn.size.extent.value(at: .start, .none).size(filling: room)
         case .image(let image): return image.size
         case .video(let video): return video.size
         case .audio: return .zero
@@ -368,7 +357,7 @@ extension Layer {
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .box, .text, .shape, .image, .video: self.content
+            case .text, .shape, .image, .video: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity),

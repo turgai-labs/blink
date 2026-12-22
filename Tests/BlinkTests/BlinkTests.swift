@@ -142,7 +142,7 @@ struct CompositionTests {
     @Test func aLayeredStackPlacesWhatItHoldsByItsAlignment() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.layered(alignment: .topLeading)) {
-                Box(size: Size(width: 100, height: 50))
+                Rectangle().size(Size(width: 100, height: 50))
                 Text("ab")
             }
         }
@@ -152,7 +152,7 @@ struct CompositionTests {
 
     @Test func aBackgroundFillsTheFrameItsPaddingMakes() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Text("ab").padding(5).background(Box().fill(.white))
+            Text("ab").padding(5).background(Rectangle().fill(.white))
         }
         #expect(boxes(scene).map(\.size) == [Size(width: 30, height: 30)])
         #expect(boxes(scene).map(\.center) == [Point(x: 500, y: 250)])
@@ -161,26 +161,26 @@ struct CompositionTests {
 
     @Test func aModifierAppliesToWhatComesBeforeIt() {
         let faded = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Text("ab").opacity(0.5).padding(5).background(Box())
+            Text("ab").opacity(0.5).padding(5).background(Rectangle())
         }
         #expect(boxes(faded).map(\.opacity) == [1])
         #expect(texts(faded).map(\.opacity) == [0.5])
 
         let all = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Text("ab").padding(5).background(Box()).opacity(0.5)
+            Text("ab").padding(5).background(Rectangle()).opacity(0.5)
         }
         #expect(boxes(all).map(\.opacity) == [0.5])
         #expect(texts(all).map(\.opacity) == [0.5])
 
         let twice = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Text("ab").padding(5).padding(5).background(Box())
+            Text("ab").padding(5).padding(5).background(Rectangle())
         }
         #expect(boxes(twice).map(\.size) == [Size(width: 40, height: 40)])
     }
 
     @Test func anElementGoesWhereAnotherIsFromItsPlaceInAStackAlongATrack() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
-            Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
+            Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
             Stack(.horizontal) {
                 Text("ab")
                     .at(
@@ -203,7 +203,7 @@ struct CompositionTests {
 
     @Test func anElementFollowsAnotherThroughAMovingParent() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
-            Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
+            Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("target")
             // The second placement wraps the text in a parent that moves, as SwiftUI's modifiers wrap.
             Text("ab")
                 .at(.place(of: "target"))
@@ -217,7 +217,7 @@ struct CompositionTests {
     @Test func aRunShowsFromItsStartUntilItsCutOnItsOwnTime() {
         let scene = Scene(length: .seconds(4)) {
             Run(from: .seconds(1), end: .after(.seconds(2))) {
-                Box().size(Track(Size.zero).linear(to: Size(width: 10, height: 10), over: .seconds(1)))
+                Rectangle().size(Track(Size.zero).linear(to: Size(width: 10, height: 10), over: .seconds(1)))
             }
         }
         #expect(boxes(scene, at: .milliseconds(500)).isEmpty)
@@ -228,7 +228,7 @@ struct CompositionTests {
     @Test func aLayeredStackMovesAndScalesWhatItHoldsAsOne() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.layered) {
-                Box(size: Size(width: 10, height: 20)).radius(4).at(Point(x: 5, y: 0))
+                RoundedRectangle(cornerRadius: 4).size(Size(width: 10, height: 20)).at(Point(x: 5, y: 0))
             }
             .at(Point(x: 100, y: 100))
             .scale(2)
@@ -242,7 +242,7 @@ struct CompositionTests {
 
     @Test func aFrameHasItsOwnSizeAndPlacesWhatItHoldsByItsAlignment() {
         let centred = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Text("ab").frame(width: 100, height: 50).background(Box())
+            Text("ab").frame(width: 100, height: 50).background(Rectangle())
         }
         #expect(boxes(centred).map(\.size) == [Size(width: 100, height: 50)])
         #expect(texts(centred).map(\.center) == [Point(x: 500, y: 250)])
@@ -273,7 +273,7 @@ struct CompositionTests {
 
     @Test func paddingOffersWhatItHoldsTheRoomInsideIt() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Text("aa bb cc").padding(5).frame(width: 60).background(Box())
+            Text("aa bb cc").padding(5).frame(width: 60).background(Rectangle())
         }
         // The text is offered 60 less 10 of padding, so it wraps as at 50.
         #expect(texts(scene).map(\.string) == ["aa bb", "cc"])
@@ -302,7 +302,7 @@ struct CompositionTests {
 
     @Test func aBoxFillsTheFrameItsIn() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Box().frame(width: 30, height: 20)
+            Rectangle().frame(width: 30, height: 20)
         }
         #expect(boxes(scene).map(\.size) == [Size(width: 30, height: 20)])
     }
@@ -337,7 +337,7 @@ struct CompositionTests {
     }
 
     @Test func aRadiusNeverPassesHalfTheShorterSide() {
-        let scene = Scene(length: .seconds(1)) { Box(size: Size(width: 100, height: 20)).radius(50) }
+        let scene = Scene(length: .seconds(1)) { RoundedRectangle(cornerRadius: 50).size(Size(width: 100, height: 20)) }
         #expect(boxes(scene).first?.radius == 10)
     }
 }
@@ -506,7 +506,7 @@ struct VideoTests {
 struct TimingTests {
     /// A box that moves 100 points a second for four seconds.
     static var mover: some Element {
-        Box(size: Size(width: 10, height: 10))
+        Rectangle().size(Size(width: 10, height: 10))
             .at(Track(Point(x: 0, y: 50)).linear(to: Point(x: 400, y: 50), over: .seconds(4)))
     }
 
@@ -585,7 +585,7 @@ struct TimingTests {
         let scene = Self.scene {
             Self.mover.named("mover").currentTime(
                 Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(4)))
-            Box(size: Size(width: 4, height: 4)).at(.place(of: "mover", at: .center)).named("marker")
+            Rectangle().size(Size(width: 4, height: 4)).at(.place(of: "mover", at: .center)).named("marker")
         }
         for moment: Moment in [.seconds(1), .seconds(3), .seconds(5)] {
             let boxes = Self.boxes(scene, at: moment)
@@ -625,7 +625,7 @@ struct FilterTests {
 
     @Test func anElementsFiltersApplyInTheOrderGivenTheLastOutermost() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 40, height: 40)).blur(radius: 3).shadow(color: .white, radius: 8, x: 2, y: 4)
+            Rectangle().size(Size(width: 40, height: 40)).blur(radius: 3).shadow(color: .white, radius: 8, x: 2, y: 4)
         }
         let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
         #expect(
@@ -647,8 +647,10 @@ struct FilterTests {
 
     @Test func aFiltersRadiusFollowsItsTrackAndTheElementsScale() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(2)) {
-            Box(size: Size(width: 40, height: 40)).blur(radius: Track<Distance>(0).linear(to: 10, over: .seconds(2)))
-                .scale(2)
+            Rectangle().size(Size(width: 40, height: 40)).blur(
+                radius: Track<Distance>(0).linear(to: 10, over: .seconds(2))
+            )
+            .scale(2)
         }
         let composition = Composition(scene, measure: CompositionTests.measure)
         #expect(Self.filtered(composition.picture(at: .seconds(1)).items).map(\.filter) == [.blur(radius: 10)])
@@ -657,7 +659,7 @@ struct FilterTests {
     @Test func aFilterGivenAfterAPlacementIsOnTheElementWhereItIs() {
         // A filter is on the element's finished picture: given after a placement, it doesn't move the element.
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 40, height: 40)).at(Point(x: 100, y: 50)).blur(radius: 4)
+            Rectangle().size(Size(width: 40, height: 40)).at(Point(x: 100, y: 50)).blur(radius: 4)
         }
         let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
         #expect(found.count == 1)
@@ -810,7 +812,7 @@ struct CameraTests {
         // "abc" is 30 wide around 500: its second character spans 495...505, its line 240...260.
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Text("abc").at(Point(x: 500, y: 250)).named("word")
-            Box(size: Size(width: 2, height: 2)).at(.place(of: "word", character: 1, at: .top))
+            Rectangle().size(Size(width: 2, height: 2)).at(.place(of: "word", character: 1, at: .top))
         }
         #expect(boxes(picture(scene)).first?.center == Point(x: 500, y: 240))
     }
@@ -818,8 +820,8 @@ struct CameraTests {
     @Test func aCameraPutsItsPointInTheMiddleAndScalesAroundIt() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Camera(zoom: Scale(2), on: .place(of: "seen")) {
-                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("seen")
-                Box(size: Size(width: 10, height: 10)).at(Point(x: 110, y: 100))
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("seen")
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 110, y: 100))
             }
         }
         let seen = boxes(picture(scene))
@@ -829,7 +831,9 @@ struct CameraTests {
 
     @Test func aCameraOnItsMiddleAtAZoomOfOneShowsWhatItHoldsAsLaidOut() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Camera(zoom: Scale(1), on: .inLayout) { Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)) }
+            Camera(zoom: Scale(1), on: .inLayout) {
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 100))
+            }
         }
         #expect(boxes(picture(scene)).first?.center == Point(x: 100, y: 100))
     }
@@ -837,8 +841,8 @@ struct CameraTests {
     @Test func aCameraGlidesFromOnePlaceToAnother() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             Camera(zoom: Scale(1), on: Track(Placement.place(of: "a")).linear(to: .place(of: "b"), over: .seconds(2))) {
-                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("a")
-                Box(size: Size(width: 10, height: 10)).at(Point(x: 300, y: 100)).named("b")
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 100)).named("a")
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 300, y: 100)).named("b")
             }
         }
         // Halfway, it's on the point between them: 200, 100 comes to the middle.
@@ -857,7 +861,7 @@ struct MaskTests {
     }
 
     @Test func aClippedElementShowsThroughABoxFillingItsFrame() {
-        let clipped = masked(Box(size: Size(width: 100, height: 50)).clipped())
+        let clipped = masked(Rectangle().size(Size(width: 100, height: 50)).clipped())
         guard case .box(let mask) = clipped?.mask.first, case .box(let box) = clipped?.items.first else {
             Issue.record("not a box through a box")
             return
@@ -867,8 +871,8 @@ struct MaskTests {
 
     @Test func aMasksElementsAreLaidOutInTheFramesMiddleAndMove() {
         let wipe = masked(
-            Box(size: Size(width: 200, height: 100))
-                .mask { Box(size: Size(width: 50, height: 100)).at(Track(Point(x: 25, y: 50))) })
+            Rectangle().size(Size(width: 200, height: 100))
+                .mask { Rectangle().size(Size(width: 50, height: 100)).at(Track(Point(x: 25, y: 50))) })
         guard case .box(let mask) = wipe?.mask.first else {
             Issue.record("no mask")
             return
@@ -878,7 +882,7 @@ struct MaskTests {
     }
 
     @Test func aMaskDoesntTakeTheOpacityOfWhatItsOver() {
-        let faded = masked(Box(size: Size(width: 100, height: 100)).clipped().opacity(0.5))
+        let faded = masked(Rectangle().size(Size(width: 100, height: 100)).clipped().opacity(0.5))
         guard case .box(let mask) = faded?.mask.first, case .box(let box) = faded?.items.first else {
             Issue.record("not a box through a box")
             return
@@ -996,7 +1000,7 @@ struct RevealTests {
 struct GradientTests {
     @Test func aGradientsStopsComeInOrderWithTheirColoursAtTheMoment() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Box(size: Size(width: 100, height: 100))
+            Rectangle().size(Size(width: 100, height: 100))
                 .fill(
                     .linearGradient(
                         stops: [
@@ -1043,8 +1047,8 @@ struct GradientTests {
 struct ElbowTests {
     func path(_ elbow: Line.Elbow, radius: Distance = .zero) -> Layer.Path? {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Box(size: Size(width: 100, height: 50)).at(Point(x: 100, y: 100)).named("from")
-            Box(size: Size(width: 100, height: 50)).at(Point(x: 600, y: 400)).named("to")
+            Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 100, y: 100)).named("from")
+            Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 600, y: 400)).named("to")
             Line(from: .place(of: "from", at: .trailing), to: .place(of: "to", at: .top), elbow: elbow).radius(radius)
         }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
@@ -1091,7 +1095,7 @@ struct RotationTests {
 
     @Test func aTurnedBoxKeepsItsPlaceAndTurnsAroundIt() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Box(size: Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).rotation(.degrees(90))
+            Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).rotation(.degrees(90))
         }
         #expect(boxes(scene).first?.rotation == .degrees(90))
         #expect(near(boxes(scene).first?.center, Point(x: 200, y: 100)))
@@ -1100,8 +1104,8 @@ struct RotationTests {
     @Test func whatALayeredStackHoldsTurnsWithIt() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             Stack(.layered) {
-                Box(size: Size(width: 100, height: 100))
-                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 50))
+                Rectangle().size(Size(width: 100, height: 100))
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 50))
             }
             .at(Point(x: 500, y: 250))
             .rotation(.degrees(90))
@@ -1113,7 +1117,8 @@ struct RotationTests {
 
     @Test func aLineToATurnedElementsSideFollowsTheTurn() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Box(size: Size(width: 100, height: 50)).at(Point(x: 500, y: 250)).rotation(.degrees(90)).named("turned")
+            Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 500, y: 250)).rotation(.degrees(90)).named(
+                "turned")
             Line(from: .point(x: 0, y: 0), to: .place(of: "turned", at: .trailing))
         }
         // Its trailing side, 50 right of its middle, turns to 50 below it.
@@ -1146,8 +1151,8 @@ struct LineTests {
 
     @Test func aLineRunsBetweenTheSidesOfTheElementsItJoins() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-            Box(size: Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).named("a")
-            Box(size: Size(width: 100, height: 50)).at(Point(x: 600, y: 100)).named("b")
+            Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 200, y: 100)).named("a")
+            Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 600, y: 100)).named("b")
             Line(from: .place(of: "a", at: .trailing), to: .place(of: "b", at: .leading))
         }
         #expect(lines(scene).map(ends) == [[Point(x: 250, y: 100), Point(x: 550, y: 100)]])
@@ -1176,7 +1181,7 @@ struct LineTests {
 
     @Test func aLineFollowsTheElementItJoins() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
-            Box(size: Size(width: 10, height: 10)).at(
+            Rectangle().size(Size(width: 10, height: 10)).at(
                 Track(Point(x: 100, y: 100)).linear(to: Point(x: 300, y: 100), over: .seconds(2))
             )
             .named("moving")
@@ -1219,7 +1224,9 @@ struct SceneGroupTests {
     func scene(_ length: Length, size: Size = Size(width: 1000, height: 500), at point: Point = Point(x: 100, y: 100))
         -> Scene
     {
-        Scene(size: size, length: length, background: .white) { Box(size: Size(width: 10, height: 10)).at(point) }
+        Scene(size: size, length: length, background: .white) {
+            Rectangle().size(Size(width: 10, height: 10)).at(point)
+        }
     }
 
     @Test func scenesFollowEachOtherOverlappingByTheirTransitions() {
@@ -1263,8 +1270,8 @@ struct SceneGroupTests {
     @Test func anElementBiggerThanItsSceneDoesntMoveTheScenesPoints() {
         let group = SceneGroup(size: Size(width: 1000, height: 500)) {
             Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
-                Box(size: Size(width: 3000, height: 3000))
-                Box(size: Size(width: 10, height: 10)).at(Point(x: 100, y: 100))
+                Rectangle().size(Size(width: 3000, height: 3000))
+                Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 100))
             }
         }
         #expect(boxes(group.scene, at: .milliseconds(500)).last?.center == Point(x: 100, y: 100))
@@ -1492,14 +1499,14 @@ struct SeedTests {
         }
         let size = Size(width: 100, height: 50)
         let with = boxes {
-            Box(size: size)
+            Rectangle().size(size)
             Audio(asset)
             Audio(asset).playbackRate(2).volume(0.5)
-            Box(size: size)
+            Rectangle().size(size)
         }
         let without = boxes {
-            Box(size: size)
-            Box(size: size)
+            Rectangle().size(size)
+            Rectangle().size(size)
         }
         #expect(with == without && with.count == 2)
         let alone = Scene(length: .seconds(1)) { Audio(asset) }
@@ -1579,7 +1586,7 @@ struct TextOnAPathTests {
         let scene = Self.scene {
             Text("abc").on(Self.across, from: Track(0.0).linear(to: 0.5, over: .seconds(1))).at(Point(x: 200, y: 100))
                 .named("words")
-            Box(size: Size(width: 4, height: 4)).at(.place(of: "words", character: 1))
+            Rectangle().size(Size(width: 4, height: 4)).at(.place(of: "words", character: 1))
         }
         let boxes = { (moment: Moment) in CompositionTests().boxes(scene, at: moment) }
         #expect(Self.close(boxes(.start)[0].center, Point(x: 15, y: 95)))
@@ -1592,7 +1599,7 @@ struct TextOnAPathTests {
         let scene = Self.scene {
             Text("abc").on(corner, from: Track(0.0).linear(to: 0.5, over: .seconds(1))).at(Point(x: 50, y: 50))
                 .named("words")
-            Box(size: Size(width: 4, height: 4)).at(.place(of: "words", character: 1))
+            Rectangle().size(Size(width: 4, height: 4)).at(.place(of: "words", character: 1))
         }
         let (box, text) = (
             CompositionTests().boxes(scene, at: .milliseconds(500))[0], Self.texts(scene, at: .milliseconds(500))[1]

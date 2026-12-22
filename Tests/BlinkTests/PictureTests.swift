@@ -28,7 +28,7 @@ struct PictureTests {
     /// the element, as it scales with it.
     @Test func aShadowTurnsWithItsElement() throws {
         let picture = Self.picture {
-            Box(size: Size(width: 40, height: 20)).fill(.white).shadow(color: .black, radius: 4, y: 10)
+            Rectangle().size(Size(width: 40, height: 20)).fill(.white).shadow(color: .black, radius: 4, y: 10)
                 .rotation(.degrees(90)).at(Point(x: 200, y: 150))
         }
         let filters = picture.everyItem.compactMap { item -> Picture.Filter? in
@@ -52,23 +52,24 @@ struct PictureTests {
     /// An opacity given again is one inside the other, as SwiftUI's is: the element, in a group, drawn a quarter
     /// opaque.
     @Test func anOpacityGivenAgainIsOneInsideTheOther() throws {
-        let node = try #require(Box(size: Size(width: 10, height: 10)).opacity(0.5).opacity(0.5)._nodes.first)
+        let node = try #require(Rectangle().size(Size(width: 10, height: 10)).opacity(0.5).opacity(0.5)._nodes.first)
         guard case .group = node.content else {
             Issue.record("not wrapped: \(node.content)")
             return
         }
-        let boxes = Self.boxes { Box(size: Size(width: 10, height: 10)).fill(.white).opacity(0.5).opacity(0.5) }
+        let boxes = Self.boxes { Rectangle().size(Size(width: 10, height: 10)).fill(.white).opacity(0.5).opacity(0.5) }
         #expect(boxes.map(\.opacity) == [0.25])
     }
 
     /// An element given padding, or an opacity after a filter, which wraps it, stays where it was placed.
     @Test func aWrappedElementStaysWhereItWasPlaced() {
         let padded = Self.boxes {
-            Box(size: Size(width: 40, height: 40)).fill(.white).at(Point(x: 300, y: 200)).padding(0)
+            Rectangle().size(Size(width: 40, height: 40)).fill(.white).at(Point(x: 300, y: 200)).padding(0)
         }
         #expect(padded.map(\.center) == [Point(x: 300, y: 200)])
         let faded = Self.boxes {
-            Box(size: Size(width: 40, height: 40)).fill(.white).at(Point(x: 300, y: 200)).blur(radius: 2).opacity(0.5)
+            Rectangle().size(Size(width: 40, height: 40)).fill(.white).at(Point(x: 300, y: 200)).blur(radius: 2)
+                .opacity(0.5)
         }
         #expect(faded.map(\.center) == [Point(x: 300, y: 200)])
     }
@@ -76,8 +77,10 @@ struct PictureTests {
     /// A filter works on the element's picture as it's drawn: given after a scale, it isn't scaled; given before, it
     /// is, with everything it's on.
     @Test func aFilterIsAsBigAsWhereItsGiven() {
-        let after = Self.filters { Box(size: Size(width: 20, height: 20)).fill(.white).scale(2).blur(radius: 5) }
-        let before = Self.filters { Box(size: Size(width: 20, height: 20)).fill(.white).blur(radius: 5).scale(2) }
+        let after = Self.filters { Rectangle().size(Size(width: 20, height: 20)).fill(.white).scale(2).blur(radius: 5) }
+        let before = Self.filters {
+            Rectangle().size(Size(width: 20, height: 20)).fill(.white).blur(radius: 5).scale(2)
+        }
         guard case .blur(let small) = after.first, case .blur(let large) = before.first else {
             Issue.record("no blur")
             return
@@ -89,7 +92,7 @@ struct PictureTests {
     /// turned.
     @Test func aShadowAfterATurnFallsStraightDown() throws {
         let filters = Self.filters {
-            Box(size: Size(width: 40, height: 20)).fill(.white).rotation(.degrees(90))
+            Rectangle().size(Size(width: 40, height: 20)).fill(.white).rotation(.degrees(90))
                 .shadow(color: .black, radius: 4, y: 10)
         }
         guard case .shadow(_, _, let offset) = try #require(filters.first) else {

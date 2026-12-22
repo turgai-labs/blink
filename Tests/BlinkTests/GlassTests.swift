@@ -24,7 +24,7 @@ struct GlassTests {
 
     @Test func glassIsDrawnAsBigAsItsLayerIs() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 40, height: 40)).glass(.clear).scale(2)
+            Rectangle().size(Size(width: 40, height: 40)).glass(.clear).scale(2)
         }
         guard case .glass(let glass) = FilterTests.filtered(Self.items(scene)).first?.filter else {
             Issue.record("no glass")
@@ -53,7 +53,7 @@ struct GlassTests {
 
     @Test func aGlassEffectInARectangleIsRoundedAsGiven() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 100, height: 60)).fill(.white).glassEffect(.clear, in: .rect(cornerRadius: 12))
+            Rectangle().size(Size(width: 100, height: 60)).fill(.white).glassEffect(.clear, in: .rect(cornerRadius: 12))
         }
         let pane = FilterTests.filtered(Self.items(scene)).first?.items.compactMap {
             if case .box(let box) = $0 { box } else { nil }
@@ -63,14 +63,14 @@ struct GlassTests {
 
     @Test func glassSeesWhatsDrawnBeforeItAndNothingAfter() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Box(size: Size(width: 10, height: 10)).named("first")
+            Rectangle().size(Size(width: 10, height: 10)).named("first")
             Stack(.layered) {
-                Box(size: Size(width: 20, height: 20)).named("second")
-                Box(size: Size(width: 30, height: 30)).glass(.clear).named("glass")
-                Box(size: Size(width: 40, height: 40)).named("after")
+                Rectangle().size(Size(width: 20, height: 20)).named("second")
+                Rectangle().size(Size(width: 30, height: 30)).glass(.clear).named("glass")
+                Rectangle().size(Size(width: 40, height: 40)).named("after")
             }
-            .mask { Box(size: Size(width: 100, height: 100)) }
-            Box(size: Size(width: 50, height: 50)).named("last")
+            .mask { Rectangle().size(Size(width: 100, height: 100)) }
+            Rectangle().size(Size(width: 50, height: 50)).named("last")
         }
         let items = Self.items(scene)
         let glass = Picture.everyItem(of: items).first { if case .filtered = $0 { true } else { false } }!
@@ -98,8 +98,8 @@ struct GlassTests {
         @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a GPU"))
         func glassOverBlackIsAsBrightAsApplesIs() async throws {
             let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1), background: .black) {
-                Box(size: Size(width: 120, height: 120)).radius(60).glass(.clear).at(Point(x: 100, y: 100))
-                Box(size: Size(width: 120, height: 120)).radius(60).glass(.regular).at(Point(x: 300, y: 100))
+                Circle().size(Size(width: 120, height: 120)).glass(.clear).at(Point(x: 100, y: 100))
+                Circle().size(Size(width: 120, height: 120)).glass(.regular).at(Point(x: 300, y: 100))
             }
             let folder = FileManager.default.temporaryDirectory.appending(path: "blink-glass-\(UUID())")
             defer { try? FileManager.default.removeItem(at: folder) }

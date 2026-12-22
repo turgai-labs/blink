@@ -24,7 +24,7 @@ public struct Showcase {
             Stack(.horizontal, spacing: 40) {
                 Cell(title: "Gradients") {
                     Stack(.layered) {
-                        Box(size: Size(width: 180, height: 180)).radius(32)
+                        RoundedRectangle(cornerRadius: 32).size(Size(width: 180, height: 180))
                             .fill(.linearGradient([Self.blue, Self.light], from: .topLeading, to: .bottomTrailing))
                         Text("turn").color(Self.ink)
                     }
@@ -47,19 +47,19 @@ public struct Showcase {
                 Cell(title: "Images") {
                     Image(horizon).size(Size(width: 300, height: 300), contentMode: .fill)
                         .mask {
-                            Box().radius(
-                                Track<Distance>(24).hold(for: .seconds(1)).slowInOut(to: 150, over: .milliseconds(1500))
-                            )
+                            RoundedRectangle(
+                                cornerRadius: Track<Distance>(24).hold(for: .seconds(1)).slowInOut(
+                                    to: 150, over: .milliseconds(1500)))
                         }
                 }
                 Cell(title: "Masks") {
                     Stack(.layered) {
-                        Box(size: Size(width: 300, height: 220)).radius(24)
+                        RoundedRectangle(cornerRadius: 24).size(Size(width: 300, height: 220))
                             .fill(.linearGradient([Self.blue, Self.yellow], from: .leading, to: .trailing))
                         Text("Wipe").font(.custom(typeface, size: 72).weight(.bold)).color(Self.ink)
                     }
                     .mask {
-                        Box()
+                        Rectangle()
                             .size(
                                 Track(Size(width: 0, height: 220)).hold(for: .milliseconds(500)).slowInOut(
                                     to: Size(width: 300, height: 220), over: .milliseconds(1500))
@@ -83,7 +83,7 @@ public struct Showcase {
         var body: some Element {
             Stack(.vertical(alignment: .center), spacing: 24) {
                 Stack(.layered) {
-                    Box(size: Size(width: 360, height: 360)).radius(28).fill(Showcase.surface)
+                    RoundedRectangle(cornerRadius: 28).size(Size(width: 360, height: 360)).fill(Showcase.surface)
                     content
                 }
                 Text(title).color(Showcase.ink)

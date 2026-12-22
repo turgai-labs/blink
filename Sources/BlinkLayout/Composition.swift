@@ -199,7 +199,6 @@ public struct Layer {
     }
 
     public enum Content {
-        case box(Box)
         case text(Text)
         case line(Line)
         case shape(Shape)
@@ -216,7 +215,7 @@ public struct Layer {
         switch content {
         case .group(let layers): layers
         case .masked(let layers, let mask): layers + mask
-        case .box, .text, .line, .shape, .image, .video: []
+        case .text, .line, .shape, .image, .video: []
         }
     }
 
@@ -226,6 +225,9 @@ public struct Layer {
         public let paint: Blink.Paint
 
         public typealias Outline = Blink.Outline
+
+        init(_ drawn: Drawn) { (outline, paint) = (drawn.outline, drawn.paint) }
+        init(outline: Animated<Outline>, paint: Blink.Paint) { (self.outline, self.paint) = (outline, paint) }
     }
 
     /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
@@ -246,13 +248,6 @@ public struct Layer {
         public let size: Size
 
         init(_ video: Blink.Video) { (self.video, origin, size) = (video, video.drawn.origin, video.drawn.size) }
-    }
-
-    /// A rounded rectangle filling the frame.
-    public struct Box {
-        /// Drawn never past half the shorter side.
-        public let radius: Animated<Distance>
-        public let paint: Blink.Paint
     }
 
     /// Text in its frame, which is as big as its lines: each line where layout put it.
@@ -404,10 +399,6 @@ public struct Layer {
             return Opacity(clamping: fraction * Double(count) - Double(place))
         }
     }
-}
-
-extension Layer.Box {
-    init(_ box: Blink.Box) { (radius, paint) = (box.radius, box.paint) }
 }
 
 extension Size {
@@ -770,7 +761,6 @@ public struct Picture {
                 anchor: layer.anchor.value(own: moment, scene: scene, inputs),
                 scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
             let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
-            let center = inner.point(Point(x: size.width.points / 2, y: size.height.points / 2))
             // A gradient's ends are points of the frame, wherever that is in the scene.
             func placed(_ gradient: LinearGradient) -> Gradient {
                 func end(_ anchor: Anchor) -> Point {
@@ -781,22 +771,6 @@ public struct Picture {
                     start: end(gradient.start), end: end(gradient.end))
             }
             switch layer.content {
-            case .box(let box):
-                let shorter = min(size.width.points, size.height.points)
-                let paint: Paint =
-                    switch box.paint {
-                    case .fill(let color): .fill(value(color))
-                    case .gradient(let gradient):
-                        .gradient(placed(gradient))
-                    case .stroke(let stroke): .stroke(value(stroke.color), width: value(stroke.width).scaled(scale))
-                    }
-                return [
-                    .box(
-                        Box(
-                            identity: layer.identity, center: center, size: size.scaled(scale), rotation: rotation,
-                            radius: Distance(clamping: min(value(box.radius).points, shorter / 2)).scaled(scale),
-                            paint: paint, opacity: opacity))
-                ]
             case .text(let text):
                 // Each piece on its own, known by its place among the text's pieces.
                 let color = value(text.color)

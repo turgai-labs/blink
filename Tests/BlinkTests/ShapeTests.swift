@@ -48,6 +48,35 @@ struct ShapeTests {
         #expect(pane.size.width == pane.size.height && pane.radius.points == pane.size.width.points / 2)
     }
 
+    /// One rule for every shape, painted or not: a size of its own, moving or still, a place behind something, and a
+    /// stroke that's drawn on.
+    @Test func everyShapeTakesTheSameModifiers() {
+        let growing = Track(Size(width: 20, height: 20)).linear(to: Size(width: 60, height: 60), over: .seconds(2))
+        func widths(_ element: some Element) -> [Double?] {
+            let scene = Self.scene { element }
+            return [Self.box(scene), Self.box(scene, at: .seconds(1))].map { $0?.size.width.points }
+        }
+        #expect(widths(Rectangle().size(growing)) == [20, 40])
+        #expect(widths(Circle().size(growing)) == [20, 40])
+        #expect(widths(Circle().fill(.white).size(growing)) == [20, 40])
+        #expect(widths(Capsule().stroke(.white).size(growing)) == [20, 40])
+
+        #expect(Self.box(Self.scene { Text("ab").padding(5).background(Circle().fill(.white)) })?.radius == 15)
+        guard case .path(let star) = Self.drawn(Self.scene { Text("ab").padding(5).background(Self.star) }) else {
+            Issue.record("no star behind")
+            return
+        }
+        // As big as the frame it's behind, 30 by 30, not as its view box.
+        #expect(star.path.length < 30 * 5)
+
+        for stroked in [Rectangle().stroke(.white).trim(to: 0.5), Circle().stroke(.white).trim(to: 0.5)] {
+            guard case .path = Self.drawn(Self.scene { stroked.size(Size(width: 40, height: 40)) }) else {
+                Issue.record("all of it is drawn")
+                return
+            }
+        }
+    }
+
     /// A corner radius that moves is a track of outlines: time is in the track, not in the outline.
     @Test func aMovingRadiusIsATrackOfOutlines() {
         let shape = RoundedRectangle(

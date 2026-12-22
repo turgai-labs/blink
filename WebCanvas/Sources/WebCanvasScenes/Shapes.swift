@@ -39,7 +39,7 @@ public struct Shapes {
             }
             .animation(.slowInOut, over: .seconds(1))
             Run(from: change) {
-                Box(size: Size(width: 420, height: 200)).radius(32).fill(Self.down)
+                RoundedRectangle(cornerRadius: 32).size(Size(width: 420, height: 200)).fill(Self.down)
                     .matchedGeometryEffect(id: "card", in: hero).rotation(.degrees(-6))
                     .at(Placement.scene(x: 900, y: 530))
             }

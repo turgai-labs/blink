@@ -38,7 +38,7 @@ public struct Path: Shape {
         (self.start, self.segments, self.viewBox) = (start, segments, viewBox)
     }
 
-    public var _size: ShapeSize { given.map { .fixed($0) } ?? .ideal(viewBox) }
+    public var _size: ShapeSize { given.map { .extent(.constant(Extent($0))) } ?? .ideal(viewBox) }
 
     /// Drawn at a size of its own, its view box fitted inside it, whatever frame it's in.
     public func size(_ size: Size) -> Path {
