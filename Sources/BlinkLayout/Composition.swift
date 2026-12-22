@@ -666,9 +666,13 @@ public struct Picture {
     public struct Text: Hashable {
         public let identity: Identity
         public let string: String
+        /// Its font at the text's own size, as it was declared and measured: an output sets the text at this size
+        /// and draws it `scale` times as big, so a scaled element's text is spaced as it is unscaled.
         public let font: Font
+        /// How much bigger it's drawn than its font's own size: every scale it's held in.
+        public let scale: Double
         public let color: Color
-        /// The middle of the line, which is as big as `size`.
+        /// The middle of the line, which is as big as `size`: in the scene, the scale included.
         public let center: Point
         public let size: Size
         /// How far down it its baseline is, from its top: where the engine that measured it sets its letters.
@@ -723,15 +727,19 @@ public struct Picture {
                 held.filters.removeLast()
                 // Already at its own moment.
                 held.windows = []
-                // As big as the layer is drawn, as its radius and what's in it are.
+                // As big as the layer is drawn, as its radius and what's in it are; a shadow's offset turned with it too,
+                // as SwiftUI's shadow, which belongs to its view, turns with it.
                 let scale = space.scale * value(layer.scale)
+                let turn = Angle.radians(space.rotation.radians + value(layer.rotation).radians)
                 let resolved: Filter =
                     switch filter {
                     case .blur(let radius): .blur(radius: value(radius).scaled(scale))
                     case .shadow(let color, let radius, let offset):
                         .shadow(
                             color: value(color), radius: value(radius).scaled(scale),
-                            offset: Point(x: offset.x * scale.factor, y: offset.y * scale.factor))
+                            offset: Point(
+                                x: (turn.cosine * offset.x - turn.sine * offset.y) * scale.factor,
+                                y: (turn.sine * offset.x + turn.cosine * offset.y) * scale.factor))
                     case .glass(let glass):
                         .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
                     }
@@ -773,7 +781,7 @@ public struct Picture {
                 ]
             case .text(let text):
                 // Each piece on its own, known by its place among the text's pieces.
-                let (font, color) = (text.font.scaled(scale), value(text.color))
+                let color = value(text.color)
                 let (pieces, count) = (text.pieces, text.revealedPieces)
                 let shown = text.reveal.map { value($0.fraction) }
                 let start = text.path.map { value($0.start) } ?? 0
@@ -782,8 +790,8 @@ public struct Picture {
                     return .text(
                         Text(
                             identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
-                            font: font,
-                            color: color, center: inner.point(placed.center), size: piece.size.scaled(scale),
+                            font: text.font, scale: scale.factor, color: color, center: inner.point(placed.center),
+                            size: piece.size.scaled(scale),
                             baseline: piece.baseline.scaled(scale),
                             rotation: .radians(rotation.radians + placed.rotation.radians),
                             opacity: shown.map {

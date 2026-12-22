@@ -296,12 +296,26 @@ public final class CanvasRenderer {
             case .system: "system-ui"
             case .typeface(let typeface): typeface.name
             }
+        // Set at its font's own size, as layout measured it, then drawn as big as its scale: a scaled element's text
+        // is spaced as it is unscaled.
+        try context.scale(text.scale, text.scale)
+        let (width, height, baseline) = (
+            text.size.width.points / text.scale, text.size.height.points / text.scale,
+            text.baseline.points / text.scale
+        )
         try context.setFont("\(Int(text.font.weight.value)) \(Self.number(text.font.size.points))px \(family)")
         try context.setTextAlign("left")
         try context.setTextBaseline("alphabetic")
         try context.setFillStyle(Self.css(text.color))
-        try context.fillText(
-            text.string, -text.size.width.points / 2, -text.size.height.points / 2 + text.baseline.points)
+        // As wide as layout measured it: a browser spaces a font a little apart from the engine layout measures with,
+        // so the room between its characters is evened out to end where layout's line ends.
+        try context.setLetterSpacing("0px")
+        let count = text.string.count
+        if count > 1 {
+            let natural = try context.measureText(text.string).width
+            try context.setLetterSpacing("\(Self.number((width - natural) / Double(count - 1)))px")
+        }
+        try context.fillText(text.string, -width / 2, -height / 2 + baseline)
     }
 
     private func draw(_ image: Picture.Image, on context: CanvasContext) throws(JSException) {

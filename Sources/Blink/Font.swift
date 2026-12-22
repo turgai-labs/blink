@@ -51,7 +51,6 @@ public struct Font: Hashable {
     /// The same font at another weight, as SwiftUI's `Font.weight(_:)`.
     public func weight(_ weight: Weight) -> Font { Font(face: face, size: size, weight: weight) }
 
-    public func scaled(_ scale: Scale) -> Font { Font(face: face, size: size.scaled(scale), weight: weight) }
 }
 
 /// A font of our own, under a name we give it, and where its file is: the file's bytes, which every output can draw

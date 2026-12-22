@@ -62,6 +62,15 @@ public import JavaScriptKit
     @JSSetter public func setFont(_ value: String) throws(JSException)
     @JSSetter public func setTextAlign(_ value: String) throws(JSException)
     @JSSetter public func setTextBaseline(_ value: String) throws(JSException)
+    @JSFunction public func scale(_ x: Double, _ y: Double) throws(JSException)
+    @JSFunction func measureText(_ text: String) throws(JSException) -> TextMetrics
+    /// Room added after each character, as CSS writes a length: `1.5px`.
+    @JSSetter func setLetterSpacing(_ value: String) throws(JSException)
+}
+
+/// How wide a browser sets a line of text, at the context's font.
+@JSClass struct TextMetrics {
+    @JSGetter var width: Double
 }
 
 /// Colours along a line, to fill with.

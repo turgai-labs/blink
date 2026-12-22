@@ -182,9 +182,13 @@
             var writing = context
             writing.opacity = text.opacity.value
             writing.concatenate(turning(around: text.center, by: text.rotation))
+            // Set at its font's own size, as measured, then drawn as big as its scale: a scaled element's text is
+            // spaced as it is unscaled.
+            writing.translateBy(x: text.center.x, y: text.center.y)
+            writing.scaleBy(x: text.scale, y: text.scale)
             writing.draw(
                 SwiftUI.Text(text.string).font(SwiftUI.Font(text.font.coreText)).foregroundStyle(swiftUI(text.color)),
-                at: CGPoint(x: text.center.x, y: text.center.y), anchor: .center)
+                at: .zero, anchor: .center)
         }
 
         /// A line: its path trimmed as SwiftUI trims, and its arrowheads.

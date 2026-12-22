@@ -343,9 +343,14 @@ extension SVGRenderer {
                             }, timing: timing
                         ).map { Format.number($0.value) })
                 }
+                // As wide as layout measured it: a browser spaces a font a little apart from the engine layout measures
+                // with, so the room between its characters is evened out to end where layout's line ends.
+                let length =
+                    piece.string.count > 1
+                    ? " textLength=\"\(Format.number(piece.size.width.points))\" lengthAdjust=\"spacing\"" : ""
                 return element(
                     "tspan",
-                    [.plain("x=\"\(Format.number(left))\" y=\"\(Format.number(baseline))\"")]
+                    [.plain("x=\"\(Format.number(left))\" y=\"\(Format.number(baseline))\"\(length)")]
                         + (shown.map { [$0] } ?? []), holding: Format.escaped(piece.string))
             }
             return element("text", look, holding: spans.joined())

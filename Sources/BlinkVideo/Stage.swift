@@ -408,8 +408,8 @@
                 layer = CAShapeLayer()
                 parent.addSublayer(layer)
             }
-            if previous?.string != text.string || previous?.font != text.font {
-                layer.path = Self.outlines(of: text.string, in: text.font.coreText)
+            if previous?.string != text.string || previous?.font != text.font || previous?.scale != text.scale {
+                layer.path = Self.outlines(of: text.string, in: text.font.coreText, scale: text.scale)
             }
             layer.fillColor = Self.cgColor(text.color)
             layer.bounds = CGRect(x: 0, y: 0, width: text.size.width.points, height: text.size.height.points)
@@ -503,9 +503,10 @@
         }
 
         /// A line of text as the outlines of its glyphs, where Core Text sets them: the glyphs, kerning and ligatures
-        /// layout measured, from the line's top left, its baseline the font's ascent down. Outlines stay sharp at any
-        /// size, where a text layer's bitmap can't grow past what Core Animation can make.
-        private static func outlines(of string: String, in font: CTFont) -> CGPath {
+        /// layout measured, at the font's own size, then drawn `scale` times as big, as a scaled element's text is
+        /// spaced as it is unscaled; from the line's top left, its baseline the font's ascent down. Outlines stay sharp
+        /// at any size, where a text layer's bitmap can't grow past what Core Animation can make.
+        private static func outlines(of string: String, in font: CTFont, scale: Double) -> CGPath {
             let line = CTLineCreateWithAttributedString(
                 CFAttributedStringCreate(nil, string as CFString, [kCTFontAttributeName: font] as CFDictionary))
             let path = CGMutablePath()
@@ -520,8 +521,9 @@
                 let runFont = attributes[kCTFontAttributeName] as! CTFont
                 for (glyph, position) in zip(glyphs, positions) {
                     // Glyphs are drawn upwards from their baseline; the stage counts down from the top.
-                    var place = CGAffineTransform(translationX: position.x, y: baseline - position.y).scaledBy(
-                        x: 1, y: -1)
+                    var place = CGAffineTransform(scaleX: scale, y: scale).translatedBy(
+                        x: position.x, y: baseline - position.y
+                    ).scaledBy(x: 1, y: -1)
                     if let outline = CTFontCreatePathForGlyph(runFont, glyph, &place) { path.addPath(outline) }
                 }
             }

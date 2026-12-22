@@ -31,7 +31,7 @@ extension GlassMap {
         /// An item, where it is in the area.
         indirect enum Part: Hashable {
             case box(Spot, Size, Angle, Distance, Picture.Paint, Opacity)
-            case text(String, Font, Color, Spot, Size, Angle, Opacity)
+            case text(String, Font, Double, Color, Spot, Size, Angle, Opacity)
             case line([Spot], Double, Double, Distance, Color, Opacity)
             case path([Spot], Picture.PaintedPath.Paint, Opacity)
             case image(ImageAsset, Spot, Size, Angle, Opacity)
@@ -58,7 +58,8 @@ extension GlassMap {
                         Spot(box.center, from: origin), box.size, box.rotation, box.radius, box.paint, box.opacity)
                 case .text(let text):
                     self = .text(
-                        text.string, text.font, text.color, Spot(text.center, from: origin), text.size, text.rotation,
+                        text.string, text.font, text.scale, text.color, Spot(text.center, from: origin), text.size,
+                        text.rotation,
                         text.opacity)
                 case .line(let line):
                     self = .line(
