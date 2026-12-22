@@ -39,13 +39,15 @@ import WebCanvasScenes
                     ? Composition(Glassy(typeface: font, horizon: picture).scene, measure: .replaying(Measured.glassy))
                     : Composition(
                         Showcase(typeface: font, horizon: picture).scene, measure: .replaying(Measured.showcase))
-        } else if scene == "pictures" {
+        } else if scene == "pictures" || scene == "lines" {
             let picture =
                 horizonBytes.isEmpty
                 ? URL(string: horizonURL).flatMap { Measured.horizon(at: $0) }
                 : ImageAsset(name: "horizon", bytes: horizonBytes)
             guard let picture else { preconditionFailure("the picture couldn't be read") }
-            composition = Composition(Pictures(horizon: picture).scene, measure: .replaying([]))
+            composition = Composition(
+                scene == "lines" ? Lines(horizon: picture).scene : Pictures(horizon: picture).scene,
+                measure: .replaying([]))
         } else if scene == "shapes" {
             composition = Composition(Shapes().scene, measure: .replaying([]))
         } else {

@@ -105,12 +105,10 @@ extension Layer {
             }
             return coats.isEmpty ? nil : coats.count == 1 ? coats[0] : .union(coats)
         case .line(let line):
-            guard opaque(line.color) else { return nil }
+            if let color = line.coat.paint.color, !opaque(color) { return nil }
             let drawing = line.drawing(at: own, scene: scene, inputs)
-            let heads = drawing.arrowheads.filter { $0.count > 2 }.map { head in
-                Outline.path(Path(start: head[0], segments: head.dropFirst().map { .line(to: $0) } + [.close]))
-            }
-            return .union([.stroke(drawing.path, width: line.width.value(at: own, inputs).points)] + heads)
+            let width = line.coat.stroke?.width.value(at: own, inputs).points ?? 0
+            return .union([.stroke(drawing.path, width: width)] + (drawing.heads.map { [.path($0)] } ?? []))
         case .group(let layers):
             let held = layers.compactMap { $0.placedOutline(holder: own, scene: scene, inputs, glyphs: glyphs) }
             return held.isEmpty ? nil : .union(held)

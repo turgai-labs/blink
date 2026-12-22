@@ -16,6 +16,11 @@ public struct Drawn {
         public let stroke: Stroke?
 
         package init(_ paint: Paint, stroke: Stroke? = nil) { (self.paint, self.stroke) = (paint, stroke) }
+
+        /// The same with only part of its edge showing; an inside as it is.
+        func trimmed(from start: Animated<Double>, to end: Animated<Double>) -> Coat {
+            Coat(paint, stroke: stroke.map { Stroke(width: $0.width, cap: $0.cap, trim: (start, end)) })
+        }
     }
 
     /// An outline's edge, joined round: how wide it's drawn, its ends, and the fractions of it that show.
@@ -185,10 +190,7 @@ public struct Stroked: Drawable {
     /// `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.
     public func trim(from start: Animated<Double> = 0, to end: Animated<Double> = 1) -> Stroked {
         let last = _drawn.coats.count - 1
-        let coats = _drawn.coats.enumerated().map { index, coat in
-            guard index == last, let stroke = coat.stroke else { return coat }
-            return .init(coat.paint, stroke: .init(width: stroke.width, cap: stroke.cap, trim: (start, end)))
-        }
+        let coats = _drawn.coats.enumerated().map { $0 == last ? $1.trimmed(from: start, to: end) : $1 }
         return Stroked(_drawn: Drawn(outline: _drawn.outline, coats: coats, size: _drawn.size), _sound: _sound)
     }
     public func trim(from start: Track<Double>, to end: Track<Double>) -> Stroked {

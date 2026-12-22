@@ -85,7 +85,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   somewhere else along a track.
 - **Lines.** `Line(from:to:)`, bent `through:` a point, turning once at an `elbow:`, or through `points:`, each a placement, so a line runs from
   one element to another (`.place(of: "agent", at: .trailing)`) and follows them as they move. `.stroke`, `.inset`,
-  `.radius`, `.trim(from:to:)` to draw it on, as After Effects' Trim Paths and SwiftUI's `trim`, and `.arrow(at:)`.
+  `.radius`, `.trim(from:to:)` to draw it on, as After Effects' Trim Paths and SwiftUI's `trim`, and `.arrow(at:)`. It's
+  stroked with any paint a shape is, which goes across all of the line as it's drawn, its width included.
 - **Values.** A property is a constant, a `Track`, an input given with each frame, from a simulation or from events as
   they happen, or made from others: `map`, `combine`, `delayed(by:)`, `switching(at:to:)` and `blending(to:by:)` make
   values of values, and a function of time is one too (sampled where Swift can't run).
@@ -98,8 +99,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Shapes that change.** An outline is a value, as a colour is, so it moves as any other: `Morph(from: star, to: .circle,
   progress: track)` is a shape on its way from one to the other, filled or stroked. Rectangles, capsules and circles
   blend into each other in exact numbers; any other two by their points, corners kept.
-- **One paint for every outline.** Boxes, shapes and paths are all filled with a colour or a gradient, or stroked:
-  `Circle().fill(.linearGradient([.blue, .pink], from: .top, to: .bottom))`. A gradient goes across the frame.
+- **One paint for every outline.** Every shape is filled and stroked with a colour, a gradient, an image or a video, and a line stroked:
+  `Circle().fill(.linearGradient([.blue, .pink], from: .top, to: .bottom))`. A gradient goes across the frame, and a
+  picture covers it unless it's `.fit`.
 - **Matched geometry.** Elements given the same `.matchedGeometryEffect(id:in:)` take each other's frames as one run
   gives way to another: the one coming in starts in the frame of the one before and ends in its own, wherever layout put
   them. A box or any shape fills the frame, its outline becoming the other's: a circle becomes a card. Text, as big as

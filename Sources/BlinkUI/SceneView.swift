@@ -108,7 +108,6 @@
                 switch item {
                 case .box(let box): draw(box, picture: shown(by: item, frames: frames), in: context)
                 case .text(let text): draw(text, in: context)
-                case .line(let line): draw(line, in: context)
                 case .path(let painted): draw(painted, picture: shown(by: item, frames: frames), in: context)
                 case .masked(let masked):
                     var through = context
@@ -153,7 +152,7 @@
             paint(path, with: box.paint, picture: picture, stroke: box.stroke, in: shape)
         }
 
-        /// A path painted inside, or along its edge, trimmed as SwiftUI trims.
+        /// A path painted inside, or along its edge.
         private static func paint(
             _ path: SwiftUI.Path, with paint: BlinkLayout.Picture.Paint, picture: CGImage?,
             stroke: BlinkLayout.Picture.Stroke?, in context: GraphicsContext
@@ -166,17 +165,14 @@
                 // Shown through what's painted: the inside, or the edge as an outline of its own.
                 guard stroke?.shows ?? true else { return }
                 var through = context
-                through.clip(to: stroke.map { trimmed(path, $0).strokedPath(style($0)) } ?? path)
+                through.clip(to: stroke.map { path.strokedPath(style($0)) } ?? path)
                 return draw(image, picture, in: through)
             }
             guard let stroke else { return context.fill(path, with: shading) }
             guard stroke.shows else { return }
-            context.stroke(trimmed(path, stroke), with: shading, style: style(stroke))
+            context.stroke(path, with: shading, style: style(stroke))
         }
 
-        private static func trimmed(_ path: SwiftUI.Path, _ stroke: BlinkLayout.Picture.Stroke) -> SwiftUI.Path {
-            stroke.from == 0 && stroke.to == 1 ? path : path.trimmedPath(from: stroke.from, to: stroke.to)
-        }
         private static func style(_ stroke: BlinkLayout.Picture.Stroke) -> StrokeStyle {
             StrokeStyle(lineWidth: stroke.width.points, lineCap: lineCap(stroke.cap), lineJoin: .round)
         }
@@ -204,31 +200,13 @@
                 at: .zero, anchor: .center)
         }
 
-        /// A line: its path trimmed as SwiftUI trims, and its arrowheads.
-        private static func draw(_ line: BlinkLayout.Picture.Line, in context: GraphicsContext) {
-            let drawing = line.drawing
-            let path = swiftUIPath(drawing.path)
-            let cap = lineCap(line.cap)
-            var stroke = context
-            stroke.opacity = line.opacity.value
-            stroke.stroke(
-                path.trimmedPath(from: drawing.from, to: drawing.to), with: .color(swiftUI(line.color)),
-                style: StrokeStyle(lineWidth: line.width.points, lineCap: cap, lineJoin: .round))
-            var heads = SwiftUI.Path()
-            for head in drawing.arrowheads {
-                heads.addLines(head.map { CGPoint(x: $0.x, y: $0.y) })
-                heads.closeSubpath()
-            }
-            stroke.fill(heads, with: .color(swiftUI(line.color)))
-        }
-
         /// A shape that's no rounded rectangle.
         private static func draw(
             _ shape: BlinkLayout.Picture.PaintedPath, picture: CGImage?, in context: GraphicsContext
         ) {
             var drawing = context
             drawing.opacity = shape.opacity.value
-            paint(swiftUIPath(shape.path), with: shape.paint, picture: picture, stroke: shape.stroke, in: drawing)
+            paint(swiftUIPath(shape.shown), with: shape.paint, picture: picture, stroke: shape.stroke, in: drawing)
         }
 
         /// A picture, turned around its middle.

@@ -32,7 +32,6 @@ extension GlassMap {
         indirect enum Part: Hashable {
             case box(Spot, Size, Angle, Distance, Picture.Paint, Picture.Stroke?, Opacity)
             case text(String, Font, Double, Color, Spot, Size, Angle, Opacity)
-            case line([Spot], Double, Double, Distance, Color, Opacity)
             case path([Spot], Picture.Paint, Picture.Stroke?, Opacity)
             case masked([Part], mask: [Part])
             case filtered(Picture.Filter, [Part])
@@ -72,10 +71,6 @@ extension GlassMap {
                         text.string, text.font, text.scale, text.color, Spot(text.center, from: origin), text.size,
                         text.rotation,
                         text.opacity)
-                case .line(let line):
-                    self = .line(
-                        spots(line.drawing.path), line.drawing.from, line.drawing.to, line.width, line.color,
-                        line.opacity)
                 case .path(let painted):
                     self = .path(spots(painted.path), inArea(painted.paint), painted.stroke, painted.opacity)
                 case .masked(let masked):

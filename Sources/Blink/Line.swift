@@ -37,13 +37,10 @@ public struct Line: Element {
     }
 
     public let shape: Shape
-    public private(set) var color: Animated<Color> = .constant(.white)
-    public private(set) var width: Animated<Distance> = 2
-    public private(set) var cap: Cap = .round
+    /// What it's painted with, how wide, its ends, and the fractions of it that show, from 0 at its start to 1 at its end.
+    public private(set) var coat = Drawn.Coat(.color(.constant(.white)), stroke: .init(width: 2, cap: .round))
     /// How far short of each end it stops.
     public private(set) var insets: (start: Distance, end: Distance) = (.zero, .zero)
-    /// The fractions of it that show, from 0 at its start to 1 at its end.
-    public private(set) var trim: (from: Animated<Double>, to: Animated<Double>) = (0, 1)
     /// Its arrowheads, and how big they are; none when it has none.
     public private(set) var arrows: (ends: Ends, size: Animated<Distance>)?
     /// How round its corners are.
@@ -66,13 +63,26 @@ public struct Line: Element {
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.line(self))] }
 
+    /// Painted with a colour, as wide as given.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 2, cap: Cap = .round)
         -> Line
-    {
-        changed { ($0.color, $0.width, $0.cap) = (color.animated, width, cap) }
-    }
+    { stroked(.color(color.animated), width, cap) }
     public func stroke(_ color: Color, width: Animated<Distance> = 2, cap: Cap = .round) -> Line {
-        stroke(Animated.constant(color), width: width, cap: cap)
+        stroked(.color(.constant(color)), width, cap)
+    }
+    /// Painted with a gradient, whose ends are points of the smallest rectangle around all of the line as it's drawn, its
+    /// width included, however much of it shows.
+    public func stroke(_ gradient: LinearGradient, width: Animated<Distance> = 2, cap: Cap = .round) -> Line {
+        stroked(.gradient(gradient), width, cap)
+    }
+    /// Painted with a picture, which covers that rectangle, or is fitted into it.
+    public func stroke(
+        _ picture: some PictureAsset, contentMode: ContentMode = .fill, width: Animated<Distance> = 2,
+        cap: Cap = .round
+    ) -> Line { stroked(.picture(picture, contentMode), width, cap) }
+
+    private func stroked(_ paint: Paint, _ width: Animated<Distance>, _ cap: Cap) -> Line {
+        changed { $0.coat = .init(paint, stroke: .init(width: width, cap: cap, trim: $0.coat.stroke?.trim ?? (0, 1))) }
     }
     /// Stops short of its ends: a gap from what it joins.
     public func inset(start: Distance = .zero, end: Distance = .zero) -> Line { changed { $0.insets = (start, end) } }
@@ -80,7 +90,7 @@ public struct Line: Element {
     /// Shows only part of it, as SwiftUI's `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.
     /// Fractions outside 0...1 are taken as their nearest end.
     public func trim(from start: Animated<Double> = 0, to end: Animated<Double> = 1) -> Line {
-        changed { $0.trim = (start, end) }
+        changed { $0.coat = $0.coat.trimmed(from: start, to: end) }
     }
     public func trim(from start: Track<Double>, to end: Track<Double>) -> Line {
         trim(from: .track(start), to: .track(end))

@@ -43,7 +43,7 @@ extension SVGRenderer {
                 for item in items {
                     switch item {
                     case .masked, .filtered: continue
-                    case .box, .text, .line, .path:
+                    case .box, .text, .path:
                         guard let rect = Picture.bounds(of: [item]) else { continue }
                         bounds[item.identity] = bounds[item.identity].map { $0.union(rect) } ?? rect
                     }
@@ -85,7 +85,7 @@ extension SVGRenderer {
 }
 
 extension Rect {
-    fileprivate func union(_ other: Rect) -> Rect {
+    func union(_ other: Rect) -> Rect {
         let (left, top) = (min(origin.x, other.origin.x), min(origin.y, other.origin.y))
         let right = max(origin.x + size.width.points, other.origin.x + other.size.width.points)
         let bottom = max(origin.y + size.height.points, other.origin.y + other.size.height.points)

@@ -220,7 +220,7 @@ extension SVGRenderer {
         private func content(_ layer: Layer, timing: Timing) -> String {
             switch layer.content {
             case .text(let text): return self.text(text, timing: timing)
-            case .line(let line): return self.line(line, timing: timing)
+            case .line(let line): return self.line(line, identity: layer.identity, timing: timing)
             case .shape(let shape):
                 return shape.coats.enumerated().map { index, coat in
                     self.shape(
@@ -244,15 +244,36 @@ extension SVGRenderer {
             }
         }
 
+        /// Where a paint is over the scene, in its layer's space: a gradient's rectangle, and the one a picture covers.
+        private struct Area {
+            let frame: Keys<Rect>
+            let drawn: Keys<Rect>
+        }
+
+        /// A shape's: its frame, and all of its edge that's drawn past it.
+        private func area(of coat: Drawn.Coat, in size: Animated<Size>, timing: Timing) -> Area {
+            func drawn(_ own: Moment) -> Rect {
+                Rect(origin: .zero, size: size.value(at: own, inputs))
+                    .outset(coat.stroke.map { $0.width.value(at: own, inputs).points / 2 } ?? 0)
+            }
+            let isStill = size.isConstant && coat.stroke?.width.isConstant ?? true
+            // Which side a picture is held by can change on the way, so it's followed moment by moment.
+            let isPicture = if case .picture = coat.paint { true } else { false }
+            return Area(
+                frame: keys(size, timing: timing).map { Rect(origin: .zero, size: $0) },
+                drawn: isStill || !isPicture
+                    ? .constant(drawn(.start)) : sampled(from: .start, to: end) { drawn(timing.own($0)) })
+        }
+
         /// How a shape in a frame is painted, inside or along all of its edge: its gradient or picture, defined beside it,
         /// if it's one, and its attributes.
-        private func painted(_ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing)
+        private func painted(_ coat: Drawn.Coat, identity: Identity, area: Area, timing: Timing)
             -> (definition: String, attributes: [Attribute])
         {
             guard let stroke = coat.stroke else {
-                return painted(coat, as: "fill", identity: identity, size: size, timing: timing)
+                return painted(coat.paint, as: "fill", identity: identity, area: area, timing: timing)
             }
-            let (definition, paint) = painted(coat, as: "stroke", identity: identity, size: size, timing: timing)
+            let (definition, paint) = painted(coat.paint, as: "stroke", identity: identity, area: area, timing: timing)
             let cap =
                 switch stroke.cap {
                 case .butt: "butt"
@@ -269,26 +290,25 @@ extension SVGRenderer {
 
         /// A paint as the attribute it's given in, `fill` or `stroke`.
         private func painted(
-            _ coat: Drawn.Coat, as name: String, identity: Identity, size: Animated<Size>, timing: Timing
+            _ paint: Paint, as name: String, identity: Identity, area: Area, timing: Timing
         )
             -> (definition: String, attributes: [Attribute])
         {
-            switch coat.paint {
+            switch paint {
             case .picture(let picture):
                 let id = Format.id("blink-picture", identity)
                 return (
-                    pattern(picture, coat, id: id, size: size, timing: timing),
+                    pattern(picture, id: id, over: area.drawn),
                     [.plain("\(name)=\"url(#\(id))\"")]
                 )
             case .color(let color): return ("", [attribute(name, keys(color, timing: timing).map(Format.color))])
             case .gradient(let gradient):
                 // In the frame's own space, as the other renderers draw it: its ends are points of the frame.
                 let id = Format.id("blink-gradient", identity)
-                let size = keys(size, timing: timing)
                 func end(_ anchor: Anchor, _ axis: String) -> [Attribute] {
                     [
-                        attribute("x\(axis)", size.map { Format.number(anchor.x * $0.width.points) }),
-                        attribute("y\(axis)", size.map { Format.number(anchor.y * $0.height.points) }),
+                        attribute("x\(axis)", area.frame.map { Format.number($0.point(at: anchor).x) }),
+                        attribute("y\(axis)", area.frame.map { Format.number($0.point(at: anchor).y) }),
                     ]
                 }
                 let stops = gradient.stops.map { stop in
@@ -308,50 +328,38 @@ extension SVGRenderer {
             }
         }
 
-        /// A picture as an edge's paint: one tile over all that's drawn, with the picture where it is in the frame.
-        private func pattern(
-            _ picture: PicturePaint, _ coat: Drawn.Coat, id: String, size: Animated<Size>, timing: Timing
-        ) -> String {
-            let sizes = keys(size, timing: timing).values
-            let edge = coat.stroke.map { keys($0.width, timing: timing).values.map(\.points).max() ?? 0 } ?? 0
-            let (width, height) = (
-                sizes.map(\.width.points).max() ?? 0, sizes.map(\.height.points).max() ?? 0
-            )
+        /// A picture as an edge's paint: one tile over all that's ever drawn, with the picture where it is.
+        private func pattern(_ picture: PicturePaint, id: String, over area: Keys<Rect>) -> String {
+            let tile = area.values.dropFirst().reduce(area.values[0]) { $0.union($1) }
             return element(
                 "pattern",
                 [
                     .plain(
-                        "id=\"\(id)\" patternUnits=\"userSpaceOnUse\" x=\"\(Format.number(-edge))\" "
-                            + "y=\"\(Format.number(-edge))\" width=\"\(Format.number(width + 2 * edge))\" "
-                            + "height=\"\(Format.number(height + 2 * edge))\"")
-                ], holding: self.picture(picture, coat, size: size, timing: timing, from: edge))
+                        "id=\"\(id)\" patternUnits=\"userSpaceOnUse\" x=\"\(Format.number(tile.origin.x))\" "
+                            + "y=\"\(Format.number(tile.origin.y))\" width=\"\(Format.number(tile.size.width.points))\" "
+                            + "height=\"\(Format.number(tile.size.height.points))\"")
+                ], holding: self.picture(picture, over: area, from: tile.origin))
         }
 
-        /// A picture where it is in a frame, all of it: the file's, a pixel a point, scaled to where it's drawn. `from` is
-        /// how far left of and above the frame it's counted from.
-        private func picture(
-            _ picture: PicturePaint, _ coat: Drawn.Coat, size: Animated<Size>, timing: Timing, from corner: Double = 0
-        ) -> String {
+        /// A picture over a rectangle, all of it: the file's, a pixel a point, scaled to where it's drawn, counted from a
+        /// corner.
+        private func picture(_ picture: PicturePaint, over area: Keys<Rect>, from corner: Point = .zero) -> String {
             guard case .image(let asset) = picture.source else {
                 preconditionFailure("BlinkWeb doesn't draw video yet")
             }
-            func place(_ own: Moment) -> (origin: Point, size: Size) {
-                coat.covered(by: picture, in: size.value(at: own, inputs), at: own, inputs)
+            func move(_ place: Rect) -> String {
+                Format.point(Point(x: place.origin.x - corner.x, y: place.origin.y - corner.y))
             }
-            func move(_ place: (origin: Point, size: Size)) -> String {
-                Format.point(Point(x: place.origin.x + corner, y: place.origin.y + corner))
-            }
-            func scale(_ place: (origin: Point, size: Size)) -> String {
+            func scale(_ place: Rect) -> String {
                 Format.number(place.size.width.points / Double(asset.pixels.width), decimals: 6) + ","
                     + Format.number(place.size.height.points / Double(asset.pixels.height), decimals: 6)
             }
             let href = "href=\"#\(imageIDs[asset]!)\""
-            if size.isConstant && coat.stroke?.width.isConstant ?? true {
-                let place = place(.start)
+            let places = area.map { picture.place(over: $0) }
+            guard places.values.count > 1 else {
+                let place = places.values[0]
                 return "<use \(href) transform=\"translate(\(move(place))) scale(\(scale(place)))\"/>"
             }
-            // Which side it's held by can change on the way, so it's followed moment by moment.
-            let places = sampled(from: .start, to: end) { place(timing.own($0)) }
             return element(
                 "g", [transform("translate", places.map(move))],
                 holding: element("g", [transform("scale", places.map(scale))], holding: "<use \(href)/>"))
@@ -511,7 +519,8 @@ extension SVGRenderer {
                     to >= 1
                 else { return nil }
             }
-            let (definition, paint) = painted(coat, identity: identity, size: size, timing: timing)
+            let (definition, paint) = painted(
+                coat, identity: identity, area: area(of: coat, in: size, timing: timing), timing: timing)
             // While it fills the frame its size is the frame's, whose own keys are exact.
             let frame = keys(size, timing: timing)
             let fills = rects.values.indices.allSatisfy { index in
@@ -570,7 +579,7 @@ extension SVGRenderer {
             _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing
         ) -> String {
             if let picture = whole(outline, coat, size: size) {
-                return self.picture(picture, coat, size: size, timing: timing)
+                return self.picture(picture, over: area(of: coat, in: size, timing: timing).drawn)
             }
             // Filling a shape, a picture is cut to it as geometry, which browsers draw sharper and faster than a pattern.
             if case .picture(let picture) = coat.paint, coat.stroke == nil {
@@ -580,12 +589,13 @@ extension SVGRenderer {
                 return element("clipPath", [.plain("id=\"\(id)\"")], holding: inside)
                     + element(
                         "g", [.plain("clip-path=\"url(#\(id))\"")],
-                        holding: self.picture(picture, coat, size: size, timing: timing))
+                        holding: self.picture(picture, over: area(of: coat, in: size, timing: timing).drawn))
             }
             if let rect = rounded(outline, coat, identity: identity, size: size, timing: timing) { return rect }
             let paths = paths(outline, size: size, timing: timing)
             let d = attribute("d", collapsed(paths.map(Format.path)))
-            let (definition, look) = painted(coat, identity: identity, size: size, timing: timing)
+            let (definition, look) = painted(
+                coat, identity: identity, area: area(of: coat, in: size, timing: timing), timing: timing)
             guard let trim = coat.stroke?.trim else { return definition + element("path", [d] + look) }
             if case .constant(let from) = trim.from, case .constant(let to) = trim.to, from <= 0, to >= 1 {
                 return definition + element("path", look + [d])
@@ -632,19 +642,19 @@ extension SVGRenderer {
         /// A line: its path, drawn on with SVG's own dash on a path a length of 1 long. Exact while its points hold still
         /// and it has no arrowheads, since the part that shows is then the trim's tracks, scaled; otherwise followed
         /// moment by moment, sampled, as SVG can't place a mark at a dash's end.
-        private func line(_ line: Layer.Line, timing: Timing) -> String {
-            let cap =
-                switch line.cap {
-                case .butt: "butt"
-                case .round: "round"
-                case .square: "square"
+        private func line(_ line: Layer.Line, identity: Identity, timing: Timing) -> String {
+            let isStill = line.points.allSatisfy { $0.constant != nil }
+            let drawings =
+                isStill && line.arrows == nil && line.coat.stroke?.width.isConstant ?? true
+                ? .constant(line.drawing(at: .start, scene: .start, inputs))
+                : sampled(from: .start, to: end) { moment in
+                    line.drawing(at: timing.own(moment), scene: moment, inputs)
                 }
-            let look: [Attribute] = [
-                .plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\" pathLength=\"1\""),
-                attribute("stroke", keys(line.color, timing: timing).map(Format.color)),
-                attribute("stroke-width", keys(line.width, timing: timing).map { Format.number($0.points) }),
-            ]
-            if line.points.allSatisfy({ $0.constant != nil }), line.arrows == nil {
+            let areas = drawings.map(\.area)
+            let area = Area(frame: areas, drawn: areas)
+            let (definition, paint) = painted(line.coat, identity: identity, area: area, timing: timing)
+            let look = paint + [.plain("pathLength=\"1\"")]
+            if isStill, line.arrows == nil {
                 let path = line.drawing(at: .start, scene: .start, inputs).path
                 let length = path.length
                 let (before, after) = (line.insets.start.points, line.insets.end.points)
@@ -662,17 +672,15 @@ extension SVGRenderer {
                         .function { moment in to.value(at: moment, .none) - from.value(at: moment, .none) }
                     }
                 let shown = keys(dash, timing: timing)
-                return element(
-                    "path",
-                    look + showing(shown) + [
-                        .plain("d=\"\(Format.path(path))\""),
-                        attribute("stroke-dasharray", shown.map { "\(Format.number($0, decimals: 4)) 1" }),
-                        attribute(
-                            "stroke-dashoffset", keys(from, timing: timing).map { Format.number(-$0, decimals: 4) }),
-                    ])
-            }
-            let drawings = sampled(from: .start, to: end) { moment in
-                line.drawing(at: timing.own(moment), scene: moment, inputs)
+                return definition
+                    + element(
+                        "path",
+                        look + showing(shown) + [
+                            .plain("d=\"\(Format.path(path))\""),
+                            attribute("stroke-dasharray", shown.map { "\(Format.number($0, decimals: 4)) 1" }),
+                            attribute(
+                                "stroke-dashoffset", keys(from, timing: timing).map { Format.number(-$0, decimals: 4) }),
+                        ])
             }
             let stroke = element(
                 "path",
@@ -681,9 +689,9 @@ extension SVGRenderer {
                     attribute("stroke-dasharray", drawings.map { "\(Format.number($0.to - $0.from, decimals: 4)) 1" }),
                     attribute("stroke-dashoffset", drawings.map { Format.number(-$0.from, decimals: 4) }),
                 ])
-            guard let arrows = line.arrows else { return stroke }
+            guard let arrows = line.arrows else { return definition + stroke }
             // Each arrowhead as a triangle following its end; one that doesn't show is folded to a point.
-            let fill = attribute("fill", keys(line.color, timing: timing).map(Format.color))
+            let fill = painted(line.coat.paint, as: "fill", identity: identity, area: area, timing: timing).attributes
             let ends: [(Layer.Drawing) -> [Point]?] =
                 switch arrows.ends {
                 case .start: [\.startArrowhead]
@@ -693,17 +701,16 @@ extension SVGRenderer {
             let heads = ends.map { head in
                 element(
                     "polygon",
-                    [
-                        fill,
+                    fill + [
                         attribute(
                             "points",
                             drawings.map { drawing in
                                 (head(drawing) ?? Array(repeating: drawing.path.start, count: 3)).map(Format.point)
                                     .joined(separator: " ")
-                            }),
+                            })
                     ])
             }
-            return stroke + heads.joined()
+            return definition + stroke + heads.joined()
         }
 
         // MARK: Attributes

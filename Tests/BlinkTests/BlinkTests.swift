@@ -1146,7 +1146,7 @@ struct ElbowTests {
             Line(from: .place(of: "from", at: .trailing), to: .place(of: "to", at: .top), elbow: elbow).radius(radius)
         }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
-            if case .line(let line) = $0 { line.drawing.path } else { nil }
+            if case .path(let line) = $0 { line.path } else { nil }
         }.first
     }
 
@@ -1217,9 +1217,9 @@ struct RotationTests {
         }
         // Its trailing side, 50 right of its middle, turns to 50 below it.
         let line = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
-            if case .line(let line) = $0 { line } else { nil }
+            if case .path(let line) = $0 { line } else { nil }
         }.first
-        guard case .line(let end) = line?.drawing.path.segments.first else {
+        guard case .line(let end) = line?.path.segments.first else {
             Issue.record("no straight line")
             return
         }
@@ -1228,14 +1228,18 @@ struct RotationTests {
 }
 
 struct LineTests {
-    func lines(_ scene: Scene, at moment: Moment = .start) -> [Picture.Line] {
+    /// The lines in a scene, without their arrowheads, which are filled.
+    func lines(_ scene: Scene, at moment: Moment = .start) -> [Picture.PaintedPath] {
+        paths(scene, at: moment).filter { $0.stroke != nil }
+    }
+    func paths(_ scene: Scene, at moment: Moment = .start) -> [Picture.PaintedPath] {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
-            if case .line(let line) = $0 { line } else { nil }
+            if case .path(let path) = $0 { path } else { nil }
         }
     }
-    func ends(_ line: Picture.Line) -> [Point] {
-        [line.drawing.path.start]
-            + line.drawing.path.segments.compactMap {
+    func ends(_ line: Picture.PaintedPath) -> [Point] {
+        [line.path.start]
+            + line.path.segments.compactMap {
                 switch $0 {
                 case .move(let end), .line(let end), .quadratic(_, let end), .cubic(_, _, let end): end
                 case .close: nil
@@ -1257,9 +1261,9 @@ struct LineTests {
             Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).inset(10).trim(to: 0.5)
         }
         // 80 of its 100 points can show; half of them does, from 10 to 50.
-        let drawing = lines(scene).first?.drawing
-        #expect(drawing?.from == 0.1)
-        #expect(drawing?.to == 0.5)
+        let shown = lines(scene).first?.stroke
+        #expect(shown?.from == 0.1)
+        #expect(shown?.to == 0.5)
     }
 
     @Test func anArrowheadSitsAtTheEndOfWhatShows() {
@@ -1267,10 +1271,67 @@ struct LineTests {
             Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).arrow(at: .end, size: 10)
         }
         // Its tip at the end, its base 10 back, where the stroke stops.
-        let drawing = lines(scene).first?.drawing
-        #expect(drawing?.endArrowhead == [Point(x: 100, y: 0), Point(x: 90, y: 5), Point(x: 90, y: -5)])
-        #expect(drawing?.startArrowhead == nil)
-        #expect(drawing?.to == 0.9)
+        let heads = paths(scene).filter { $0.stroke == nil }
+        #expect(heads.map(ends) == [[Point(x: 100, y: 0), Point(x: 90, y: 5), Point(x: 90, y: -5)]])
+        #expect(lines(scene).first?.stroke?.to == 0.9)
+    }
+
+    /// Part of a path is the same curves cut: as long as the fraction of it says, and ending on it, across subpaths.
+    @Test func aTrimmedPathIsPartOfItsCurves() throws {
+        let curve = Layer.Path(
+            start: .zero, segments: [.quadratic(control: Point(x: 200, y: 0), to: Point(x: 200, y: 300))])
+        let part = try #require(curve.trimmed(from: 0.2, to: 0.7))
+        #expect(part.segments.count == 1 && abs(part.length - curve.length / 2) < 0.5)
+        let end = try #require(curve.place(at: curve.length * 0.7)?.point)
+        guard case .quadratic(_, let to) = part.segments[0] else {
+            Issue.record("not a curve")
+            return
+        }
+        #expect(abs(to.x - end.x) < 0.5 && abs(to.y - end.y) < 0.5)
+
+        let square = Layer.Path(
+            start: .zero,
+            segments: [
+                .line(to: Point(x: 10, y: 0)), .line(to: Point(x: 10, y: 10)), .close, .move(to: Point(x: 50, y: 0)),
+                .line(to: Point(x: 60, y: 0)),
+            ])
+        #expect(square.trimmed(from: 0, to: 1)?.length == square.length)
+        #expect(square.trimmed(from: 0, to: 1)?.subpaths.count == 2)
+        #expect(square.trimmed(from: 0.5, to: 0.5) == nil)
+    }
+
+    /// A line takes any paint an edge does, across all of it as it's drawn, its width too, however much of it shows: a
+    /// level line 40 wide has room for a gradient from top to bottom. Its arrowhead is painted with the same.
+    @Test func aLinesPaintIsAcrossAllOfItAsItsDrawn() {
+        let down = LinearGradient.linearGradient([.white, .black], from: .top, to: .bottom)
+        let level = Line(from: .point(x: 100, y: 200), to: .point(x: 300, y: 200))
+        for trim in [1, 0.5] {
+            let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
+                level.stroke(down, width: 40).trim(to: Animated.constant(trim)).arrow(size: 60)
+            }
+            let drawn = paths(scene)
+            guard case .gradient(let gradient) = drawn.first?.paint else {
+                Issue.record("not a gradient")
+                return
+            }
+            #expect(gradient.start == Point(x: 200, y: 180) && gradient.end == Point(x: 200, y: 220))
+            #expect(drawn.count == 2 && drawn[0].paint == drawn[1].paint)
+            let svg = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
+            #expect(svg.contains("stroke=\"url(#blink-gradient") && svg.contains("fill=\"url(#blink-gradient"))
+        }
+        let photo = ImageAsset(name: "photo", bytes: ImageTests.png(width: 480, height: 80))!
+        let painted = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
+            level.stroke(photo, width: 40)
+        }
+        guard case .picture(let picture) = paths(painted).first?.paint else {
+            Issue.record("not a picture")
+            return
+        }
+        #expect(picture.center == Point(x: 200, y: 200) && picture.size == Size(width: 240, height: 40))
+        // It's one of the scene's files, for an output to load.
+        let composition = Composition(painted, measure: CompositionTests.measure)
+        #expect(composition.images == [photo])
+        #expect(SVGRenderer.drawing(of: composition).contains("stroke=\"url(#blink-picture"))
     }
 
     @Test func aLineFollowsTheElementItJoins() {
@@ -1288,7 +1349,7 @@ struct LineTests {
         let scene = Scene(length: .seconds(1)) {
             Line(from: .point(x: 0, y: 0), through: .point(x: 50, y: -100), to: .point(x: 100, y: 0))
         }
-        guard case .quadratic(let control, let end) = lines(scene).first?.drawing.path.segments.first else {
+        guard case .quadratic(let control, let end) = lines(scene).first?.path.segments.first else {
             Issue.record("the line isn't a curve")
             return
         }

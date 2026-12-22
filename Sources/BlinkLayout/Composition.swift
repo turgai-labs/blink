@@ -207,6 +207,15 @@ public struct Layer {
         case masked([Layer], mask: [Layer])
     }
 
+    /// What it's painted with itself: a shape's coats, or a line's one. Text has its colour.
+    var coats: [Drawn.Coat] {
+        switch content {
+        case .shape(let shape): shape.coats
+        case .line(let line): [line.coat]
+        case .text, .group, .masked: []
+        }
+    }
+
     /// The layers this one holds, as Core Animation's `sublayers`: a group's, a run's, and a mask's with what it
     /// masks. The one place that knows which contents hold layers.
     public var sublayers: [Layer] {
@@ -410,7 +419,6 @@ public struct Picture {
     public enum Item {
         case box(Box)
         case text(Text)
-        case line(Line)
         case path(PaintedPath)
         /// Items showing only through others.
         case masked(Masked)
@@ -421,7 +429,6 @@ public struct Picture {
             switch self {
             case .box(let box): box.identity
             case .text(let text): text.identity
-            case .line(let line): line.identity
             case .path(let path): path.identity
             case .masked(let masked): masked.identity
             case .filtered(let filtered): filtered.identity
@@ -433,7 +440,7 @@ public struct Picture {
             switch self {
             case .box(let box): box.paint
             case .path(let path): path.paint
-            case .text, .line, .masked, .filtered: nil
+            case .text, .masked, .filtered: nil
             }
         }
 
@@ -451,7 +458,7 @@ public struct Picture {
             switch self {
             case .masked(let masked): masked.items + masked.mask
             case .filtered(let filtered): filtered.items
-            case .box, .text, .line, .path: []
+            case .box, .text, .path: []
             }
         }
     }
@@ -574,7 +581,7 @@ public struct Picture {
                         Filtered(
                             identity: filtered.identity, items: Self.items(filtered.items, before: identity),
                             filter: filtered.filter)))
-            case .box, .text, .line, .path: break
+            case .box, .text, .path: break
             }
             return kept
         }
@@ -626,9 +633,6 @@ public struct Picture {
             case .text(let text): include(center: text.center, size: text.size, rotation: text.rotation)
             case .path(let painted):
                 include(painted.path, width: painted.stroke?.width.points ?? 0)
-            case .line(let line):
-                include(line.drawing.path, width: line.width.points)
-                for head in line.drawing.arrowheads { for point in head { include(point) } }
             case .masked, .filtered: break
             }
         }
@@ -683,16 +687,13 @@ public struct Picture {
         /// How its edge is drawn; none when it's filled.
         public let stroke: Stroke?
         public let opacity: Opacity
-    }
 
-    /// A line, its path where it is in the scene.
-    public struct Line {
-        public let identity: Identity
-        public let drawing: Layer.Drawing
-        public let color: Color
-        public let width: Distance
-        public let cap: Blink.Line.Cap
-        public let opacity: Opacity
+        /// The path as far as it's drawn: all of it, or the part of its edge that shows, cut where its length was measured
+        /// for its arrowheads.
+        package var shown: Layer.Path {
+            guard let stroke, stroke.from != 0 || stroke.to != 1 else { return path }
+            return path.trimmed(from: stroke.from, to: stroke.to) ?? path
+        }
     }
 
     /// A line of text.
@@ -789,14 +790,28 @@ public struct Picture {
                 anchor: layer.anchor.value(own: moment, scene: scene, inputs),
                 scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
             let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
-            // A gradient's ends are points of the frame, wherever that is in the scene.
-            func placed(_ gradient: LinearGradient) -> Gradient {
-                func end(_ anchor: Anchor) -> Point {
-                    inner.point(Point(x: anchor.x * size.width.points, y: anchor.y * size.height.points))
+            /// A paint where it is in the scene: a gradient across a rectangle of this space, and a picture over another.
+            func painted(_ paint: Blink.Paint, across frame: Rect, over drawn: Rect) -> Paint {
+                switch paint {
+                case .color(let color): return .color(value(color))
+                case .gradient(let gradient):
+                    return .gradient(
+                        Gradient(
+                            stops: gradient.stops.map { Gradient.Stop(color: value($0.color), location: $0.location) },
+                            start: inner.point(frame.point(at: gradient.start)),
+                            end: inner.point(frame.point(at: gradient.end))))
+                case .picture(let picture):
+                    let place = picture.place(over: drawn)
+                    let content: Image.Content =
+                        switch picture.source {
+                        case .image(let asset): .image(asset)
+                        case .video(let asset): .video(asset, at: asset.showing(at: moment))
+                        }
+                    return .picture(
+                        Image(
+                            content: content, center: inner.point(place.point(at: .center)),
+                            size: place.size.scaled(scale), rotation: rotation))
                 }
-                return Gradient(
-                    stops: gradient.stops.map { Gradient.Stop(color: value($0.color), location: $0.location) },
-                    start: end(gradient.start), end: end(gradient.end))
             }
             switch layer.content {
             case .text(let text):
@@ -819,15 +834,19 @@ public struct Picture {
                             } ?? opacity))
                 }
             case .line(let line):
-                return [
-                    .line(
-                        Line(
-                            identity: layer.identity,
-                            drawing: line.drawing(
-                                at: moment, scene: scene, inputs, scale: scale.factor, place: inner.point),
-                            color: value(line.color), width: value(line.width).scaled(scale), cap: line.cap,
-                            opacity: opacity))
-                ]
+                let drawing = line.drawing(at: moment, scene: scene, inputs)
+                let paint = painted(line.coat.paint, across: drawing.area, over: drawing.area)
+                func path(_ path: Layer.Path, stroke: Stroke?, coat: Int) -> Item {
+                    .path(
+                        PaintedPath(
+                            identity: Layer.Shape.identity(layer.identity, coat: coat), path: path.map(inner.point),
+                            paint: paint, stroke: stroke, opacity: opacity))
+                }
+                let edge = line.coat.stroke.map {
+                    Stroke(width: value($0.width).scaled(scale), cap: $0.cap, from: drawing.from, to: drawing.to)
+                }
+                return [path(drawing.path, stroke: edge, coat: 0)]
+                    + (drawing.heads.map { [path($0, stroke: nil, coat: 1)] } ?? [])
             case .shape(let shape):
                 let geometry = value(shape.outline).geometry(in: size)
                 return shape.coats.enumerated().map { index, coat in
@@ -838,28 +857,10 @@ public struct Picture {
                         return Stroke(
                             width: value(stroke.width).scaled(scale), cap: stroke.cap, from: min(a, b), to: max(a, b))
                     }
-                    let paint: Paint =
-                        switch coat.paint {
-                        case .color(let color): .color(value(color))
-                        case .gradient(let gradient): .gradient(placed(gradient))
-                        case .picture(let picture):
-                            .picture(
-                                {
-                                    let drawn = coat.covered(by: picture, in: size, at: moment, inputs)
-                                    return Image(
-                                        content: {
-                                            switch picture.source {
-                                            case .image(let asset): .image(asset)
-                                            case .video(let asset): .video(asset, at: asset.showing(at: moment))
-                                            }
-                                        }(),
-                                        center: inner.point(
-                                            Point(
-                                                x: drawn.origin.x + drawn.size.width.points / 2,
-                                                y: drawn.origin.y + drawn.size.height.points / 2)),
-                                        size: drawn.size.scaled(scale), rotation: rotation)
-                                }())
-                        }
+                    let frame = Rect(origin: .zero, size: size)
+                    let paint = painted(
+                        coat.paint, across: frame,
+                        over: frame.outset(coat.stroke.map { value($0.width).points / 2 } ?? 0))
                     // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
                     if case .rect(let origin, let size, let radius) = geometry,
                         stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
@@ -912,9 +913,8 @@ extension Composition {
 
     /// Every picture something's painted with.
     private var pictures: [PicturePaint.Source] {
-        everyLayer.flatMap { layer -> [PicturePaint.Source] in
-            guard case .shape(let shape) = layer.content else { return [] }
-            return shape.coats.compactMap { if case .picture(let picture) = $0.paint { picture.source } else { nil } }
+        everyLayer.flatMap { $0.coats }.compactMap {
+            if case .picture(let picture) = $0.paint { picture.source } else { nil }
         }
     }
 
@@ -932,17 +932,24 @@ extension Layer.Path {
     public init(_ path: Blink.Path) { self.init(start: path.start, segments: path.segments) }
 }
 
-extension Drawn.Coat {
-    /// Where a picture is in the frame: over all of it that's painted, which an edge drawn half outside the frame reaches
-    /// past.
-    package func covered(by picture: PicturePaint, in frame: Size, at moment: Moment, _ inputs: Inputs)
-        -> (origin: Point, size: Size)
-    {
-        guard let edge = stroke?.width.value(at: moment, inputs).points else { return picture.place(in: frame) }
-        let drawn = picture.place(
-            in: Size(
-                width: Distance(clamping: frame.width.points + edge),
-                height: Distance(clamping: frame.height.points + edge)))
-        return (Point(x: drawn.origin.x - edge / 2, y: drawn.origin.y - edge / 2), drawn.size)
+extension Rect {
+    /// The same reaching this much further on every side.
+    package func outset(_ by: Double) -> Rect {
+        by == 0
+            ? self
+            : Rect(
+                origin: Point(x: origin.x - by, y: origin.y - by),
+                size: Size(
+                    width: Distance(clamping: size.width.points + 2 * by),
+                    height: Distance(clamping: size.height.points + 2 * by)))
+    }
+}
+
+extension PicturePaint {
+    /// Where it is over a rectangle: covering it or fitted into it, in its middle.
+    package func place(over area: Rect) -> Rect {
+        let place = place(in: area.size)
+        return Rect(
+            origin: Point(x: area.origin.x + place.origin.x, y: area.origin.y + place.origin.y), size: place.size)
     }
 }

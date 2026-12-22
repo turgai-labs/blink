@@ -23,6 +23,7 @@ import WebCanvasScenes
             return Composition(Glassy(typeface: font, horizon: horizon).scene, measure: .replaying(Measured.glassy))
         case "shapes": return Composition(Shapes().scene, measure: .replaying([]))
         case "pictures": return Composition(Pictures(horizon: horizon).scene, measure: .replaying([]))
+        case "lines": return Composition(Lines(horizon: horizon).scene, measure: .replaying([]))
         case "clip": return Composition(Clip(clip: clip).scene, measure: .replaying([]))
         case "sound": return Composition(Sounding(clip: clip).scene, measure: .replaying([]))
         default: return nil

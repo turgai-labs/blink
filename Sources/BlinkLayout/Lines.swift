@@ -6,11 +6,9 @@ extension Layer {
         /// The points layout worked out: the ones it was given, whatever its kind.
         public let points: [Course<Point>]
         public let kind: Kind
-        public let color: Animated<Color>
-        public let width: Animated<Distance>
-        public let cap: Blink.Line.Cap
+        /// What it's painted with, and how.
+        public let coat: Drawn.Coat
         public let insets: (start: Distance, end: Distance)
-        public let trim: (from: Animated<Double>, to: Animated<Double>)
         public let arrows: (ends: Blink.Line.Ends, size: Animated<Distance>)?
         public let radius: Distance
         /// Its points as placements, until layout has worked out where every element is.
@@ -23,39 +21,35 @@ extension Layer {
             case .elbow(let start, let end, let elbow): (placements, kind) = ([start, end], .elbow(elbow))
             }
             points = []
-            (color, width, cap, insets, trim, arrows, radius) = (
-                line.color, line.width, line.cap, line.insets, line.trim, line.arrows, line.radius
-            )
+            (coat, insets, arrows, radius) = (line.coat, line.insets, line.arrows, line.radius)
         }
 
         private init(_ line: Line, points: [Course<Point>]) {
             (self.points, kind, placements) = (points, line.kind, line.placements)
-            (color, width, cap, insets, trim, arrows, radius) = (
-                line.color, line.width, line.cap, line.insets, line.trim, line.arrows, line.radius
-            )
+            (coat, insets, arrows, radius) = (line.coat, line.insets, line.arrows, line.radius)
         }
+
+        /// The fractions of it that show.
+        public var trim: (from: Animated<Double>, to: Animated<Double>) { coat.stroke?.trim ?? (0, 1) }
 
         /// The line with its points worked out.
         func resolved(_ points: [Course<Point>]) -> Line { Line(self, points: points) }
 
         /// Its path and what of it shows at a moment of its own time, which is a moment of the scene's, in the space
-        /// its points are in, `scale` times as big.
-        public func drawing(
-            at moment: Moment, scene: Moment, _ inputs: Inputs, scale: Double = 1, place: (Point) -> Point = { $0 }
-        ) -> Drawing {
+        /// its points are in.
+        public func drawing(at moment: Moment, scene: Moment, _ inputs: Inputs) -> Drawing {
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
             let path = Path(
-                points.map { place($0.value(own: moment, scene: scene, inputs)) }, kind: kind,
-                radius: radius.points * scale)
+                points.map { $0.value(own: moment, scene: scene, inputs) }, kind: kind, radius: radius.points)
             let length = path.length
-            let usable = max(0, length - scale * (insets.start.points + insets.end.points))
+            let usable = max(0, length - insets.start.points - insets.end.points)
             func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-            var from = scale * insets.start.points + clamped(value(trim.from)) * usable
-            var to = scale * insets.start.points + clamped(value(trim.to)) * usable
+            var from = insets.start.points + clamped(value(trim.from)) * usable
+            var to = insets.start.points + clamped(value(trim.to)) * usable
             if from > to { (from, to) = (to, from) }
             var (startHead, endHead): ([Point]?, [Point]?) = (nil, nil)
             if let arrows {
-                let size = min(scale * value(arrows.size).points, to - from)
+                let size = min(value(arrows.size).points, to - from)
                 if size > 0, arrows.ends != .start {
                     endHead = path.arrowhead(at: to, pointing: 1, size: size)
                     to -= size
@@ -67,7 +61,8 @@ extension Layer {
             }
             return Drawing(
                 path: path, from: length > 0 ? from / length : 0, to: length > 0 ? to / length : 0,
-                startArrowhead: startHead, endArrowhead: endHead)
+                startArrowhead: startHead, endArrowhead: endHead,
+                area: path.bounds(width: coat.stroke.map { value($0.width).points } ?? 0))
         }
     }
 
@@ -89,8 +84,22 @@ extension Layer {
         /// Each arrowhead's corners, its tip then the two ends of its base; none where it has none, or none shows.
         public let startArrowhead: [Point]?
         public let endArrowhead: [Point]?
+        /// The smallest rectangle around all of it as wide as it's drawn, however much of it shows: what its paint is
+        /// across.
+        public let area: Rect
 
         public var arrowheads: [[Point]] { [startArrowhead, endArrowhead].compactMap { $0 } }
+
+        /// Its arrowheads as one path, to fill; none when none shows.
+        public var heads: Path? {
+            let heads = arrowheads.filter { $0.count > 2 }
+            guard let first = heads.first else { return nil }
+            return Path(
+                start: first[0],
+                segments: heads.enumerated().flatMap { index, head -> [Path.Segment] in
+                    (index == 0 ? [] : [.move(to: head[0])]) + head.dropFirst().map { .line(to: $0) } + [.close]
+                })
+        }
     }
 
     /// A path: where it starts, then segments, one after another: a line's, straight or curved, with its corners
@@ -167,6 +176,18 @@ extension Layer {
                 })
         }
 
+        /// The smallest rectangle around its curves, drawn as wide as given.
+        func bounds(width: Double) -> Rect {
+            let points = [start] + pieces.map { $0.1 }
+            let (xs, ys) = (points.map { $0.x }, points.map { $0.y })
+            let (left, top) = ((xs.min() ?? 0) - width / 2, (ys.min() ?? 0) - width / 2)
+            return Rect(
+                origin: Point(x: left, y: top),
+                size: Size(
+                    width: Distance(clamping: (xs.max() ?? 0) + width / 2 - left),
+                    height: Distance(clamping: (ys.max() ?? 0) + width / 2 - top)))
+        }
+
         /// Its subpaths, each starting at its own move, as paths of their own.
         public var subpaths: [Path] {
             var paths: [Path] = []
@@ -225,6 +246,53 @@ extension Layer {
             }
         }
 
+        /// The part of it from one fraction of its length to another, its curves cut where they are, still curves: measured
+        /// as its arrowheads are placed, so what's cut ends where they start. None when there's nothing between them.
+        public func trimmed(from: Double, to: Double) -> Path? {
+            let total = length
+            let (first, last) = (from * total, to * total)
+            guard last > first else { return nil }
+            var (current, subpathStart, travelled) = (start, start, 0.0)
+            var kept: (start: Point, segments: [Segment])?
+            // Whether the last thing kept ends where the next segment starts.
+            var isJoined = false
+            for segment in segments {
+                let begin = current
+                if case .move(let to) = segment {
+                    (current, subpathStart, isJoined) = (to, to, false)
+                    continue
+                }
+                let steps = Path(start: begin, segments: [segment.closing(at: subpathStart)]).pieces.map {
+                    Self.distance($0.0, $0.1)
+                }
+                let own = steps.reduce(0, +)
+                current = segment.end ?? subpathStart
+                defer { travelled += own }
+                guard own > 0, travelled + own > first, travelled < last else { continue }
+                /// How far through the segment's own curve a distance along it is.
+                func fraction(_ distance: Double) -> Double {
+                    guard distance > 0 else { return 0 }
+                    var before = 0.0
+                    for (index, step) in steps.enumerated() {
+                        if step > 0, before + step >= distance {
+                            return (Double(index) + (distance - before) / step) / Double(steps.count)
+                        }
+                        before += step
+                    }
+                    return 1
+                }
+                let (a, b) = (fraction(first - travelled), fraction(last - travelled))
+                let part = segment.closing(at: subpathStart).part(from: a, to: b, startingAt: begin)
+                if let so = kept {
+                    kept = (so.start, so.segments + (isJoined ? [] : [.move(to: part.start)]) + [part.segment])
+                } else {
+                    kept = (part.start, [part.segment])
+                }
+                isJoined = b >= 1
+            }
+            return kept.map { Path(start: $0.start, segments: $0.segments) }
+        }
+
         /// The point this far along the path, and the way it goes there, a step of one point; none before its start
         /// or past its end.
         public func place(at distance: Double) -> (point: Point, direction: Point)? {
@@ -268,6 +336,47 @@ extension Layer {
             guard length > 0 else { return from }
             return Point(
                 x: from.x + (to.x - from.x) * distance / length, y: from.y + (to.y - from.y) * distance / length)
+        }
+    }
+}
+
+extension Blink.Path.Segment {
+    /// Where it ends; none when it closes its subpath.
+    fileprivate var end: Point? {
+        switch self {
+        case .move(let to), .line(let to), .quadratic(_, let to), .cubic(_, _, let to): to
+        case .close: nil
+        }
+    }
+
+    /// The same, a line back to its subpath's start where it closes it.
+    fileprivate func closing(at start: Point) -> Self { if case .close = self { .line(to: start) } else { self } }
+
+    /// The part of it between two fractions of its curve, starting from a point: the same curve, cut as de Casteljau
+    /// cuts one.
+    fileprivate func part(from a: Double, to b: Double, startingAt start: Point) -> (start: Point, segment: Self) {
+        if a <= 0 && b >= 1 { return (start, self) }
+        func mix(_ from: Point, _ to: Point, _ t: Double) -> Point {
+            Point(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)
+        }
+        switch self {
+        case .move, .close: return (start, self)
+        case .line(let end): return (mix(start, end, a), .line(to: mix(start, end, b)))
+        case .quadratic(let control, let end):
+            // Its point with each step along it at a fraction of its own.
+            func blossom(_ s: Double, _ t: Double) -> Point {
+                mix(mix(start, control, s), mix(control, end, s), t)
+            }
+            return (blossom(a, a), .quadratic(control: blossom(a, b), to: blossom(b, b)))
+        case .cubic(let control1, let control2, let end):
+            func blossom(_ r: Double, _ s: Double, _ t: Double) -> Point {
+                let (p, q, w) = (mix(start, control1, r), mix(control1, control2, r), mix(control2, end, r))
+                return mix(mix(p, q, s), mix(q, w, s), t)
+            }
+            return (
+                blossom(a, a, a),
+                .cubic(control1: blossom(a, a, b), control2: blossom(a, b, b), to: blossom(b, b, b))
+            )
         }
     }
 }

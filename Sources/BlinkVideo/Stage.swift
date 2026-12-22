@@ -49,7 +49,6 @@
             case box(DrawnShape)
             /// A line of text as its glyphs' outlines, and the text they were made from.
             case text(CAShapeLayer, shown: Picture.Text)
-            case line(DrawnLine)
             case shape(DrawnShape)
             /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
             case masked(holder: CALayer, mask: CALayer)
@@ -63,7 +62,6 @@
                 switch self {
                 case .box(let box): box.layers
                 case .text(let layer, _): [layer]
-                case .line(let line): [line.stroke, line.arrowheads]
                 case .shape(let shape): shape.layers
                 case .masked(let holder, _): [holder]
                 case .filtered(let holder): [holder]
@@ -80,10 +78,6 @@
             let picture: CALayer
 
             var layers: [CALayer] { [shape, gradient, picture] }
-        }
-        private struct DrawnLine {
-            let stroke: CAShapeLayer
-            let arrowheads: CAShapeLayer
         }
 
         init(
@@ -262,7 +256,6 @@
                 switch item {
                 case .box(let box): show(box, depth: depth, in: parent)
                 case .text(let text): show(text, depth: depth, in: parent)
-                case .line(let line): show(line, depth: depth, in: parent)
                 case .path(let painted): show(painted, depth: depth, in: parent)
                 case .masked(let masked): show(masked, depth: depth, in: parent)
                 case .filtered(let filtered): show(filtered, depth: depth, in: parent)
@@ -406,18 +399,21 @@
             (layer.fillColor, layer.strokeColor) = stroke == nil ? (color, nil) : (nil, color)
             guard let stroke else { return }
             (layer.lineWidth, layer.lineCap) = (stroke.width.points, Self.lineCap(stroke.cap))
-            (layer.strokeStart, layer.strokeEnd) = (stroke.from, stroke.to)
         }
 
-        /// A gradient shown through a path or its edge, both where they are in the scene: a layer as big as what shows,
+        /// A gradient shown through a path or its edge, both where they are in the scene: a square layer around what shows,
         /// whose ends Core Animation takes as fractions of it.
         private func show(
             _ gradient: Picture.Gradient, through path: CGPath, stroke: Picture.Stroke?, on layer: CAGradientLayer
         ) {
             // Square ends reach past half the width, never past all of it.
             let edge = stroke?.width.points ?? 0
-            let frame = path.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge)
-            guard frame.width > 0, frame.height > 0 else { return }
+            let shown = path.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge)
+            guard shown.width > 0, shown.height > 0 else { return }
+            // Square, as Core Animation slants a gradient's colours with its layer's sides: only in a square do they stay
+            // straight across the way it goes.
+            let side = max(shown.width, shown.height)
+            let frame = CGRect(origin: shown.origin, size: CGSize(width: side, height: side))
             func end(_ point: Point) -> CGPoint {
                 CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
             }
@@ -454,40 +450,6 @@
             drawn[text.identity] = .text(layer, shown: text)
         }
 
-        /// A line: its stroke trimmed as Core Animation trims, with `strokeStart` and `strokeEnd`, and its arrowheads.
-        private func show(_ line: Picture.Line, depth: Int, in parent: CALayer) {
-            let layers: DrawnLine
-            if case .line(let existing) = drawn[line.identity] {
-                layers = existing
-            } else {
-                layers = DrawnLine(stroke: CAShapeLayer(), arrowheads: CAShapeLayer())
-                layers.stroke.fillColor = nil
-                layers.stroke.lineJoin = .round
-                parent.addSublayer(layers.stroke)
-                parent.addSublayer(layers.arrowheads)
-                drawn[line.identity] = .line(layers)
-            }
-            let drawing = line.drawing
-            layers.stroke.path = Self.cgPath(drawing.path)
-            layers.stroke.strokeStart = drawing.from
-            layers.stroke.strokeEnd = drawing.to
-            layers.stroke.strokeColor = Self.cgColor(line.color)
-            layers.stroke.lineWidth = line.width.points
-            layers.stroke.lineCap = Self.lineCap(line.cap)
-            let heads = CGMutablePath()
-            for head in drawing.arrowheads {
-                heads.addLines(between: head.map { CGPoint(x: $0.x, y: $0.y) })
-                heads.closeSubpath()
-            }
-            layers.arrowheads.path = heads
-            layers.arrowheads.fillColor = Self.cgColor(line.color)
-            for layer in [layers.stroke, layers.arrowheads] {
-                layer.opacity = Float(line.opacity.value)
-                layer.zPosition = CGFloat(depth * 2 + 1)
-                layer.isHidden = false
-            }
-        }
-
         private func show(_ shape: Picture.PaintedPath, depth: Int, in parent: CALayer) {
             let layers: DrawnShape
             if case .shape(let existing) = drawn[shape.identity] {
@@ -497,8 +459,10 @@
                 layers = made(in: parent)
                 drawn[shape.identity] = .shape(layers)
             }
+            // Cut already, not with the layer's own `strokeEnd`, which measures a curve otherwise.
             paint(
-                layers, Self.cgPath(shape.path), with: shape.paint, frame: frames[shape.identity], stroke: shape.stroke,
+                layers, Self.cgPath(shape.shown), with: shape.paint, frame: frames[shape.identity],
+                stroke: shape.stroke,
                 opacity: shape.opacity, depth: depth)
         }
 

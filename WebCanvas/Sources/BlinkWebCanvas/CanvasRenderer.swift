@@ -135,7 +135,6 @@ public final class CanvasRenderer {
             switch item {
             case .box(let box): try draw(box, on: context)
             case .text(let text): try draw(text, on: context)
-            case .line(let line): try draw(line, on: context)
             case .path(let painted): try draw(painted, on: context)
             case .masked(let masked): try draw(masked, on: context, depth: depth)
             case .filtered(let filtered): try draw(filtered, on: context, depth: depth)
@@ -392,25 +391,6 @@ public final class CanvasRenderer {
         }
         if !shown.isExact { drewEveryFrame = false }
         return shown.frame
-    }
-
-    /// A line: its path stroked as far as it's drawn on, with the canvas's own dash, and its arrowheads.
-    private func draw(_ line: Picture.Line, on context: CanvasContext) throws(JSException) {
-        try context.setTransform(1, 0, 0, 1, 0, 0)
-        try context.setGlobalAlpha(line.opacity.value)
-        let drawing = line.drawing
-        try stroke(
-            drawing.path, from: drawing.from, to: drawing.to, .color(line.color), width: line.width, cap: line.cap,
-            on: context)
-        try context.setFillStyle(Self.css(line.color))
-        for head in drawing.arrowheads {
-            guard let tip = head.first else { continue }
-            try context.beginPath()
-            try context.moveTo(tip.x, tip.y)
-            for corner in head.dropFirst() { try context.lineTo(corner.x, corner.y) }
-            try context.closePath()
-            try context.fill()
-        }
     }
 
     private func draw(_ shape: Picture.PaintedPath, on context: CanvasContext) throws(JSException) {
