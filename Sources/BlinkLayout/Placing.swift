@@ -100,9 +100,11 @@ extension Composition {
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.mapLinearly { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
-            case .path(let path): (.path(Layer.PaintedPath(path)), .constant(path.size))
+            case .path(let path):
+                (.shape(Layer.Shape(outline: path._outline, paint: path.paint)), .constant(path.size))
             // A shape fills the room it's offered, as a box does.
-            case .shape(let outline, let paint): (Layer.Content(outline, paint, in: inner), .constant(inner))
+            case .shape(let outline, let paint):
+                (.shape(Layer.Shape(outline: outline, paint: paint)), .constant(inner))
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
             // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
@@ -161,7 +163,11 @@ extension Composition {
         // it is, how big what fills its frame is, and how scaled what's as big as itself is.
         let move = tree.moves[identity]
         let placement = move?.placement(node.placement, at: node.anchor) ?? node.placement
-        let fills = if case .box = content { true } else { false }
+        let fills =
+            switch content {
+            case .box, .shape: true
+            default: false
+            }
         let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
         let natural = fills ? move?.size(settled, inside: node.padding) ?? settled : settled
         tree.note(node, identity, timing: timing)
@@ -201,7 +207,8 @@ extension Composition {
                 switch background {
                 case .box(let box): (.box(Layer.Box(box)), filling(box.size, frame))
                 case .shape(let outline, let paint):
-                    (Layer.Content(outline, paint, in: frame.value(at: .start, .none)), frame)
+
+                    (.shape(Layer.Shape(outline: outline, paint: paint)), frame)
                 }
             tree.add(
                 behind, in: identity, slot: .zero,
@@ -365,7 +372,7 @@ extension Layer {
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .box, .text, .path, .image, .video: self.content
+            case .box, .text, .shape, .image, .video: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity),

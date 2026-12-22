@@ -85,12 +85,22 @@ extension Layer {
                 }
             }
             return paths.isEmpty ? nil : .union(paths.map { .path($0) })
-        case .path(let painted):
-            switch painted.paint {
-            case .fill(let color): return opaque(color) ? .path(painted.path) : nil
+        case .shape(let shape):
+            let frame = size.value(at: own, inputs)
+            let geometry = shape.outline.value(at: own, inputs).geometry(in: frame)
+            switch shape.paint {
+            case .fill(let color):
+                guard opaque(color) else { return nil }
+                switch geometry {
+                case .rect(let origin, let size, let radius):
+                    let rect = Outline.rect(size, radius: radius.points)
+                    return origin == .zero
+                        ? rect : .placed(rect, Transform(a: 1, b: 0, c: 0, d: 1, x: origin.x, y: origin.y))
+                case .path(let path): return .path(Path(path))
+                }
             case .stroke(let stroke):
                 guard opaque(stroke.color) else { return nil }
-                return .stroke(painted.path, width: stroke.width.value(at: own, inputs).points)
+                return .stroke(Path(geometry.path(in: frame)), width: stroke.width.value(at: own, inputs).points)
             }
         case .line(let line):
             guard opaque(line.color) else { return nil }

@@ -167,6 +167,18 @@ extension Layer {
                 })
         }
 
+        /// Whether it's made of the same segments as another, in the same order: what SVG can blend.
+        public func blends(with other: Path) -> Bool {
+            segments.count == other.segments.count
+                && zip(segments, other.segments).allSatisfy { pair in
+                    switch pair {
+                    case (.move, .move), (.line, .line), (.quadratic, .quadratic), (.cubic, .cubic), (.close, .close):
+                        true
+                    default: false
+                    }
+                }
+        }
+
         /// Its subpaths, each starting at its own move, as paths of their own.
         public var subpaths: [Path] {
             var paths: [Path] = []

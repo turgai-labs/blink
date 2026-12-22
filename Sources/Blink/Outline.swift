@@ -32,13 +32,7 @@ public struct Outline: Interpolatable {
 
     public func geometry(in frame: Size) -> Geometry { geometry(frame) }
 
-    public func path(in frame: Size) -> Path {
-        switch geometry(frame) {
-        case .rect(let origin, let size, let radius):
-            Path.rounded(size, radius: radius.points).moved(x: origin.x, y: origin.y, in: frame)
-        case .path(let path): path
-        }
-    }
+    public func path(in frame: Size) -> Path { geometry(frame).path(in: frame) }
 
     /// Two outlines blended are, in every frame, what each is there blended.
     public static func interpolate(_ from: Outline, _ to: Outline, _ progress: Double) -> Outline {
@@ -59,6 +53,15 @@ public struct Outline: Interpolatable {
 }
 
 extension Outline.Geometry {
+    /// Its path, in the frame it's in.
+    public func path(in frame: Size) -> Path {
+        switch self {
+        case .rect(let origin, let size, let radius):
+            Path.rounded(size, radius: radius.points).moved(x: origin.x, y: origin.y, in: frame)
+        case .path(let path): path
+        }
+    }
+
     static func rounded(origin: Point, size: Size, cornerRadius: Distance) -> Self {
         let most = Distance(clamping: min(size.width.points, size.height.points) / 2)
         return .rect(origin: origin, size: size, cornerRadius: min(cornerRadius, most))

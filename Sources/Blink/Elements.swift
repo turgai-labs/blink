@@ -38,7 +38,7 @@ public enum ElementBuilder {
 /// What's drawn behind an element, filling its frame: a box, or a shape painted.
 public enum Background {
     case box(Box)
-    case shape(ShapeData, Path.Paint)
+    case shape(Animated<Outline>, Path.Paint)
 }
 
 public struct Node: Element {
@@ -49,7 +49,7 @@ public struct Node: Element {
         case line(Line)
         case path(Path)
         /// A shape, painted: what a `Shape` is drawn as.
-        case shape(ShapeData, Path.Paint)
+        case shape(Animated<Outline>, Path.Paint)
         case image(Image)
         case video(Video)
         /// A sound: nothing to draw, and no room taken.

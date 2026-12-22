@@ -27,7 +27,7 @@ extension SVGRenderer {
                     }
                     switch layer.content {
                     case .group(let held), .masked(let held, mask: _): walk(held, chain: here, before: earlier)
-                    case .box, .text, .line, .path, .image, .video: break
+                    case .box, .text, .line, .shape, .image, .video: break
                     }
                 }
             }
@@ -101,6 +101,32 @@ extension Rect {
 }
 
 extension SVGRenderer.Drawing {
+    /// The corners' radius of a shape over the scene, while it's a rounded rectangle filling its frame; none when it's
+    /// ever anything else.
+    private func filling(_ shape: Layer.Shape, layer: Layer, timing: Timing) -> SVGRenderer.Keys<Distance>? {
+        guard case .fill = shape.paint,
+            let rects = rectangles(shape.outline, size: layer.size, timing: timing),
+            rects.moments.indices.allSatisfy({ index in
+                rects.values[index].origin == .zero
+                    && rects.values[index].size == layer.size.value(at: timing.own(rects.moments[index]), inputs)
+            })
+        else { return nil }
+        let radii = rects.map(\.radius)
+        return Set(radii.values).count == 1 ? .constant(radii.values[0]) : radii
+    }
+
+    /// A box's radius, or a rounded rectangle's, at a moment of its own.
+    private func radius(of layer: Layer, at own: Moment) -> Distance {
+        switch layer.content {
+        case .box(let box): return box.radius.value(at: own, inputs)
+        case .shape(let shape):
+            let geometry = shape.outline.value(at: own, inputs).geometry(in: layer.size.value(at: own, inputs))
+            if case .rect(_, _, let radius) = geometry { return radius }
+            return .zero
+        default: return .zero
+        }
+    }
+
     /// Glass, in its layer's own space, so it moves, scales and turns with it: what's behind it copied and turned
     /// back into the scene's space, then softened, bent at its rim by a map of its shape, coloured as Apple's glass
     /// colours, tinted and lit, through its shape; under it its shadow, around it its outline. A box's map is in nine
@@ -108,8 +134,14 @@ extension SVGRenderer.Drawing {
     func glass(_ look: Glass, over shape: String, layer: Layer, filter index: Int, timing: Timing) -> String {
         let optics = GlassOptics(look.variant)
         let name = "\(SVGRenderer.Format.id("blink-glass", layer.identity))-\(index)"
-        let box: Layer.Box? = if case .box(let box) = layer.content { box } else { nil }
         let sizes = keys(layer.size, timing: timing)
+        // The corners' radius of a box, or of a shape that's one: a rounded rectangle always filling its frame.
+        let box: SVGRenderer.Keys<Distance>? =
+            switch layer.content {
+            case .box(let box): keys(box.radius, timing: timing)
+            case .shape(let shape): filling(shape, layer: layer, timing: timing)
+            default: nil
+            }
         let (width, height) = (
             sizes.values.map(\.width.points).max() ?? 0, sizes.values.map(\.height.points).max() ?? 0
         )
@@ -118,14 +150,14 @@ extension SVGRenderer.Drawing {
         let measures: SVGRenderer.Keys<Measures> =
             box.map { box in
                 let fixed =
-                    keys(box.radius, timing: timing).values.count == 1
+                    box.values.count == 1
                     && Set(sizes.values.map { min($0.width.points, $0.height.points) }).count == 1
                 return fixed
-                    ? .constant(Measures(size: sizes.values[0], radius: keys(box.radius, timing: timing).values[0]))
+                    ? .constant(Measures(size: sizes.values[0], radius: box.values[0]))
                     : sampled(from: .start, to: end) { moment in
                         Measures(
                             size: layer.size.value(at: timing.own(moment), inputs),
-                            radius: box.radius.value(at: timing.own(moment), inputs))
+                            radius: radius(of: layer, at: timing.own(moment)))
                     }
             } ?? .constant(Measures(size: sizes.values[0], radius: .zero))
         let softness = measures.map { optics.softness(inner: $0.inner) }

@@ -344,11 +344,18 @@
             show(masked.mask, in: layers.mask)
         }
 
+        /// Takes away what an element was drawn with, when it's now drawn with something else: a shape on its way from a
+        /// star to a circle is a path, then a box.
+        private func forget(_ identity: Identity) {
+            for layer in drawn.removeValue(forKey: identity)?.layers ?? [] { layer.removeFromSuperlayer() }
+        }
+
         private func show(_ box: Picture.Box, depth: Int, in parent: CALayer) {
             let layers: DrawnBox
             if case .box(let existing) = drawn[box.identity] {
                 layers = existing
             } else {
+                forget(box.identity)
                 layers = made(for: box.identity, in: parent)
             }
             let path = CGPath(
@@ -460,6 +467,7 @@
             if case .shape(let existing) = drawn[shape.identity] {
                 layer = existing
             } else {
+                forget(shape.identity)
                 layer = CAShapeLayer()
                 layer.lineJoin = .round
                 parent.addSublayer(layer)

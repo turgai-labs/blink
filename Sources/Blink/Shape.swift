@@ -5,13 +5,13 @@
 public protocol Shape: Element {
     /// Its outline in a frame this big, from the frame's top left.
     func path(in size: Size) -> Path
-    /// The shape as data, which layout reads: Blink's own say what they are, so a rectangle's corners can move as a
-    /// box's do; one you make is its path. Written by Blink, not by shapes you make.
-    var _outline: ShapeData { get }
+    /// The shape as data, which layout reads: its outline over time, which moves as any value does. One you make is its
+    /// path. Written by Blink, not by shapes you make.
+    var _outline: Animated<Outline> { get }
 }
 
 extension Shape {
-    public var _outline: ShapeData { .path { self.path(in: $0) } }
+    public var _outline: Animated<Outline> { .constant(.path { self.path(in: $0) }) }
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.shape(_outline, .fill(.constant(.white))))] }
 
@@ -33,29 +33,32 @@ extension Shape {
 
 /// A shape painted: what `fill` and `stroke` make of one.
 public struct Painted: Element {
-    let outline: ShapeData
+    let outline: Animated<Outline>
     let paint: Path.Paint
 
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.shape(outline, paint))] }
 }
 
-/// What shapes are as data, which layout reads, as a filter is what effects are.
-public enum ShapeData {
-    /// A rectangle filling the frame, its corners rounded, never past half its shorter side: a radius that large is a
-    /// capsule.
-    case rect(cornerRadius: Animated<Distance>)
-    /// The biggest circle in the frame, in its middle.
-    case circle
-    /// Any outline, for a frame of a size.
-    case path((Size) -> Path)
+/// A shape on its way from one to another, as far as `progress` says: 0 is all the first, 1 all the second. What it is
+/// between is how outlines blend.
+public struct Morph: Shape {
+    public let _outline: Animated<Outline>
+
+    public init(from: some Shape, to: some Shape, progress: some AnimatedConvertible<Double>) {
+        _outline = from._outline.blending(to: to._outline, by: progress.animated)
+    }
+    public init(from: some Shape, to: some Shape, progress: Double) {
+        self.init(from: from, to: to, progress: Animated.constant(progress))
+    }
+    public func path(in size: Size) -> Path { _outline.value(at: .start, .none).path(in: size) }
 }
 
 /// A rectangle filling its frame.
 public struct Rectangle: Shape {
     public init() {}
     public func path(in size: Size) -> Path { Path.rounded(size, radius: 0) }
-    public var _outline: ShapeData { .rect(cornerRadius: .constant(.zero)) }
+    public var _outline: Animated<Outline> { .constant(.rect(cornerRadius: .zero)) }
 }
 
 /// A rectangle filling its frame, its corners rounded; a radius past half its shorter side rounds it no further.
@@ -67,14 +70,16 @@ public struct RoundedRectangle: Shape {
     public func path(in size: Size) -> Path {
         Path.rounded(size, radius: cornerRadius.value(at: .start, .none).points)
     }
-    public var _outline: ShapeData { .rect(cornerRadius: cornerRadius) }
+    public var _outline: Animated<Outline> { cornerRadius.mapLinearly { .rect(cornerRadius: $0) } }
 }
 
 /// A rectangle filling its frame, rounded at each end as far as it goes.
 public struct Capsule: Shape {
     public init() {}
     public func path(in size: Size) -> Path { Path.rounded(size, radius: .greatestFiniteMagnitude) }
-    public var _outline: ShapeData { .rect(cornerRadius: .constant(Distance(clamping: .greatestFiniteMagnitude))) }
+    public var _outline: Animated<Outline> {
+        .constant(.rect(cornerRadius: Distance(clamping: .greatestFiniteMagnitude)))
+    }
 }
 
 /// The biggest circle in its frame, in its middle.
@@ -85,7 +90,7 @@ public struct Circle: Shape {
         return Path.rounded(Size(width: Distance(clamping: side), height: Distance(clamping: side)), radius: side / 2)
             .moved(x: (size.width.points - side) / 2, y: (size.height.points - side) / 2, in: size)
     }
-    public var _outline: ShapeData { .circle }
+    public var _outline: Animated<Outline> { .constant(.circle) }
 }
 
 /// A path is a shape: its data fitted into the frame it's given, whole and in the middle, as it's drawn.

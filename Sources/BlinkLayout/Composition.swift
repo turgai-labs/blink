@@ -202,7 +202,7 @@ public struct Layer {
         case box(Box)
         case text(Text)
         case line(Line)
-        case path(PaintedPath)
+        case shape(Shape)
         case image(Image)
         case video(Video)
         case group([Layer])
@@ -216,18 +216,16 @@ public struct Layer {
         switch content {
         case .group(let layers): layers
         case .masked(let layers, let mask): layers + mask
-        case .box, .text, .line, .path, .image, .video: []
+        case .box, .text, .line, .shape, .image, .video: []
         }
     }
 
-    /// A path fitted into the frame, filled or stroked: its view box scaled to fit the frame, whole and in the middle.
-    public struct PaintedPath {
-        /// In the frame's space.
-        public let path: Path
+    /// An outline in the frame, whatever size that is then, filled or stroked.
+    public struct Shape {
+        public let outline: Animated<Outline>
         public let paint: Blink.Path.Paint
 
-        init(_ path: Blink.Path) { (self.path, paint) = (Path(fitting: path), path.paint) }
-        init(path: Path, paint: Blink.Path.Paint) { (self.path, self.paint) = (path, paint) }
+        public typealias Outline = Blink.Outline
     }
 
     /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
@@ -818,28 +816,33 @@ public struct Picture {
                             color: value(line.color), width: value(line.width).scaled(scale), cap: line.cap,
                             opacity: opacity))
                 ]
-            case .path(let painted):
-                let paint: PaintedPath.Paint =
-                    switch painted.paint {
-                    case .fill(let color): .fill(value(color))
-                    case .stroke(let stroke):
-                        {
-                            func clamped(_ fraction: Double) -> Double {
-                                fraction.isFinite ? min(1, max(0, fraction)) : 0
-                            }
-                            let (from, to) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
-                            return .stroke(
-                                value(stroke.color), width: value(stroke.width).scaled(scale), cap: stroke.cap,
-                                from: min(from, to), to: max(from, to))
-                        }()
-                    }
-                return [
+            case .shape(let shape):
+                let geometry = value(shape.outline).geometry(in: size)
+                func path(_ paint: PaintedPath.Paint) -> Item {
                     .path(
                         PaintedPath(
-                            identity: layer.identity, path: painted.path.map(inner.point), paint: paint,
-                            opacity: opacity)
-                    )
-                ]
+                            identity: layer.identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
+                            paint: paint, opacity: opacity))
+                }
+                // A rounded rectangle is a box, which every output draws as one.
+                func box(_ paint: Paint) -> Item? {
+                    guard case .rect(let origin, let size, let radius) = geometry else { return nil }
+                    let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
+                    return .box(
+                        Box(
+                            identity: layer.identity, center: inner.point(middle), size: size.scaled(scale),
+                            rotation: rotation, radius: radius.scaled(scale), paint: paint, opacity: opacity))
+                }
+                switch shape.paint {
+                case .fill(let color): return [box(.fill(value(color))) ?? path(.fill(value(color)))]
+                case .stroke(let stroke):
+                    func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
+                    let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
+                    let (from, to) = (min(a, b), max(a, b))
+                    let (color, width) = (value(stroke.color), value(stroke.width).scaled(scale))
+                    let whole = from == 0 && to == 1 ? box(.stroke(color, width: width)) : nil
+                    return [whole ?? path(.stroke(color, width: width, cap: stroke.cap, from: from, to: to))]
+                }
             case .image(let image):
                 return [
                     .image(
@@ -906,27 +909,7 @@ extension Composition {
     }
 }
 
-extension Layer.Content {
-    /// A shape painted, filling a frame this big: a rectangle as a box, so its corners can move and every output draws
-    /// it as one; any other outline as a path fitted to the frame.
-    init(_ outline: ShapeData, _ paint: Blink.Path.Paint, in size: Size) {
-        switch outline {
-        case .rect(let radius):
-            let painted: Blink.Box.Paint =
-                switch paint {
-                case .fill(let color): .fill(color)
-                case .stroke(let stroke): .stroke(stroke.color, width: stroke.width)
-                }
-            self = .box(Layer.Box(radius: radius, paint: painted))
-        case .circle:
-            self = .path(Layer.PaintedPath(path: Layer.Path(Circle().path(in: size)), paint: paint))
-        case .path(let path):
-            self = .path(Layer.PaintedPath(path: Layer.Path(path(size)), paint: paint))
-        }
-    }
-}
-
 extension Layer.Path {
     /// A path element's geometry as it is, in its own view box.
-    init(_ path: Blink.Path) { self.init(start: path.start, segments: path.segments) }
+    public init(_ path: Blink.Path) { self.init(start: path.start, segments: path.segments) }
 }

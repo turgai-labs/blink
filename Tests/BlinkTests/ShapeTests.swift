@@ -1,55 +1,88 @@
 import Blink
 import BlinkLayout
+import BlinkWeb
 import Testing
 
 struct ShapeTests {
-    static func layer(_ scene: Scene) -> Layer? {
-        Composition(scene, measure: CompositionTests.measure).everyLayer.first {
-            switch $0.content {
+    static func scene(@ElementBuilder _ elements: () -> Elements) -> Scene {
+        Scene(size: Size(width: 400, height: 200), length: .seconds(2)) { elements() }
+    }
+    /// The first shape drawn at a moment: a box, or a path.
+    static func drawn(_ scene: Scene, at moment: Moment = .start) -> Picture.Item? {
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).everyItem.first {
+            switch $0 {
             case .box, .path: true
             default: false
             }
         }
     }
+    static func box(_ scene: Scene, at moment: Moment = .start) -> Picture.Box? {
+        if case .box(let box) = drawn(scene, at: moment) { box } else { nil }
+    }
+    static var star: Path {
+        Path("M50 5L61 39L97 39L68 60L79 95L50 74L21 95L32 60L3 39L39 39Z", in: Size(width: 100, height: 100))
+    }
+    static var progress: Track<Double> { Track(0).move(to: 1, over: .seconds(2), .linear) }
 
     @Test func aRoundedShapeIsABox() {
-        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            RoundedRectangle(cornerRadius: 12).fill(.white).frame(width: 100, height: 60)
-        }
-        guard case .box(let box) = Self.layer(scene)?.content else {
-            Issue.record("not a box")
-            return
-        }
-        #expect(box.radius.value(at: .start, .none) == 12)
+        let scene = Self.scene { RoundedRectangle(cornerRadius: 12).fill(.white).frame(width: 100, height: 60) }
+        #expect(Self.box(scene)?.radius == 12 && Self.box(scene)?.size == Size(width: 100, height: 60))
     }
 
+    /// 60 across, in the middle of 100, and as round as it goes.
     @Test func aCircleIsTheBiggestInItsFrame() {
-        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Circle().frame(width: 100, height: 60)
-        }
-        guard case .path(let shape) = Self.layer(scene)?.content else {
-            Issue.record("not a path")
-            return
-        }
-        // Its leftmost and rightmost points: 60 across, in the middle of 100.
-        let xs =
-            [shape.path.start.x]
-            + shape.path.segments.compactMap { segment -> Double? in
-                if case .cubic(_, _, let to) = segment { to.x } else { nil }
-            }
-        #expect(abs((xs.min() ?? 0) - 20) < 0.001 && abs((xs.max() ?? 0) - 80) < 0.001)
+        let box = Self.box(Self.scene { Circle().frame(width: 100, height: 60) })
+        #expect(box?.size == Size(width: 60, height: 60) && box?.radius == 30)
+        #expect(box?.center == Point(x: 200, y: 100))
     }
 
     @Test func glassGoesInAnyShape() {
-        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
-            Text("Play").padding(Insets(10)).glassEffect(.regular, in: .circle)
+        let scene = Self.scene { Text("Play").padding(Insets(10)).glassEffect(.regular, in: .circle) }
+        let glassy = Composition(scene, measure: CompositionTests.measure).picture(at: .start).everyItem.compactMap {
+            if case .filtered(let filtered) = $0 { filtered.items.first } else { nil }
         }
-        let glassy = Composition(scene, measure: CompositionTests.measure).everyLayer.first {
-            $0.filters.contains { if case .glass = $0 { true } else { false } }
-        }
-        guard case .path = glassy?.content else {
-            Issue.record("the pane isn't the circle")
+        guard case .box(let pane) = glassy.first else {
+            Issue.record("no pane")
             return
         }
+        #expect(pane.size.width == pane.size.height && pane.radius.points == pane.size.width.points / 2)
+    }
+
+    /// A corner radius that moves is a track of outlines: time is in the track, not in the outline.
+    @Test func aMovingRadiusIsATrackOfOutlines() {
+        let shape = RoundedRectangle(
+            cornerRadius: Track(Distance(clamping: 0)).move(to: 20, over: .seconds(2), .linear))
+        guard case .track = shape._outline else {
+            Issue.record("not a track")
+            return
+        }
+        #expect(Self.box(Self.scene { shape.frame(width: 100, height: 60) }, at: .seconds(1))?.radius == 10)
+    }
+
+    /// Between two of the family a morph is a box all the way, which SVG writes as a rectangle.
+    @Test func aCircleMorphsIntoACard() {
+        let scene = Self.scene {
+            Morph(from: .circle, to: .rect(cornerRadius: 10), progress: Self.progress).fill(.white)
+                .frame(width: 200, height: 100)
+        }
+        let halfway = Self.box(scene, at: .seconds(1))
+        #expect(halfway?.size == Size(width: 150, height: 100) && halfway?.radius == 30)
+        let svg = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
+        #expect(svg.contains("<rect") && !svg.contains("<path"))
+    }
+
+    /// Between any others it's a path that changes; it's drawn as what it is at either end, and SVG animates its data.
+    @Test func aStarMorphsIntoACircle() {
+        let scene = Self.scene {
+            Morph(from: Self.star, to: .circle, progress: Self.progress).fill(.white).frame(width: 100, height: 100)
+        }
+        guard case .path(let first) = Self.drawn(scene), case .path(let halfway) = Self.drawn(scene, at: .seconds(1))
+        else {
+            Issue.record("not paths")
+            return
+        }
+        #expect(first.path != halfway.path)
+        let svg = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
+        #expect(svg.contains("attributeName=\"d\""))
     }
 }

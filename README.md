@@ -93,6 +93,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Transitions.** An element in a `Run` comes in as the run starts and goes out once it's cut, as SwiftUI's
   `.transition` says, when the run animates the change: `Run(from: title, until: next) { Text("Hello")
   .transition(.opacity) }.animation(.slowInOut, over: .seconds(0.4))`. `.move(edge:)` moves it by its own size.
+- **Shapes that change.** An outline is a value, as a colour is, so it moves as any other: `Morph(from: star, to: .circle,
+  progress: track)` is a shape on its way from one to the other, filled or stroked. Rectangles, capsules and circles
+  blend into each other in exact numbers; any other two by their points, corners kept.
 - **Matched geometry.** Elements given the same `.matchedGeometryEffect(id:in:)` take each other's frames as one run
   gives way to another: the one coming in starts in the frame of the one before and ends in its own, wherever layout put
   them. A box fills the frame; text, as big as what it says, is scaled to fit it.

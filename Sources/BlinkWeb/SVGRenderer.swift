@@ -223,7 +223,7 @@ extension SVGRenderer {
             case .text(let text): return self.text(text, timing: timing)
             case .line(let line): return self.line(line, timing: timing)
             case .video: preconditionFailure("BlinkWeb doesn't draw video yet")
-            case .path(let painted): return self.shape(painted, timing: timing)
+            case .shape(let shape): return self.shape(shape, size: layer.size, timing: timing)
             case .image(let image):
                 // The file's picture, a pixel a point, scaled to where it's drawn.
                 let (x, y) = (
@@ -412,15 +412,98 @@ extension SVGRenderer {
             }.joined()
         }
 
+        /// What a shape is over the scene as rounded rectangles, one at each of its size's keys or moment by moment; none
+        /// when it's ever anything else.
+        func rectangles(_ outline: Animated<Outline>, size: Animated<Size>, timing: Timing) -> Keys<Rounded>? {
+            func rounded(_ outline: Outline, _ size: Size) -> Rounded? {
+                guard case .rect(let origin, let filled, let radius) = outline.geometry(in: size) else { return nil }
+                return Rounded(origin: origin, size: filled, radius: radius)
+            }
+            let sizes = keys(size, timing: timing)
+            if case .constant(let still) = outline, sizes.values.count == 1 {
+                return rounded(still, sizes.values[0]).map { .constant($0) }
+            }
+            // Cheaply, before working out every moment: whether what it's made of is all rounded rectangles.
+            guard outline.values.allSatisfy({ rounded($0, sizes.values[0]) != nil }) else { return nil }
+            let all = sampled(from: .start, to: end) { moment in
+                rounded(
+                    outline.value(at: timing.own(moment), inputs), size.value(at: timing.own(moment), inputs))
+            }
+            let values = all.values.compactMap { $0 }
+            return values.count == all.values.count
+                ? Keys(moments: all.moments, values: values, curves: all.curves) : nil
+        }
+        struct Rounded: Hashable {
+            let origin: Point
+            let size: Size
+            let radius: Distance
+        }
+
+        /// A shape that's always a rounded rectangle, as a rectangle SVG draws exactly.
+        private func rounded(_ shape: Layer.Shape, size: Animated<Size>, timing: Timing) -> String? {
+            guard let rects = rectangles(shape.outline, size: size, timing: timing) else { return nil }
+            let paint: [Attribute]
+            switch shape.paint {
+            case .fill(let color): paint = [attribute("fill", keys(color, timing: timing).map(Format.color))]
+            case .stroke(let stroke):
+                guard case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to, from <= 0,
+                    to >= 1
+                else { return nil }
+                paint = [
+                    .plain("fill=\"none\""), attribute("stroke", keys(stroke.color, timing: timing).map(Format.color)),
+                    attribute("stroke-width", keys(stroke.width, timing: timing).map { Format.number($0.points) }),
+                ]
+            }
+            // While it fills the frame its size is the frame's, whose own keys are exact.
+            let frame = keys(size, timing: timing)
+            let fills = rects.values.indices.allSatisfy { index in
+                let whole = size.value(at: timing.own(rects.moments[index]), inputs)
+                return rects.values[index].origin == .zero && rects.values[index].size == whole
+            }
+            let place: [Attribute] =
+                fills
+                ? [
+                    attribute("width", frame.map { Format.number($0.width.points) }),
+                    attribute("height", frame.map { Format.number($0.height.points) }),
+                ]
+                : [
+                    attribute("x", collapsed(rects.map { Format.number($0.origin.x) })),
+                    attribute("y", collapsed(rects.map { Format.number($0.origin.y) })),
+                    attribute("width", collapsed(rects.map { Format.number($0.size.width.points) })),
+                    attribute("height", collapsed(rects.map { Format.number($0.size.height.points) })),
+                ]
+            return element("rect", place + [attribute("rx", rects.map { Format.number($0.radius.points) })] + paint)
+        }
+
+        /// A shape's outline as path data. One that changes is followed moment by moment: between two paths of the same
+        /// segments SVG blends point by point; where they aren't, it steps from one to the next.
+        private func path(_ outline: Animated<Outline>, size: Animated<Size>, timing: Timing) -> Attribute {
+            func data(_ moment: Moment) -> Layer.Path {
+                let own = timing.own(moment)
+                return Layer.Path(outline.value(at: own, inputs).path(in: size.value(at: own, inputs)))
+            }
+            guard !(outline.isConstant && size.isConstant) else { return .plain("d=\"\(Format.path(data(.start)))\"") }
+            let paths = sampled(from: .start, to: end, data)
+            let written = collapsed(paths.map(Format.path))
+            let alike = paths.values.dropFirst().allSatisfy { $0.blends(with: paths.values[0]) }
+            guard written.values.count > 1, !alike else { return attribute("d", written) }
+            return Attribute(
+                fixed: "d=\"\(written.values[0])\"",
+                animation: "<animate attributeName=\"d\" values=\"\(written.values.joined(separator: ";"))\" "
+                    + "keyTimes=\"\(written.moments.map(keyTime).joined(separator: ";"))\" calcMode=\"discrete\" "
+                    + "dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
+        }
+
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
         /// length of 1 long with SVG's own dash, showing its part of the fractions shown, so its trim runs across all
         /// its subpaths as the other renderers' does.
-        private func shape(_ shape: Layer.PaintedPath, timing: Timing) -> String {
-            let d = Format.path(shape.path)
+        private func shape(_ shape: Layer.Shape, size: Animated<Size>, timing: Timing) -> String {
+            if let rect = rounded(shape, size: size, timing: timing) { return rect }
+            let d = path(shape.outline, size: size, timing: timing)
             switch shape.paint {
             case .fill(let color):
                 return element(
-                    "path", [.plain("d=\"\(d)\""), attribute("fill", keys(color, timing: timing).map(Format.color))])
+                    "path", [d, attribute("fill", keys(color, timing: timing).map(Format.color))])
             case .stroke(let stroke):
                 let cap =
                     switch stroke.cap {
@@ -436,10 +519,13 @@ extension SVGRenderer {
                 if case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to,
                     from <= 0, to >= 1
                 {
-                    return element("path", look + [.plain("d=\"\(d)\"")])
+                    return element("path", look + [d])
                 }
                 func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-                let subpaths = shape.path.subpaths
+                // Only a path element is trimmed, and its outline doesn't change.
+                let still = Layer.Path(
+                    shape.outline.value(at: .start, inputs).path(in: size.value(at: .start, inputs)))
+                let subpaths = still.subpaths
                 let lengths = subpaths.map(\.length)
                 let total = lengths.reduce(0, +)
                 var before = 0.0
