@@ -141,9 +141,7 @@ public struct Node: Element {
     func framed(width: Distance?, height: Distance?) -> Node {
         guard case .shape(let drawn) = content else { return self }
         return replacing(
-            .shape(
-                Drawn(outline: drawn.outline, paint: drawn.paint, size: drawn.size.framed(width: width, height: height))
-            ))
+            .shape(drawn.sized(drawn.size.framed(width: width, height: height))))
     }
 
     /// The node, everything it was given kept, holding something else.

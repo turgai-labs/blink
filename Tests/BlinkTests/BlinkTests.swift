@@ -1,8 +1,9 @@
 import Blink
-import BlinkLayout
 import BlinkWeb
 import Foundation
 import Testing
+
+@testable import BlinkLayout
 
 struct TrackTests {
     let track = Track<Double>(0).hold(for: .seconds(1)).linear(to: 10, over: .seconds(2)).spring(
@@ -953,7 +954,7 @@ struct PathTests {
     /// Any shape's outline can be drawn on, and while it isn't all there it's a path, not a box.
     @Test func anyStrokedShapeDrawsOn() {
         let half = Circle().stroke(.white, width: 2).trim(to: 0.5).frame(width: 40, height: 40)
-        #expect(shape(half)?.paint == .stroke(.white, width: 2, cap: .round, from: 0, to: 0.5))
+        #expect(shape(half)?.stroke == .init(width: 2, cap: .round, from: 0, to: 0.5))
         let whole = Circle().stroke(.white, width: 2).trim(to: 1).frame(width: 40, height: 40)
         #expect(shape(whole) == nil)
     }
@@ -961,7 +962,7 @@ struct PathTests {
     @Test func aStrokedPathDrawsOnAsFarAsItsTrim() {
         let drawn = shape(
             Path("M0 0H10", in: Size(width: 10, height: 10)).stroke(.white, width: 2).trim(from: 0.25, to: 0.75))
-        #expect(drawn?.paint == .stroke(.white, width: 2, cap: .round, from: 0.25, to: 0.75))
+        #expect(drawn?.stroke == .init(width: 2, cap: .round, from: 0.25, to: 0.75))
     }
 }
 
@@ -1041,6 +1042,30 @@ struct GradientTests {
         #expect(own.start == Point(x: 150, y: 100) && own.end == Point(x: 250, y: 100))
         let svg = SVGRenderer.drawing(of: Composition(star, measure: CompositionTests.measure))
         #expect(svg.contains("<linearGradient") && svg.contains("fill=\"url(#"))
+    }
+
+    /// An edge takes any paint an inside does: a gradient across the frame, a rounded rectangle's as any other shape's,
+    /// and across all of it however much is drawn on, so SVG gives each part of a trimmed one the same gradient.
+    @Test func anEdgeTakesAGradient() {
+        let across = LinearGradient.linearGradient([.white, .black], from: .leading, to: .trailing)
+        let card = ShapeTests.box(
+            ShapeTests.scene { Rectangle().stroke(across, width: 4).frame(width: 100, height: 60) })
+        guard case .gradient(let gradient) = card?.paint else {
+            Issue.record("not a gradient")
+            return
+        }
+        #expect(card?.stroke == .init(width: 4, cap: .round, from: 0, to: 1))
+        #expect(gradient.start == Point(x: 150, y: 100) && gradient.end == Point(x: 250, y: 100))
+
+        let star = ShapeTests.scene { ShapeTests.star.stroke(across, width: 4).trim(to: 0.5) }
+        guard case .path(let half) = ShapeTests.drawn(star), case .gradient(let own) = half.paint else {
+            Issue.record("not a path with a gradient")
+            return
+        }
+        #expect(half.stroke == .init(width: 4, cap: .round, from: 0, to: 0.5))
+        #expect(own.start == Point(x: 150, y: 100) && own.end == Point(x: 250, y: 100))
+        let svg = SVGRenderer.drawing(of: Composition(star, measure: CompositionTests.measure))
+        #expect(svg.components(separatedBy: "<linearGradient").count == 2 && svg.contains("stroke=\"url(#"))
     }
 }
 

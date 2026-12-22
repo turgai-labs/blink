@@ -190,8 +190,8 @@ struct MatchedGeometryTests {
             }
             return Self.boxes(scene, at: 1).first?.paint
         }
-        #expect(starting(.geometry) == .fill(.white))
-        #expect(starting([.geometry, .color]) == .fill(.black))
+        #expect(starting(.geometry) == .color(.white))
+        #expect(starting([.geometry, .color]) == .color(.black))
     }
 
     /// Another id, or the same in another namespace, is another thing.

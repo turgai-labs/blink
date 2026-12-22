@@ -87,14 +87,17 @@ struct MatchedMove {
         guard insertion?.outline != nil || removal?.outline != nil else { return own }
         switch own {
         case .shape(let shape):
-            return .shape(Layer.Shape(outline: course(shape.outline) { $0.outline }, paint: shape.paint))
+            return .shape(
+                Layer.Shape(outline: course(shape.outline) { $0.outline }, paint: shape.paint, stroke: shape.stroke))
         default: return own
         }
     }
     private func colored(_ own: Layer.Content) -> Layer.Content {
         guard let color = own.color.map({ course($0) { $0.other.color } }) else { return own }
         switch own {
-        case .shape(let shape): return .shape(Layer.Shape(outline: shape.outline, paint: shape.paint.colored(color)))
+        case .shape(let shape):
+            return .shape(
+                Layer.Shape(outline: shape.outline, paint: shape.paint.colored(color), stroke: shape.stroke))
         case .text(let text):
             return .text(
                 Layer.Text(

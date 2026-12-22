@@ -87,13 +87,9 @@ extension Layer {
                 case .path(let path): return .path(Path(path))
                 }
             }
-            switch shape.paint {
-            case .fill(let color): return opaque(color) ? filled() : nil
-            case .gradient: return filled()
-            case .stroke(let stroke):
-                guard opaque(stroke.color) else { return nil }
-                return .stroke(Path(geometry.path(in: frame)), width: stroke.width.value(at: own, inputs).points)
-            }
+            if let color = shape.paint.color, !opaque(color) { return nil }
+            guard let stroke = shape.stroke else { return filled() }
+            return .stroke(Path(geometry.path(in: frame)), width: stroke.width.value(at: own, inputs).points)
         case .line(let line):
             guard opaque(line.color) else { return nil }
             let drawing = line.drawing(at: own, scene: scene, inputs)

@@ -248,14 +248,38 @@ extension SVGRenderer {
             }
         }
 
-        /// How an outline in a frame is painted: the gradient it's filled with, defined beside it, if it's one, and its
-        /// attributes. A stroke is all of it, its ends met.
-        private func painted(_ paint: Paint, identity: Identity, size: Animated<Size>, timing: Timing)
+        /// How a shape in a frame is painted, inside or along all of its edge: its gradient, defined beside it, if it's
+        /// one, and its attributes.
+        private func painted(_ shape: Layer.Shape, identity: Identity, size: Animated<Size>, timing: Timing)
+            -> (gradient: String, attributes: [Attribute])
+        {
+            guard let stroke = shape.stroke else {
+                return painted(shape.paint, as: "fill", identity: identity, size: size, timing: timing)
+            }
+            let (gradient, paint) = painted(shape.paint, as: "stroke", identity: identity, size: size, timing: timing)
+            let cap =
+                switch stroke.cap {
+                case .butt: "butt"
+                case .round: "round"
+                case .square: "square"
+                }
+            return (
+                gradient,
+                [.plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\"")] + paint + [
+                    attribute("stroke-width", keys(stroke.width, timing: timing).map { Format.number($0.points) })
+                ]
+            )
+        }
+
+        /// A paint as the attribute it's given in, `fill` or `stroke`.
+        private func painted(
+            _ paint: Paint, as name: String, identity: Identity, size: Animated<Size>, timing: Timing
+        )
             -> (gradient: String, attributes: [Attribute])
         {
             switch paint {
-            case .fill(let color): return ("", [attribute("fill", keys(color, timing: timing).map(Format.color))])
-            case .gradient(let fill):
+            case .color(let color): return ("", [attribute(name, keys(color, timing: timing).map(Format.color))])
+            case .gradient(let gradient):
                 // In the frame's own space, as the other renderers draw it: its ends are points of the frame.
                 let id = Format.id("blink-gradient", identity)
                 let size = keys(size, timing: timing)
@@ -265,7 +289,7 @@ extension SVGRenderer {
                         attribute("y\(axis)", size.map { Format.number(anchor.y * $0.height.points) }),
                     ]
                 }
-                let stops = fill.stops.map { stop in
+                let stops = gradient.stops.map { stop in
                     element(
                         "stop",
                         [
@@ -276,17 +300,8 @@ extension SVGRenderer {
                 return (
                     element(
                         "linearGradient",
-                        [.plain("id=\"\(id)\" gradientUnits=\"userSpaceOnUse\"")] + end(fill.start, "1")
-                            + end(fill.end, "2"), holding: stops.joined()), [.plain("fill=\"url(#\(id))\"")]
-                )
-            case .stroke(let stroke):
-                return (
-                    "",
-                    [
-                        .plain("fill=\"none\""),
-                        attribute("stroke", keys(stroke.color, timing: timing).map(Format.color)),
-                        attribute("stroke-width", keys(stroke.width, timing: timing).map { Format.number($0.points) }),
-                    ]
+                        [.plain("id=\"\(id)\" gradientUnits=\"userSpaceOnUse\"")] + end(gradient.start, "1")
+                            + end(gradient.end, "2"), holding: stops.joined()), [.plain("\(name)=\"url(#\(id))\"")]
                 )
             }
         }
@@ -425,12 +440,12 @@ extension SVGRenderer {
         private func rounded(_ shape: Layer.Shape, identity: Identity, size: Animated<Size>, timing: Timing) -> String?
         {
             guard let rects = rectangles(shape.outline, size: size, timing: timing) else { return nil }
-            if case .stroke(let stroke) = shape.paint {
+            if let stroke = shape.stroke {
                 guard case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to, from <= 0,
                     to >= 1
                 else { return nil }
             }
-            let (gradient, paint) = painted(shape.paint, identity: identity, size: size, timing: timing)
+            let (gradient, paint) = painted(shape, identity: identity, size: size, timing: timing)
             // While it fills the frame its size is the frame's, whose own keys are exact.
             let frame = keys(size, timing: timing)
             let fills = rects.values.indices.allSatisfy { index in
@@ -489,39 +504,24 @@ extension SVGRenderer {
             if let rect = rounded(shape, identity: identity, size: size, timing: timing) { return rect }
             let paths = paths(shape.outline, size: size, timing: timing)
             let d = attribute("d", collapsed(paths.map(Format.path)))
-            switch shape.paint {
-            case .fill, .gradient:
-                let (gradient, paint) = painted(shape.paint, identity: identity, size: size, timing: timing)
-                return gradient + element("path", [d] + paint)
-            case .stroke(let stroke):
-                let cap =
-                    switch stroke.cap {
-                    case .butt: "butt"
-                    case .round: "round"
-                    case .square: "square"
-                    }
-                let look: [Attribute] = [
-                    .plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\""),
-                    attribute("stroke", keys(stroke.color, timing: timing).map(Format.color)),
-                    attribute("stroke-width", keys(stroke.width, timing: timing).map { Format.number($0.points) }),
-                ]
-                if case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to,
-                    from <= 0, to >= 1
-                {
-                    return element("path", look + [d])
-                }
-                func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-                let trim = stroke.trim
-                // Each subpath an element, trimmed by where it is in the whole outline as that is at the moment.
-                let still = paths.values.count == 1 ? paths.values[0].subpaths.map(\.length) : nil
-                func lengths(at moment: Moment) -> [Double] {
-                    still
-                        ?? Layer.Path(
-                            shape.outline.value(at: moment, inputs).path(in: size.value(at: moment, inputs))
-                        ).subpaths.map(\.length)
-                }
-                let pieces = paths.map(\.subpaths)
-                return (0..<(pieces.values.map(\.count).max() ?? 0)).map { index in
+            let (gradient, look) = painted(shape, identity: identity, size: size, timing: timing)
+            guard let trim = shape.stroke?.trim else { return gradient + element("path", [d] + look) }
+            if case .constant(let from) = trim.from, case .constant(let to) = trim.to, from <= 0, to >= 1 {
+                return gradient + element("path", look + [d])
+            }
+            func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
+            // Each subpath an element, trimmed by where it is in the whole outline as that is at the moment.
+            let still = paths.values.count == 1 ? paths.values[0].subpaths.map(\.length) : nil
+            func lengths(at moment: Moment) -> [Double] {
+                still
+                    ?? Layer.Path(
+                        shape.outline.value(at: moment, inputs).path(in: size.value(at: moment, inputs))
+                    ).subpaths.map(\.length)
+            }
+            let pieces = paths.map(\.subpaths)
+            let count = pieces.values.map(\.count).max() ?? 0
+            return gradient
+                + (0..<count).map { index in
                     // The part of this subpath the trim shows, as fractions of it.
                     func part(at moment: Moment) -> (from: Double, to: Double) {
                         let (a, b) = (
@@ -546,7 +546,6 @@ extension SVGRenderer {
                             attribute("stroke-dashoffset", from.map { Format.number(-$0, decimals: 4) }),
                         ])
                 }.joined()
-            }
         }
 
         /// A line: its path, drawn on with SVG's own dash on a path a length of 1 long. Exact while its points hold still

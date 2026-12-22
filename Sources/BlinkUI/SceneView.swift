@@ -157,12 +157,25 @@
                 .applying(turning(around: box.center, by: box.rotation))
             var shape = context
             shape.opacity = box.opacity.value
-            switch box.paint {
-            case .fill(let color): shape.fill(path, with: .color(swiftUI(color)))
-            case .gradient(let gradient): shape.fill(path, with: shading(gradient))
-            case .stroke(let color, let width):
-                shape.stroke(path, with: .color(swiftUI(color)), lineWidth: width.points)
-            }
+            paint(path, with: box.paint, stroke: box.stroke, in: shape)
+        }
+
+        /// A path painted inside, or along its edge, trimmed as SwiftUI trims.
+        private static func paint(
+            _ path: SwiftUI.Path, with paint: BlinkLayout.Picture.Paint, stroke: BlinkLayout.Picture.Stroke?,
+            in context: GraphicsContext
+        ) {
+            let shading: GraphicsContext.Shading =
+                switch paint {
+                case .color(let color): .color(swiftUI(color))
+                case .gradient(let gradient): shading(gradient)
+                }
+            guard let stroke else { return context.fill(path, with: shading) }
+            guard stroke.shows else { return }
+            context.stroke(
+                stroke.from == 0 && stroke.to == 1 ? path : path.trimmedPath(from: stroke.from, to: stroke.to),
+                with: shading,
+                style: StrokeStyle(lineWidth: stroke.width.points, lineCap: lineCap(stroke.cap), lineJoin: .round))
         }
 
         private static func shading(_ gradient: BlinkLayout.Picture.Gradient) -> GraphicsContext.Shading {
@@ -206,21 +219,11 @@
             stroke.fill(heads, with: .color(swiftUI(line.color)))
         }
 
-        /// A shape: filled, or its outline trimmed as SwiftUI trims.
+        /// A shape that's no rounded rectangle.
         private static func draw(_ shape: BlinkLayout.Picture.PaintedPath, in context: GraphicsContext) {
             var drawing = context
             drawing.opacity = shape.opacity.value
-            let path = swiftUIPath(shape.path)
-            switch shape.paint {
-            case .fill(let color): drawing.fill(path, with: .color(swiftUI(color)))
-            case .gradient(let gradient): drawing.fill(path, with: shading(gradient))
-            case .stroke(let color, let width, let cap, let from, let to):
-                // A stroke of nothing still draws its caps: none shows instead.
-                guard to - from > 0.00001 else { return }
-                drawing.stroke(
-                    path.trimmedPath(from: from, to: to), with: .color(swiftUI(color)),
-                    style: StrokeStyle(lineWidth: width.points, lineCap: lineCap(cap), lineJoin: .round))
-            }
+            paint(swiftUIPath(shape.path), with: shape.paint, stroke: shape.stroke, in: drawing)
         }
 
         /// A picture, turned around its middle.

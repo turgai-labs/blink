@@ -1,9 +1,30 @@
-/// What's drawn for one element: an outline, how it's painted, and how big it is, each of them over time. Every shape is
-/// this, painted or not.
+/// What's drawn for one element: an outline, what it's painted with, whether that's its inside or its edge, and how big
+/// it is, each of them over time. Every shape is this, painted or not.
 public struct Drawn {
     public let outline: Animated<Outline>
     public let paint: Paint
+    /// How its edge is drawn; none when it's its inside that's painted.
+    public let stroke: Stroke?
     public let size: ShapeSize
+
+    init(outline: Animated<Outline>, paint: Paint, stroke: Stroke? = nil, size: ShapeSize) {
+        (self.outline, self.paint, self.stroke, self.size) = (outline, paint, stroke, size)
+    }
+
+    /// The same at another size.
+    func sized(_ size: ShapeSize) -> Drawn { Drawn(outline: outline, paint: paint, stroke: stroke, size: size) }
+
+    /// An outline's edge, joined round: how wide it's drawn, its ends, and the fractions of it that show.
+    public struct Stroke {
+        public let width: Animated<Distance>
+        public let cap: Line.Cap
+        public let trim: (from: Animated<Double>, to: Animated<Double>)
+
+        /// All of it, unless it's trimmed.
+        init(
+            width: Animated<Distance>, cap: Line.Cap, trim: (from: Animated<Double>, to: Animated<Double>) = (0, 1)
+        ) { (self.width, self.cap, self.trim) = (width, cap, trim) }
+    }
 }
 
 /// How big a shape is.
@@ -63,10 +84,10 @@ public protocol Shape: Drawable {
 extension Shape {
     public var _outline: Animated<Outline> { .constant(.path { self.path(in: $0) }) }
     public var _size: ShapeSize { .filling }
-    public var _drawn: Drawn { Drawn(outline: _outline, paint: .fill(.constant(.white)), size: _size) }
+    public var _drawn: Drawn { Drawn(outline: _outline, paint: .color(.constant(.white)), size: _size) }
 
     /// The shape filled with a colour.
-    public func fill(_ color: some AnimatedConvertible<Color>) -> Painted { painted(.fill(color.animated)) }
+    public func fill(_ color: some AnimatedConvertible<Color>) -> Painted { painted(.color(color.animated)) }
     public func fill(_ color: Color) -> Painted { fill(Animated.constant(color)) }
     /// The shape filled with a gradient, whose ends are points of its frame.
     public func fill(_ gradient: LinearGradient) -> Painted { painted(.gradient(gradient)) }
@@ -76,9 +97,16 @@ extension Shape {
     /// The shape's outline drawn, as wide as given, joined round.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 1, cap: Line.Cap = .round)
         -> Stroked
-    { Stroked(outline: _outline, stroke: Paint.Stroke(color.animated, width: width, cap: cap), size: _size) }
+    { stroked(.color(color.animated), width: width, cap: cap) }
     public func stroke(_ color: Color, width: Animated<Distance> = 1, cap: Line.Cap = .round) -> Stroked {
         stroke(Animated.constant(color), width: width, cap: cap)
+    }
+    /// The shape's outline drawn in a gradient, whose ends are points of its frame.
+    public func stroke(_ gradient: LinearGradient, width: Animated<Distance> = 1, cap: Line.Cap = .round) -> Stroked {
+        stroked(.gradient(gradient), width: width, cap: cap)
+    }
+    func stroked(_ paint: Paint, width: Animated<Distance>, cap: Line.Cap) -> Stroked {
+        Stroked(_drawn: Drawn(outline: _outline, paint: paint, stroke: .init(width: width, cap: cap), size: _size))
     }
 
     /// The shape at a size of its own, whatever room it's given.
@@ -104,7 +132,7 @@ public struct Painted: Drawable {
 
     /// Drawn at a size of its own, whatever room it's given.
     public func size(_ size: some AnimatedConvertible<Extent>) -> Painted {
-        Painted(_drawn: Drawn(outline: _drawn.outline, paint: _drawn.paint, size: .extent(size.animated)))
+        Painted(_drawn: _drawn.sized(.extent(size.animated)))
     }
     public func size(_ size: some AnimatedConvertible<Size>) -> Painted {
         self.size(size.animated.mapLinearly { Extent($0) })
@@ -114,15 +142,11 @@ public struct Painted: Drawable {
 
 /// A shape's outline drawn: what `stroke` makes of one. It can be drawn on.
 public struct Stroked: Drawable {
-    let outline: Animated<Outline>
-    let stroke: Paint.Stroke
-    let size: ShapeSize
-
-    public var _drawn: Drawn { Drawn(outline: outline, paint: .stroke(stroke), size: size) }
+    public let _drawn: Drawn
 
     /// Drawn at a size of its own, whatever room it's given.
     public func size(_ size: some AnimatedConvertible<Extent>) -> Stroked {
-        Stroked(outline: outline, stroke: stroke, size: .extent(size.animated))
+        Stroked(_drawn: _drawn.sized(.extent(size.animated)))
     }
     public func size(_ size: some AnimatedConvertible<Size>) -> Stroked {
         self.size(size.animated.mapLinearly { Extent($0) })
@@ -133,8 +157,10 @@ public struct Stroked: Drawable {
     /// `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.
     public func trim(from start: Animated<Double> = 0, to end: Animated<Double> = 1) -> Stroked {
         Stroked(
-            outline: outline,
-            stroke: Paint.Stroke(stroke.color, width: stroke.width, cap: stroke.cap, trim: (start, end)), size: size)
+            _drawn: Drawn(
+                outline: _drawn.outline, paint: _drawn.paint,
+                stroke: _drawn.stroke.map { .init(width: $0.width, cap: $0.cap, trim: (start, end)) },
+                size: _drawn.size))
     }
     public func trim(from start: Track<Double>, to end: Track<Double>) -> Stroked {
         trim(from: .track(start), to: .track(end))

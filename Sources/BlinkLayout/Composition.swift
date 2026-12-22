@@ -219,15 +219,19 @@ public struct Layer {
         }
     }
 
-    /// An outline in the frame, whatever size that is then, filled or stroked.
+    /// An outline in the frame, whatever size that is then, painted inside or along its edge.
     public struct Shape {
         public let outline: Animated<Outline>
         public let paint: Blink.Paint
+        /// How its edge is drawn; none when it's its inside that's painted.
+        public let stroke: Drawn.Stroke?
 
         public typealias Outline = Blink.Outline
 
-        init(_ drawn: Drawn) { (outline, paint) = (drawn.outline, drawn.paint) }
-        init(outline: Animated<Outline>, paint: Blink.Paint) { (self.outline, self.paint) = (outline, paint) }
+        init(_ drawn: Drawn) { self.init(outline: drawn.outline, paint: drawn.paint, stroke: drawn.stroke) }
+        init(outline: Animated<Outline>, paint: Blink.Paint, stroke: Drawn.Stroke?) {
+            (self.outline, self.paint, self.stroke) = (outline, paint, stroke)
+        }
     }
 
     /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
@@ -468,13 +472,27 @@ public struct Picture {
         public let rotation: Angle
         public let radius: Distance
         public let paint: Paint
+        /// How its edge is drawn, all of it; none when it's filled.
+        public let stroke: Stroke?
         public let opacity: Opacity
     }
 
+    /// What's painted at a moment, a shape's inside or its edge.
     public enum Paint: Hashable {
-        case fill(Color)
+        case color(Color)
         case gradient(Gradient)
-        case stroke(Color, width: Distance)
+    }
+
+    /// An edge at a moment, joined round: how wide it's drawn, its ends, and the part of it that shows, from one
+    /// fraction of its length to another.
+    public struct Stroke: Hashable {
+        public let width: Distance
+        public let cap: Blink.Line.Cap
+        public let from: Double
+        public let to: Double
+
+        /// Whether any of it shows: a stroke of nothing would still draw its ends.
+        public var shows: Bool { to - from > 0.000_01 }
     }
 
     /// A gradient at a moment: its colours where they are along it, from one point of the scene to another.
@@ -597,13 +615,17 @@ public struct Picture {
         }
         for item in everyItem(of: items) {
             switch item {
-            case .box(let box): include(center: box.center, size: box.size, rotation: box.rotation)
+            case .box(let box):
+                let edge = box.stroke?.width.points ?? 0
+                let size = Size(
+                    width: Distance(clamping: box.size.width.points + edge),
+                    height: Distance(clamping: box.size.height.points + edge))
+                include(center: box.center, size: size, rotation: box.rotation)
             case .text(let text): include(center: text.center, size: text.size, rotation: text.rotation)
             case .image(let image): include(center: image.center, size: image.size, rotation: image.rotation)
             case .video(let video): include(center: video.center, size: video.size, rotation: video.rotation)
             case .path(let painted):
-                let width: Double = if case .stroke(_, let width, _, _, _) = painted.paint { width.points } else { 0 }
-                include(painted.path, width: width)
+                include(painted.path, width: painted.stroke?.width.points ?? 0)
             case .line(let line):
                 include(line.drawing.path, width: line.width.points)
                 for head in line.drawing.arrowheads { for point in head { include(point) } }
@@ -647,14 +669,9 @@ public struct Picture {
         public let identity: Identity
         public let path: Layer.Path
         public let paint: Paint
+        /// How its edge is drawn; none when it's filled.
+        public let stroke: Stroke?
         public let opacity: Opacity
-
-        public enum Paint: Hashable {
-            case fill(Color)
-            case gradient(Gradient)
-            /// Its outline, the part of it from one fraction of its length to another showing.
-            case stroke(Color, width: Distance, cap: Blink.Line.Cap, from: Double, to: Double)
-        }
     }
 
     /// A line, its path where it is in the scene.
@@ -802,34 +819,36 @@ public struct Picture {
                 ]
             case .shape(let shape):
                 let geometry = value(shape.outline).geometry(in: size)
-                func path(_ paint: PaintedPath.Paint) -> Item {
+                let paint: Paint =
+                    switch shape.paint {
+                    case .color(let color): .color(value(color))
+                    case .gradient(let gradient): .gradient(placed(gradient))
+                    }
+                func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
+                let stroke = shape.stroke.map { stroke in
+                    let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
+                    return Stroke(
+                        width: value(stroke.width).scaled(scale), cap: stroke.cap, from: min(a, b), to: max(a, b))
+                }
+                // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
+                if case .rect(let origin, let size, let radius) = geometry,
+                    stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
+                {
+                    let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
+                    return [
+                        .box(
+                            Box(
+                                identity: layer.identity, center: inner.point(middle), size: size.scaled(scale),
+                                rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
+                                opacity: opacity))
+                    ]
+                }
+                return [
                     .path(
                         PaintedPath(
                             identity: layer.identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
-                            paint: paint, opacity: opacity))
-                }
-                // A rounded rectangle is a box, which every output draws as one.
-                func box(_ paint: Paint) -> Item? {
-                    guard case .rect(let origin, let size, let radius) = geometry else { return nil }
-                    let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
-                    return .box(
-                        Box(
-                            identity: layer.identity, center: inner.point(middle), size: size.scaled(scale),
-                            rotation: rotation, radius: radius.scaled(scale), paint: paint, opacity: opacity))
-                }
-                switch shape.paint {
-                case .fill(let color): return [box(.fill(value(color))) ?? path(.fill(value(color)))]
-                case .gradient(let gradient):
-                    let gradient = placed(gradient)
-                    return [box(.gradient(gradient)) ?? path(.gradient(gradient))]
-                case .stroke(let stroke):
-                    func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-                    let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
-                    let (from, to) = (min(a, b), max(a, b))
-                    let (color, width) = (value(stroke.color), value(stroke.width).scaled(scale))
-                    let whole = from == 0 && to == 1 ? box(.stroke(color, width: width)) : nil
-                    return [whole ?? path(.stroke(color, width: width, cap: stroke.cap, from: from, to: to))]
-                }
+                            paint: paint, stroke: stroke, opacity: opacity))
+                ]
             case .image(let image):
                 return [
                     .image(

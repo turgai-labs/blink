@@ -49,9 +49,12 @@ public struct Path: Shape {
     /// Its outline instead of its inside, 2 wide unless said, as icon sets draw theirs.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 2, cap: Line.Cap = .round)
         -> Stroked
-    { Stroked(outline: _outline, stroke: Paint.Stroke(color.animated, width: width, cap: cap), size: _size) }
+    { stroked(.color(color.animated), width: width, cap: cap) }
     public func stroke(_ color: Color, width: Animated<Distance> = 2, cap: Line.Cap = .round) -> Stroked {
         stroke(Animated.constant(color), width: width, cap: cap)
+    }
+    public func stroke(_ gradient: LinearGradient, width: Animated<Distance> = 2, cap: Line.Cap = .round) -> Stroked {
+        stroked(.gradient(gradient), width: width, cap: cap)
     }
 }
 

@@ -1,7 +1,8 @@
 public import Blink
 
 /// Outlines that change and gradients in them, as every output has to draw them alike: a circle that becomes a card and a
-/// star a heart, a ring filled across its frame, a star drawn on as it becomes a circle, and, under them, one icon that
+/// star a heart, a ring filled across its frame, a star drawn on in a gradient as it becomes a
+/// circle, and, under them, one icon that
 /// becomes a card somewhere else, both turned and filled with a gradient.
 public struct Shapes {
     public init() {}
@@ -30,7 +31,7 @@ public struct Shapes {
             Morph(from: Self.star, to: Self.heart, progress: progress).fill(Self.across)
                 .frame(width: 200, height: 200).at(Point(x: 490, y: 200))
             Self.ring.fill(Self.down).frame(width: 200, height: 200).at(Point(x: 790, y: 200))
-            Morph(from: Self.star, to: .circle, progress: progress).stroke(Self.pink, width: 8)
+            Morph(from: Self.star, to: .circle, progress: progress).stroke(Self.across, width: 8)
                 .trim(to: Track(0).slowInOut(to: 1, over: .milliseconds(1500)))
                 .frame(width: 200, height: 200).at(Point(x: 1090, y: 200))
             Run(from: Cue("start", at: .start), until: change) {

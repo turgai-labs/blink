@@ -27,6 +27,7 @@ public import JavaScriptKit
     @JSFunction func createLinearGradient(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) throws(JSException)
         -> CanvasGradient
     @JSSetter(jsName: "fillStyle") func setFillGradient(_ value: CanvasGradient) throws(JSException)
+    @JSSetter(jsName: "strokeStyle") func setStrokeGradient(_ value: CanvasGradient) throws(JSException)
     @JSFunction(jsName: "drawImage") func drawImage(
         _ image: CanvasImage, _ x: Double, _ y: Double, _ width: Double, _ height: Double
     ) throws(JSException)

@@ -365,22 +365,7 @@
                     width: box.size.width.points, height: box.size.height.points),
                 cornerWidth: box.radius.points, cornerHeight: box.radius.points,
                 transform: [Self.turning(around: box.center, by: box.rotation)])
-            layers.shape.isHidden = false
-            layers.shape.path = path
-            layers.shape.opacity = Float(box.opacity.value)
-            layers.shape.zPosition = CGFloat(depth * 2 + 1)
-            layers.gradient.isHidden = true
-            switch box.paint {
-            case .fill(let color):
-                (layers.shape.fillColor, layers.shape.strokeColor) = (Self.cgColor(color), nil)
-            case .gradient(let gradient):
-                (layers.shape.fillColor, layers.shape.strokeColor) = (nil, nil)
-                fill(layers.gradient, path, with: gradient, opacity: box.opacity, depth: depth)
-            case .stroke(let color, let width):
-                (layers.shape.fillColor, layers.shape.strokeColor, layers.shape.lineWidth) = (
-                    nil, Self.cgColor(color), width.points
-                )
-            }
+            paint(layers, path, with: box.paint, stroke: box.stroke, opacity: box.opacity, depth: depth)
         }
 
         private func made(in parent: CALayer) -> DrawnShape {
@@ -390,26 +375,54 @@
             return layers
         }
 
-        /// A gradient shown through a path, both where they are in the scene: a layer as big as the path, whose ends
-        /// Core Animation takes as fractions of it.
-        private func fill(
-            _ layer: CAGradientLayer, _ path: CGPath, with gradient: Picture.Gradient, opacity: Opacity, depth: Int
+        /// A path painted inside or along its edge: a colour is the shape layer's own, and a gradient shows through it.
+        private func paint(
+            _ layers: DrawnShape, _ path: CGPath, with paint: Picture.Paint, stroke: Picture.Stroke?, opacity: Opacity,
+            depth: Int
         ) {
-            let frame = path.boundingBoxOfPath
+            for layer in [layers.shape, layers.gradient] {
+                layer.opacity = Float(opacity.value)
+                layer.zPosition = CGFloat(depth * 2 + 1)
+                layer.isHidden = true
+            }
+            guard stroke?.shows ?? true else { return }
+            switch paint {
+            case .color(let color):
+                layers.shape.isHidden = false
+                draw(path, stroke: stroke, in: Self.cgColor(color), on: layers.shape)
+            case .gradient(let gradient): show(gradient, through: path, stroke: stroke, on: layers.gradient)
+            }
+        }
+
+        private func draw(_ path: CGPath, stroke: Picture.Stroke?, in color: CGColor, on layer: CAShapeLayer) {
+            layer.path = path
+            layer.lineJoin = .round
+            (layer.fillColor, layer.strokeColor) = stroke == nil ? (color, nil) : (nil, color)
+            guard let stroke else { return }
+            (layer.lineWidth, layer.lineCap) = (stroke.width.points, Self.lineCap(stroke.cap))
+            (layer.strokeStart, layer.strokeEnd) = (stroke.from, stroke.to)
+        }
+
+        /// A gradient shown through a path or its edge, both where they are in the scene: a layer as big as what shows,
+        /// whose ends Core Animation takes as fractions of it.
+        private func show(
+            _ gradient: Picture.Gradient, through path: CGPath, stroke: Picture.Stroke?, on layer: CAGradientLayer
+        ) {
+            // Square ends reach past half the width, never past all of it.
+            let edge = stroke?.width.points ?? 0
+            let frame = path.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge)
             guard frame.width > 0, frame.height > 0 else { return }
             func end(_ point: Point) -> CGPoint {
                 CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
             }
             layer.isHidden = false
             layer.frame = frame
-            layer.opacity = Float(opacity.value)
-            layer.zPosition = CGFloat(depth * 2 + 1)
             layer.colors = gradient.stops.map { Self.cgColor($0.color) }
             layer.locations = gradient.stops.map { NSNumber(value: $0.location) }
             (layer.startPoint, layer.endPoint) = (end(gradient.start), end(gradient.end))
             let shape = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
             var toLayer = CGAffineTransform(translationX: -frame.minX, y: -frame.minY)
-            shape.path = path.copy(using: &toLayer)
+            draw(path.copy(using: &toLayer) ?? path, stroke: stroke, in: CGColor(gray: 0, alpha: 1), on: shape)
             layer.mask = shape
         }
 
@@ -476,31 +489,11 @@
             } else {
                 forget(shape.identity)
                 layers = made(in: parent)
-                layers.shape.lineJoin = .round
                 drawn[shape.identity] = .shape(layers)
             }
-            let (layer, path) = (layers.shape, Self.cgPath(shape.path))
-            layer.path = path
-            layers.gradient.isHidden = true
-            switch shape.paint {
-            case .fill(let color):
-                (layer.fillColor, layer.strokeColor, layer.strokeStart, layer.strokeEnd) = (
-                    Self.cgColor(color), nil, 0, 1
-                )
-                layer.isHidden = false
-            case .gradient(let gradient):
-                layer.isHidden = true
-                fill(layers.gradient, path, with: gradient, opacity: shape.opacity, depth: depth)
-            case .stroke(let color, let width, let cap, let from, let to):
-                (layer.fillColor, layer.strokeColor, layer.lineWidth, layer.lineCap) = (
-                    nil, Self.cgColor(color), width.points, Self.lineCap(cap)
-                )
-                (layer.strokeStart, layer.strokeEnd) = (from, to)
-                // A stroke of nothing still draws its caps: none shows instead.
-                layer.isHidden = to - from <= 0.00001
-            }
-            layer.opacity = Float(shape.opacity.value)
-            layer.zPosition = CGFloat(depth * 2 + 1)
+            paint(
+                layers, Self.cgPath(shape.path), with: shape.paint, stroke: shape.stroke, opacity: shape.opacity,
+                depth: depth)
         }
 
         private func show(_ image: Picture.Image, depth: Int, in parent: CALayer) {

@@ -269,29 +269,47 @@ public final class CanvasRenderer {
         let (width, height) = (box.size.width.points, box.size.height.points)
         try context.beginPath()
         try context.roundRect(-width / 2, -height / 2, width, height, box.radius.points)
-        switch box.paint {
-        case .fill(let color):
-            try context.setFillStyle(Self.css(color))
-            try context.fill()
-        case .gradient(let gradient):
-            // The box is traced turned already; its gradient's ends are points of the scene.
-            try context.setTransform(1, 0, 0, 1, 0, 0)
-            try fill(gradient, on: context)
-        case .stroke(let color, let width):
-            try context.setStrokeStyle(Self.css(color))
-            try context.setLineWidth(width.points)
-            try context.setLineDash([])
-            try context.stroke()
-        }
+        // The box is traced turned already; its gradient's ends are points of the scene.
+        try context.setTransform(1, 0, 0, 1, 0, 0)
+        guard let stroke = box.stroke else { return try fill(box.paint, on: context) }
+        try setStroke(box.paint, width: stroke.width, cap: stroke.cap, on: context)
+        try context.setLineDash([])
+        try context.stroke()
     }
 
-    /// What's traced filled with a gradient, in the scene's own space.
-    private func fill(_ gradient: Picture.Gradient, on context: CanvasContext) throws(JSException) {
-        let fill = try context.createLinearGradient(
-            gradient.start.x, gradient.start.y, gradient.end.x, gradient.end.y)
-        for stop in gradient.stops { try fill.addColorStop(stop.location, Self.css(stop.color)) }
-        try context.setFillGradient(fill)
+    /// What's traced filled, in the scene's own space.
+    private func fill(_ paint: Picture.Paint, on context: CanvasContext) throws(JSException) {
+        switch paint {
+        case .color(let color): try context.setFillStyle(Self.css(color))
+        case .gradient(let gradient): try context.setFillGradient(made(gradient, on: context))
+        }
         try context.fill()
+    }
+
+    /// How what's stroked next is painted, in the scene's own space, joined round.
+    private func setStroke(_ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap, on context: CanvasContext)
+        throws(JSException)
+    {
+        switch paint {
+        case .color(let color): try context.setStrokeStyle(Self.css(color))
+        case .gradient(let gradient): try context.setStrokeGradient(made(gradient, on: context))
+        }
+        try context.setLineWidth(width.points)
+        try context.setLineJoin("round")
+        let name =
+            switch cap {
+            case .butt: "butt"
+            case .round: "round"
+            case .square: "square"
+            }
+        try context.setLineCap(name)
+    }
+
+    private func made(_ gradient: Picture.Gradient, on context: CanvasContext) throws(JSException) -> CanvasGradient {
+        let made = try context.createLinearGradient(
+            gradient.start.x, gradient.start.y, gradient.end.x, gradient.end.y)
+        for stop in gradient.stops { try made.addColorStop(stop.location, Self.css(stop.color)) }
+        return made
     }
 
     private func draw(_ text: Picture.Text, on context: CanvasContext) throws(JSException) {
@@ -348,7 +366,7 @@ public final class CanvasRenderer {
         try context.setGlobalAlpha(line.opacity.value)
         let drawing = line.drawing
         try stroke(
-            drawing.path, from: drawing.from, to: drawing.to, Self.css(line.color), width: line.width, cap: line.cap,
+            drawing.path, from: drawing.from, to: drawing.to, .color(line.color), width: line.width, cap: line.cap,
             on: context)
         try context.setFillStyle(Self.css(line.color))
         for head in drawing.arrowheads {
@@ -364,35 +382,22 @@ public final class CanvasRenderer {
     private func draw(_ shape: Picture.PaintedPath, on context: CanvasContext) throws(JSException) {
         try context.setTransform(1, 0, 0, 1, 0, 0)
         try context.setGlobalAlpha(shape.opacity.value)
-        switch shape.paint {
-        case .fill(let color):
+        guard let stroke = shape.stroke else {
             try trace(shape.path, on: context)
-            try context.setFillStyle(Self.css(color))
-            try context.fill()
-        case .gradient(let gradient):
-            try trace(shape.path, on: context)
-            try fill(gradient, on: context)
-        case .stroke(let color, let width, let cap, let from, let to):
-            try stroke(shape.path, from: from, to: to, Self.css(color), width: width, cap: cap, on: context)
+            return try fill(shape.paint, on: context)
         }
+        try self.stroke(
+            shape.path, from: stroke.from, to: stroke.to, shape.paint, width: stroke.width, cap: stroke.cap, on: context
+        )
     }
 
     /// A path's outline from one fraction of its whole length to another. The canvas starts its dash again at each
     /// subpath, so each is stroked on its own, with its part of what shows, as the other renderers trim across all.
     private func stroke(
-        _ path: Layer.Path, from: Double, to: Double, _ color: String, width: Distance, cap: Blink.Line.Cap,
+        _ path: Layer.Path, from: Double, to: Double, _ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap,
         on context: CanvasContext
     ) throws(JSException) {
-        let name =
-            switch cap {
-            case .butt: "butt"
-            case .round: "round"
-            case .square: "square"
-            }
-        try context.setStrokeStyle(color)
-        try context.setLineWidth(width.points)
-        try context.setLineJoin("round")
-        try context.setLineCap(name)
+        try setStroke(paint, width: width, cap: cap, on: context)
         let total = path.length
         var before = 0.0
         for subpath in path.subpaths {
