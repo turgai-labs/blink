@@ -170,7 +170,7 @@ extension Composition {
             }
         let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
         let natural = fills ? move?.size(settled, inside: node.padding) ?? settled : settled
-        let content = move?.content(own, in: settled.value(at: .start, .none)) ?? own
+        let content = move?.content(own) ?? own
         tree.note(node, identity, own, timing: timing)
         let anchoring: LayerTree.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }

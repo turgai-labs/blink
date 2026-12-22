@@ -159,23 +159,20 @@
             shape.opacity = box.opacity.value
             switch box.paint {
             case .fill(let color): shape.fill(path, with: .color(swiftUI(color)))
-            case .gradient(let gradient):
-                // Its ends are points of the box, turned with it.
-                let turn = turning(around: box.center, by: box.rotation)
-                func point(_ anchor: Blink.Anchor) -> CGPoint {
-                    CGPoint(x: rect.minX + anchor.x * rect.width, y: rect.minY + anchor.y * rect.height).applying(turn)
-                }
-                shape.fill(
-                    path,
-                    with: .linearGradient(
-                        SwiftUI.Gradient(
-                            stops: gradient.stops.map {
-                                SwiftUI.Gradient.Stop(color: swiftUI($0.color), location: $0.location)
-                            }),
-                        startPoint: point(gradient.start), endPoint: point(gradient.end)))
+            case .gradient(let gradient): shape.fill(path, with: shading(gradient))
             case .stroke(let color, let width):
                 shape.stroke(path, with: .color(swiftUI(color)), lineWidth: width.points)
             }
+        }
+
+        private static func shading(_ gradient: BlinkLayout.Picture.Gradient) -> GraphicsContext.Shading {
+            .linearGradient(
+                SwiftUI.Gradient(
+                    stops: gradient.stops.map {
+                        SwiftUI.Gradient.Stop(color: swiftUI($0.color), location: $0.location)
+                    }),
+                startPoint: CGPoint(x: gradient.start.x, y: gradient.start.y),
+                endPoint: CGPoint(x: gradient.end.x, y: gradient.end.y))
         }
 
         private static func draw(_ text: BlinkLayout.Picture.Text, in context: GraphicsContext) {
@@ -216,6 +213,7 @@
             let path = swiftUIPath(shape.path)
             switch shape.paint {
             case .fill(let color): drawing.fill(path, with: .color(swiftUI(color)))
+            case .gradient(let gradient): drawing.fill(path, with: shading(gradient))
             case .stroke(let color, let width, let cap, let from, let to):
                 // A stroke of nothing still draws its caps: none shows instead.
                 guard to - from > 0.00001 else { return }

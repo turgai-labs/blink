@@ -78,43 +78,25 @@ struct MatchedMove {
     }
 
     /// What the element is, its outline and its colour on the way between the others' and its own.
-    func content(_ own: Layer.Content, in size: Size) -> Layer.Content {
-        let content = properties.contains(.shape) ? shaped(own, in: size) : own
+    func content(_ own: Layer.Content) -> Layer.Content {
+        let content = properties.contains(.shape) ? shaped(own) : own
         return properties.contains(.color) ? colored(content) : content
     }
 
-    private func shaped(_ own: Layer.Content, in size: Size) -> Layer.Content {
+    private func shaped(_ own: Layer.Content) -> Layer.Content {
         guard insertion?.outline != nil || removal?.outline != nil else { return own }
         switch own {
         case .shape(let shape):
             return .shape(Layer.Shape(outline: course(shape.outline) { $0.outline }, paint: shape.paint))
-        case .box(let box):
-            if let paint = box.paint.path {
-                return .shape(Layer.Shape(outline: course(box.outline) { $0.outline }, paint: paint))
-            }
-            // Only a box is filled with a gradient, so what's matched of an outline is its corners.
-            let radius = box.radius.mapLinearly { corner(of: .rect(cornerRadius: $0), in: size) ?? $0 }
-            return .box(
-                Layer.Box(
-                    radius: course(radius) { change in change.outline.flatMap { corner(of: $0, in: change.size) } },
-                    paint: box.paint))
+        case .box(let box): return .shape(Layer.Shape(outline: course(box.outline) { $0.outline }, paint: box.paint))
         default: return own
         }
     }
-    private func corner(of outline: Outline, in size: Size) -> Distance? {
-        if case .rect(_, _, let radius) = outline.geometry(in: size) { radius } else { nil }
-    }
-
     private func colored(_ own: Layer.Content) -> Layer.Content {
         guard let color = own.color.map({ course($0) { $0.other.color } }) else { return own }
         switch own {
         case .shape(let shape): return .shape(Layer.Shape(outline: shape.outline, paint: shape.paint.colored(color)))
-        case .box(let box):
-            switch box.paint {
-            case .fill: return .box(Layer.Box(radius: box.radius, paint: .fill(color)))
-            case .stroke(_, let width): return .box(Layer.Box(radius: box.radius, paint: .stroke(color, width: width)))
-            case .gradient: return own
-            }
+        case .box(let box): return .box(Layer.Box(radius: box.radius, paint: box.paint.colored(color)))
         case .text(let text):
             return .text(
                 Layer.Text(
@@ -207,7 +189,7 @@ extension Layer.Content {
     /// The one colour it's painted in; none when it has none, or a gradient.
     var color: Animated<Color>? {
         switch self {
-        case .box(let box): box.paint.path?.color
+        case .box(let box): box.paint.color
         case .shape(let shape): shape.paint.color
         case .text(let text): text.color
         default: nil

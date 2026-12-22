@@ -274,19 +274,24 @@ public final class CanvasRenderer {
             try context.setFillStyle(Self.css(color))
             try context.fill()
         case .gradient(let gradient):
-            // Its ends are points of the box, in the box's own turned space.
-            let fill = try context.createLinearGradient(
-                (gradient.start.x - 0.5) * width, (gradient.start.y - 0.5) * height, (gradient.end.x - 0.5) * width,
-                (gradient.end.y - 0.5) * height)
-            for stop in gradient.stops { try fill.addColorStop(stop.location, Self.css(stop.color)) }
-            try context.setFillGradient(fill)
-            try context.fill()
+            // The box is traced turned already; its gradient's ends are points of the scene.
+            try context.setTransform(1, 0, 0, 1, 0, 0)
+            try fill(gradient, on: context)
         case .stroke(let color, let width):
             try context.setStrokeStyle(Self.css(color))
             try context.setLineWidth(width.points)
             try context.setLineDash([])
             try context.stroke()
         }
+    }
+
+    /// What's traced filled with a gradient, in the scene's own space.
+    private func fill(_ gradient: Picture.Gradient, on context: CanvasContext) throws(JSException) {
+        let fill = try context.createLinearGradient(
+            gradient.start.x, gradient.start.y, gradient.end.x, gradient.end.y)
+        for stop in gradient.stops { try fill.addColorStop(stop.location, Self.css(stop.color)) }
+        try context.setFillGradient(fill)
+        try context.fill()
     }
 
     private func draw(_ text: Picture.Text, on context: CanvasContext) throws(JSException) {
@@ -364,6 +369,9 @@ public final class CanvasRenderer {
             try trace(shape.path, on: context)
             try context.setFillStyle(Self.css(color))
             try context.fill()
+        case .gradient(let gradient):
+            try trace(shape.path, on: context)
+            try fill(gradient, on: context)
         case .stroke(let color, let width, let cap, let from, let to):
             try stroke(shape.path, from: from, to: to, Self.css(color), width: width, cap: cap, on: context)
         }

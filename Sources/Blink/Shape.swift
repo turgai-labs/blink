@@ -20,11 +20,13 @@ extension Shape {
         Painted(outline: _outline, paint: .fill(color.animated))
     }
     public func fill(_ color: Color) -> Painted { fill(Animated.constant(color)) }
+    /// The shape filled with a gradient, whose ends are points of its frame.
+    public func fill(_ gradient: LinearGradient) -> Painted { Painted(outline: _outline, paint: .gradient(gradient)) }
     /// The shape's outline drawn, as wide as given.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 1) -> Painted {
         Painted(
             outline: _outline,
-            paint: .stroke(Path.Stroke(color: color.animated, width: width, cap: .round, trim: (0, 1))))
+            paint: .stroke(Paint.Stroke(color.animated, width: width)))
     }
     public func stroke(_ color: Color, width: Animated<Distance> = 1) -> Painted {
         stroke(Animated.constant(color), width: width)
@@ -34,7 +36,7 @@ extension Shape {
 /// A shape painted: what `fill` and `stroke` make of one.
 public struct Painted: Element {
     let outline: Animated<Outline>
-    let paint: Path.Paint
+    let paint: Paint
 
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.shape(outline, paint))] }

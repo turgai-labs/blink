@@ -46,11 +46,11 @@
 
         /// The layers an item is drawn with.
         private enum Drawn {
-            case box(DrawnBox)
+            case box(DrawnShape)
             /// A line of text as its glyphs' outlines, and the text they were made from.
             case text(CAShapeLayer, shown: Picture.Text)
             case line(DrawnLine)
-            case shape(CAShapeLayer)
+            case shape(DrawnShape)
             /// A layer showing a picture: an image's, or a video's frame.
             case contents(CALayer)
             /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
@@ -66,7 +66,7 @@
                 case .box(let box): [box.shape, box.gradient]
                 case .text(let layer, _): [layer]
                 case .line(let line): [line.stroke, line.arrowheads]
-                case .shape(let layer): [layer]
+                case .shape(let shape): [shape.shape, shape.gradient]
                 case .contents(let layer): [layer]
                 case .masked(let holder, _): [holder]
                 case .filtered(let holder): [holder]
@@ -75,9 +75,9 @@
             }
         }
 
-        private struct DrawnBox {
+        private struct DrawnShape {
             let shape: CAShapeLayer
-            /// A gradient filling the box, in the box's own space, shown through its shape.
+            /// A gradient, as big as the shape it's shown through.
             let gradient: CAGradientLayer
         }
         private struct DrawnLine {
@@ -351,12 +351,13 @@
         }
 
         private func show(_ box: Picture.Box, depth: Int, in parent: CALayer) {
-            let layers: DrawnBox
+            let layers: DrawnShape
             if case .box(let existing) = drawn[box.identity] {
                 layers = existing
             } else {
                 forget(box.identity)
-                layers = made(for: box.identity, in: parent)
+                layers = made(in: parent)
+                drawn[box.identity] = .box(layers)
             }
             let path = CGPath(
                 roundedRect: CGRect(
@@ -374,23 +375,7 @@
                 (layers.shape.fillColor, layers.shape.strokeColor) = (Self.cgColor(color), nil)
             case .gradient(let gradient):
                 (layers.shape.fillColor, layers.shape.strokeColor) = (nil, nil)
-                let fill = layers.gradient
-                let bounds = CGRect(x: 0, y: 0, width: box.size.width.points, height: box.size.height.points)
-                fill.isHidden = false
-                fill.bounds = bounds
-                fill.position = CGPoint(x: box.center.x, y: box.center.y)
-                fill.setAffineTransform(CGAffineTransform(rotationAngle: box.rotation.radians))
-                fill.opacity = Float(box.opacity.value)
-                fill.zPosition = CGFloat(depth * 2 + 1)
-                fill.colors = gradient.stops.map { Self.cgColor($0.color) }
-                fill.locations = gradient.stops.map { NSNumber(value: $0.location) }
-                fill.startPoint = CGPoint(x: gradient.start.x, y: gradient.start.y)
-                fill.endPoint = CGPoint(x: gradient.end.x, y: gradient.end.y)
-                let shape = (fill.mask as? CAShapeLayer) ?? CAShapeLayer()
-                shape.path = CGPath(
-                    roundedRect: bounds, cornerWidth: box.radius.points, cornerHeight: box.radius.points,
-                    transform: nil)
-                fill.mask = shape
+                fill(layers.gradient, path, with: gradient, opacity: box.opacity, depth: depth)
             case .stroke(let color, let width):
                 (layers.shape.fillColor, layers.shape.strokeColor, layers.shape.lineWidth) = (
                     nil, Self.cgColor(color), width.points
@@ -398,12 +383,34 @@
             }
         }
 
-        private func made(for identity: Identity, in parent: CALayer) -> DrawnBox {
-            let layers = DrawnBox(shape: CAShapeLayer(), gradient: CAGradientLayer())
+        private func made(in parent: CALayer) -> DrawnShape {
+            let layers = DrawnShape(shape: CAShapeLayer(), gradient: CAGradientLayer())
             parent.addSublayer(layers.shape)
             parent.addSublayer(layers.gradient)
-            drawn[identity] = .box(layers)
             return layers
+        }
+
+        /// A gradient shown through a path, both where they are in the scene: a layer as big as the path, whose ends
+        /// Core Animation takes as fractions of it.
+        private func fill(
+            _ layer: CAGradientLayer, _ path: CGPath, with gradient: Picture.Gradient, opacity: Opacity, depth: Int
+        ) {
+            let frame = path.boundingBoxOfPath
+            guard frame.width > 0, frame.height > 0 else { return }
+            func end(_ point: Point) -> CGPoint {
+                CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
+            }
+            layer.isHidden = false
+            layer.frame = frame
+            layer.opacity = Float(opacity.value)
+            layer.zPosition = CGFloat(depth * 2 + 1)
+            layer.colors = gradient.stops.map { Self.cgColor($0.color) }
+            layer.locations = gradient.stops.map { NSNumber(value: $0.location) }
+            (layer.startPoint, layer.endPoint) = (end(gradient.start), end(gradient.end))
+            let shape = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            var toLayer = CGAffineTransform(translationX: -frame.minX, y: -frame.minY)
+            shape.path = path.copy(using: &toLayer)
+            layer.mask = shape
         }
 
         private func show(_ text: Picture.Text, depth: Int, in parent: CALayer) {
@@ -463,23 +470,27 @@
         }
 
         private func show(_ shape: Picture.PaintedPath, depth: Int, in parent: CALayer) {
-            let layer: CAShapeLayer
+            let layers: DrawnShape
             if case .shape(let existing) = drawn[shape.identity] {
-                layer = existing
+                layers = existing
             } else {
                 forget(shape.identity)
-                layer = CAShapeLayer()
-                layer.lineJoin = .round
-                parent.addSublayer(layer)
-                drawn[shape.identity] = .shape(layer)
+                layers = made(in: parent)
+                layers.shape.lineJoin = .round
+                drawn[shape.identity] = .shape(layers)
             }
-            layer.path = Self.cgPath(shape.path)
+            let (layer, path) = (layers.shape, Self.cgPath(shape.path))
+            layer.path = path
+            layers.gradient.isHidden = true
             switch shape.paint {
             case .fill(let color):
                 (layer.fillColor, layer.strokeColor, layer.strokeStart, layer.strokeEnd) = (
                     Self.cgColor(color), nil, 0, 1
                 )
                 layer.isHidden = false
+            case .gradient(let gradient):
+                layer.isHidden = true
+                fill(layers.gradient, path, with: gradient, opacity: shape.opacity, depth: depth)
             case .stroke(let color, let width, let cap, let from, let to):
                 (layer.fillColor, layer.strokeColor, layer.lineWidth, layer.lineCap) = (
                     nil, Self.cgColor(color), width.points, Self.lineCap(cap)

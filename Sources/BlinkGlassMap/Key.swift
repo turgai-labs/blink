@@ -52,10 +52,19 @@ extension GlassMap {
                     }
                     return points.map { Spot($0, from: origin) }
                 }
+                // Where a gradient's ends are in the area too, to a hundredth of a point.
+                func inArea(_ gradient: Picture.Gradient) -> Picture.Gradient {
+                    gradient.map {
+                        let spot = Spot($0, from: origin)
+                        return Point(x: Double(spot.x) / 100, y: Double(spot.y) / 100)
+                    }
+                }
                 switch item {
                 case .box(let box):
+                    let paint: Picture.Paint =
+                        if case .gradient(let gradient) = box.paint { .gradient(inArea(gradient)) } else { box.paint }
                     self = .box(
-                        Spot(box.center, from: origin), box.size, box.rotation, box.radius, box.paint, box.opacity)
+                        Spot(box.center, from: origin), box.size, box.rotation, box.radius, paint, box.opacity)
                 case .text(let text):
                     self = .text(
                         text.string, text.font, text.scale, text.color, Spot(text.center, from: origin), text.size,
@@ -65,7 +74,12 @@ extension GlassMap {
                     self = .line(
                         spots(line.drawing.path), line.drawing.from, line.drawing.to, line.width, line.color,
                         line.opacity)
-                case .path(let painted): self = .path(spots(painted.path), painted.paint, painted.opacity)
+                case .path(let painted):
+                    let paint: Picture.PaintedPath.Paint =
+                        if case .gradient(let gradient) = painted.paint {
+                            .gradient(inArea(gradient))
+                        } else { painted.paint }
+                    self = .path(spots(painted.path), paint, painted.opacity)
                 case .image(let image):
                     self = .image(
                         image.asset, Spot(image.center, from: origin), image.size, image.rotation, image.opacity)

@@ -66,9 +66,9 @@ extension Layer {
             switch box.paint {
             case .fill(let color): return opaque(color) ? .rect(size, radius: radius) : nil
             case .gradient: return .rect(size, radius: radius)
-            case .stroke(let color, let width):
-                guard opaque(color) else { return nil }
-                return .stroke(Path.rounded(size, radius: radius), width: width.value(at: own, inputs).points)
+            case .stroke(let stroke):
+                guard opaque(stroke.color) else { return nil }
+                return .stroke(Path.rounded(size, radius: radius), width: stroke.width.value(at: own, inputs).points)
             }
         case .text(let text):
             // Set along a path, its glyphs turn with it: not yet followed.
@@ -88,9 +88,7 @@ extension Layer {
         case .shape(let shape):
             let frame = size.value(at: own, inputs)
             let geometry = shape.outline.value(at: own, inputs).geometry(in: frame)
-            switch shape.paint {
-            case .fill(let color):
-                guard opaque(color) else { return nil }
+            func filled() -> Outline {
                 switch geometry {
                 case .rect(let origin, let size, let radius):
                     let rect = Outline.rect(size, radius: radius.points)
@@ -98,6 +96,10 @@ extension Layer {
                         ? rect : .placed(rect, Transform(a: 1, b: 0, c: 0, d: 1, x: origin.x, y: origin.y))
                 case .path(let path): return .path(Path(path))
                 }
+            }
+            switch shape.paint {
+            case .fill(let color): return opaque(color) ? filled() : nil
+            case .gradient: return filled()
             case .stroke(let stroke):
                 guard opaque(stroke.color) else { return nil }
                 return .stroke(Path(geometry.path(in: frame)), width: stroke.width.value(at: own, inputs).points)

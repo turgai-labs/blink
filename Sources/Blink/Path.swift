@@ -15,35 +15,6 @@ public struct Path: Element {
         case close
     }
 
-    /// How a path is painted: filled, or stroked and drawn on as far as its trim.
-    public enum Paint {
-        case fill(Animated<Color>)
-        case stroke(Stroke)
-
-        public var color: Animated<Color> {
-            switch self {
-            case .fill(let color): color
-            case .stroke(let stroke): stroke.color
-            }
-        }
-        /// The same paint in another colour.
-        public func colored(_ color: Animated<Color>) -> Paint {
-            switch self {
-            case .fill: .fill(color)
-            case .stroke(let stroke):
-                .stroke(Stroke(color: color, width: stroke.width, cap: stroke.cap, trim: stroke.trim))
-            }
-        }
-    }
-
-    /// A path's outline: its colour, how wide, its ends, and the fractions of it that show.
-    public struct Stroke {
-        public let color: Animated<Color>
-        public let width: Animated<Distance>
-        public let cap: Line.Cap
-        public let trim: (from: Animated<Double>, to: Animated<Double>)
-    }
-
     /// Where it starts, then its segments, in its view box.
     public let start: Point
     public let segments: [Segment]
@@ -73,12 +44,13 @@ public struct Path: Element {
     public func size(_ size: Size) -> Path { changed { $0.size = size } }
     public func fill(_ color: some AnimatedConvertible<Color>) -> Path { changed { $0.paint = .fill(color.animated) } }
     public func fill(_ color: Color) -> Path { fill(Animated.constant(color)) }
+    public func fill(_ gradient: LinearGradient) -> Path { changed { $0.paint = .gradient(gradient) } }
     /// Its outline instead of its inside, joined round, as icon sets draw theirs.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 2, cap: Line.Cap = .round)
         -> Stroked
     {
         Stroked(
-            path: changed { $0.paint = .stroke(Stroke(color: color.animated, width: width, cap: cap, trim: (0, 1))) })
+            path: changed { $0.paint = .stroke(Paint.Stroke(color.animated, width: width, cap: cap)) })
     }
     public func stroke(_ color: Color, width: Animated<Distance> = 2, cap: Line.Cap = .round) -> Stroked {
         stroke(Animated.constant(color), width: width, cap: cap)
@@ -98,7 +70,7 @@ public struct Path: Element {
             return Stroked(
                 path: path.changed {
                     $0.paint = .stroke(
-                        Stroke(color: stroke.color, width: stroke.width, cap: stroke.cap, trim: (start, end)))
+                        Paint.Stroke(stroke.color, width: stroke.width, cap: stroke.cap, trim: (start, end)))
                 })
         }
         public func trim(from start: Track<Double>, to end: Track<Double>) -> Stroked {

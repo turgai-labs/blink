@@ -38,7 +38,7 @@ public enum ElementBuilder {
 /// What's drawn behind an element, filling its frame: a box, or a shape painted.
 public enum Background {
     case box(Box)
-    case shape(Animated<Outline>, Path.Paint)
+    case shape(Animated<Outline>, Paint)
 }
 
 public struct Node: Element {
@@ -49,7 +49,7 @@ public struct Node: Element {
         case line(Line)
         case path(Path)
         /// A shape, painted: what a `Shape` is drawn as.
-        case shape(Animated<Outline>, Path.Paint)
+        case shape(Animated<Outline>, Paint)
         case image(Image)
         case video(Video)
         /// A sound: nothing to draw, and no room taken.
@@ -363,23 +363,6 @@ public struct Box: Element {
     public private(set) var radius: Animated<Distance> = 0
     public private(set) var paint: Paint = .fill(.constant(.white))
 
-    /// How a box is painted: filled with a colour or a gradient, or outlined.
-    public enum Paint {
-        case fill(Animated<Color>)
-        case gradient(LinearGradient)
-        case stroke(Animated<Color>, width: Animated<Distance>)
-
-        /// The same paint for any outline; none for a gradient, which only a box is filled with.
-        public var path: Path.Paint? {
-            switch self {
-            case .fill(let color): .fill(color)
-            case .gradient: nil
-            case .stroke(let color, let width):
-                .stroke(Path.Stroke(color: color, width: width, cap: .round, trim: (0, 1)))
-            }
-        }
-    }
-
     /// A box filling the frame it's given: as a background, the frame of what it's behind.
     public init() {}
     public init(size: Size) { self.size = .constant(Extent(size)) }
@@ -400,7 +383,7 @@ public struct Box: Element {
     public func fill(_ color: Color) -> Box { fill(Animated.constant(color)) }
     public func fill(_ gradient: LinearGradient) -> Box { changed { $0.paint = .gradient(gradient) } }
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance>) -> Box {
-        changed { $0.paint = .stroke(color.animated, width: width) }
+        changed { $0.paint = .stroke(Paint.Stroke(color.animated, width: width)) }
     }
     public func stroke(_ color: Color, width: Animated<Distance>) -> Box {
         stroke(Animated.constant(color), width: width)
@@ -652,7 +635,7 @@ public struct Run: Element {
 }
 
 /// Colours blending from one point of what it fills to another, as SwiftUI's `LinearGradient`: its ends are points of
-/// the box, so it moves, grows and turns with it. Each stop's colour can move as any colour does.
+/// its frame, so it moves, grows and turns with it. Each stop's colour can move as any colour does.
 public struct LinearGradient {
     /// A colour at a place along the gradient, from 0 at its start to 1 at its end.
     public struct Stop {

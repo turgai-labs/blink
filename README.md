@@ -96,6 +96,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Shapes that change.** An outline is a value, as a colour is, so it moves as any other: `Morph(from: star, to: .circle,
   progress: track)` is a shape on its way from one to the other, filled or stroked. Rectangles, capsules and circles
   blend into each other in exact numbers; any other two by their points, corners kept.
+- **One paint for every outline.** Boxes, shapes and paths are all filled with a colour or a gradient, or stroked:
+  `Circle().fill(.linearGradient([.blue, .pink], from: .top, to: .bottom))`. A gradient goes across the frame.
 - **Matched geometry.** Elements given the same `.matchedGeometryEffect(id:in:)` take each other's frames as one run
   gives way to another: the one coming in starts in the frame of the one before and ends in its own, wherever layout put
   them. A box or any shape fills the frame, its outline becoming the other's: a circle becomes a card. Text, as big as

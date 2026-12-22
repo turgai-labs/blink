@@ -223,7 +223,7 @@ public struct Layer {
     /// An outline in the frame, whatever size that is then, filled or stroked.
     public struct Shape {
         public let outline: Animated<Outline>
-        public let paint: Blink.Path.Paint
+        public let paint: Blink.Paint
 
         public typealias Outline = Blink.Outline
     }
@@ -252,7 +252,7 @@ public struct Layer {
     public struct Box {
         /// Drawn never past half the shorter side.
         public let radius: Animated<Distance>
-        public let paint: Blink.Box.Paint
+        public let paint: Blink.Paint
     }
 
     /// Text in its frame, which is as big as its lines: each line where layout put it.
@@ -486,7 +486,7 @@ public struct Picture {
         case stroke(Color, width: Distance)
     }
 
-    /// A gradient at a moment: its colours where they are along it, from one point of the box to another.
+    /// A gradient at a moment: its colours where they are along it, from one point of the scene to another.
     public struct Gradient: Hashable {
         public struct Stop: Hashable {
             public let color: Color
@@ -494,8 +494,13 @@ public struct Picture {
         }
 
         public let stops: [Stop]
-        public let start: Anchor
-        public let end: Anchor
+        public let start: Point
+        public let end: Point
+
+        /// The same gradient with its ends placed somewhere else.
+        public func map(_ place: (Point) -> Point) -> Gradient {
+            Gradient(stops: stops, start: place(start), end: place(end))
+        }
     }
 
     /// Something done to items' picture once they're drawn, at a moment and as big as they're drawn: softened, or a
@@ -655,6 +660,7 @@ public struct Picture {
 
         public enum Paint: Hashable {
             case fill(Color)
+            case gradient(Gradient)
             /// Its outline, the part of it from one fraction of its length to another showing.
             case stroke(Color, width: Distance, cap: Blink.Line.Cap, from: Double, to: Double)
         }
@@ -765,6 +771,15 @@ public struct Picture {
                 scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
             let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
             let center = inner.point(Point(x: size.width.points / 2, y: size.height.points / 2))
+            // A gradient's ends are points of the frame, wherever that is in the scene.
+            func placed(_ gradient: LinearGradient) -> Gradient {
+                func end(_ anchor: Anchor) -> Point {
+                    inner.point(Point(x: anchor.x * size.width.points, y: anchor.y * size.height.points))
+                }
+                return Gradient(
+                    stops: gradient.stops.map { Gradient.Stop(color: value($0.color), location: $0.location) },
+                    start: end(gradient.start), end: end(gradient.end))
+            }
             switch layer.content {
             case .box(let box):
                 let shorter = min(size.width.points, size.height.points)
@@ -772,13 +787,8 @@ public struct Picture {
                     switch box.paint {
                     case .fill(let color): .fill(value(color))
                     case .gradient(let gradient):
-                        .gradient(
-                            Gradient(
-                                stops: gradient.stops.map {
-                                    Gradient.Stop(color: value($0.color), location: $0.location)
-                                },
-                                start: gradient.start, end: gradient.end))
-                    case .stroke(let color, let width): .stroke(value(color), width: value(width).scaled(scale))
+                        .gradient(placed(gradient))
+                    case .stroke(let stroke): .stroke(value(stroke.color), width: value(stroke.width).scaled(scale))
                     }
                 return [
                     .box(
@@ -835,6 +845,9 @@ public struct Picture {
                 }
                 switch shape.paint {
                 case .fill(let color): return [box(.fill(value(color))) ?? path(.fill(value(color)))]
+                case .gradient(let gradient):
+                    let gradient = placed(gradient)
+                    return [box(.gradient(gradient)) ?? path(.gradient(gradient))]
                 case .stroke(let stroke):
                     func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
                     let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))

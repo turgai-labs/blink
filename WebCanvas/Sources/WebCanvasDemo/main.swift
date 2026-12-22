@@ -21,6 +21,7 @@ import WebCanvasScenes
             return Composition(Soft(typeface: font, horizon: horizon).scene, measure: .replaying(Measured.soft))
         case "glass":
             return Composition(Glassy(typeface: font, horizon: horizon).scene, measure: .replaying(Measured.glassy))
+        case "shapes": return Composition(Shapes().scene, measure: .replaying([]))
         case "clip": return Composition(Clip(clip: clip).scene, measure: .replaying([]))
         case "sound": return Composition(Sounding(clip: clip).scene, measure: .replaying([]))
         default: return nil

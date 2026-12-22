@@ -1,5 +1,6 @@
 import Blink
 import BlinkLayout
+import BlinkWeb
 import Foundation
 import Testing
 
@@ -988,7 +989,30 @@ struct GradientTests {
         }
         #expect(gradient.stops.map(\.location) == [0, 1])
         #expect(gradient.stops.map(\.color) == [.white, .white])
-        #expect(gradient.start == .top && gradient.end == .bottom)
+        #expect(gradient.start == Point(x: 500, y: 200) && gradient.end == Point(x: 500, y: 300))
+    }
+
+    /// Any outline is filled with a gradient across its frame: a circle 60 across, in a frame 100 wide, shows only the
+    /// middle of one from side to side.
+    @Test func aShapesGradientGoesAcrossItsFrame() {
+        let across = LinearGradient.linearGradient([.white, .black], from: .leading, to: .trailing)
+        let circle = ShapeTests.box(
+            ShapeTests.scene { Circle().fill(across).frame(width: 100, height: 60) })
+        guard case .gradient(let gradient) = circle?.paint else {
+            Issue.record("not a gradient")
+            return
+        }
+        #expect(circle?.size == Size(width: 60, height: 60))
+        #expect(gradient.start == Point(x: 150, y: 100) && gradient.end == Point(x: 250, y: 100))
+
+        let star = ShapeTests.scene { ShapeTests.star.fill(across) }
+        guard case .path(let painted) = ShapeTests.drawn(star), case .gradient(let own) = painted.paint else {
+            Issue.record("not a path with a gradient")
+            return
+        }
+        #expect(own.start == Point(x: 150, y: 100) && own.end == Point(x: 250, y: 100))
+        let svg = SVGRenderer.drawing(of: Composition(star, measure: CompositionTests.measure))
+        #expect(svg.contains("<linearGradient") && svg.contains("fill=\"url(#"))
     }
 }
 

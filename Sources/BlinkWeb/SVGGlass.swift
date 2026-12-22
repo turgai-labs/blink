@@ -104,8 +104,8 @@ extension SVGRenderer.Drawing {
     /// The corners' radius of a shape over the scene, while it's a rounded rectangle filling its frame; none when it's
     /// ever anything else.
     private func filling(_ shape: Layer.Shape, layer: Layer, timing: Timing) -> SVGRenderer.Keys<Distance>? {
-        guard case .fill = shape.paint,
-            let rects = rectangles(shape.outline, size: layer.size, timing: timing),
+        if case .stroke = shape.paint { return nil }
+        guard let rects = rectangles(shape.outline, size: layer.size, timing: timing),
             rects.moments.indices.allSatisfy({ index in
                 rects.values[index].origin == .zero
                     && rects.values[index].size == layer.size.value(at: timing.own(rects.moments[index]), inputs)
