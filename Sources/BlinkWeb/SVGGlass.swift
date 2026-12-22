@@ -511,9 +511,8 @@ extension SVGRenderer.Drawing {
     private func held(_ content: String, by holder: Layer, timing: Timing) -> String {
         guard !content.isEmpty else { return "" }
         var drawn = content
-        if case .masked = holder.content {
-            drawn = SVGRenderer.element(
-                "g", [.plain("mask=\"url(#\(SVGRenderer.Format.id("blink-mask", holder.identity)))\"")], holding: drawn)
+        if case .masked(_, let mask) = holder.content {
+            drawn = masked(drawn, through: mask, of: holder.identity, timing: timing)
         }
         for (offset, filter) in holder.filters.enumerated() {
             if case .glass = filter { continue }

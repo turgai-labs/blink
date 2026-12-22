@@ -140,7 +140,35 @@ extension SVGRenderer {
                 shows.append(visibility(of: window, in: timing))
                 timing = timing.inside(window)
             }
-            let parts = [
+            let parts = moves(of: layer, timing: timing)
+            // What it holds shows only while every window does, the nearest innermost.
+            let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
+            let inner = filtered(held, by: layer, timing: timing)
+            let placed: String
+            if parts.allSatisfy({ $0.keys.values.count == 1 }) {
+                let fixed = parts.map { "\($0.type)(\($0.keys.values[0]))" }
+                placed =
+                    fixed.isEmpty
+                    ? inner : element("g", [.plain("transform=\"\(fixed.joined(separator: " "))\"")], holding: inner)
+            } else {
+                placed = parts.reversed().reduce(inner) { inner, part in
+                    element("g", [transform(part.type, part.keys)], holding: inner)
+                }
+            }
+            let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
+            let drawn =
+                opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
+            // A layer glass copies, under an id to copy it by.
+            return copied.contains(layer.identity)
+                ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
+        }
+
+        /// One of a layer's moves, as SVG names it.
+        typealias Move = (type: String, keys: Keys<String>)
+
+        /// What puts a layer in its holder, the outermost first; nothing for one that never does anything.
+        func moves(of layer: Layer, timing: Timing) -> [Move] {
+            let all: [(type: String, keys: Keys<String>, none: String)] = [
                 ("translate", keys(layer.position, timing: timing).map(Format.point), "0,0"),
                 ("rotate", keys(layer.rotation, timing: timing).map { Format.number($0.degrees, decimals: 3) }, "0"),
                 ("scale", keys(layer.scale, timing: timing).map { Format.number($0.factor) }, "1"),
@@ -150,28 +178,8 @@ extension SVGRenderer {
                     "0,0"
                 ),
             ]
-            .map { (type: $0.0, keys: collapsed($0.1), none: $0.2) }
-            // What it holds shows only while every window does, the nearest innermost.
-            let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
-            let inner = filtered(held, by: layer, timing: timing)
-            let placed: String
-            if parts.allSatisfy({ $0.keys.values.count == 1 }) {
-                let fixed = parts.filter { $0.keys.values[0] != $0.none }.map { "\($0.type)(\($0.keys.values[0]))" }
-                placed =
-                    fixed.isEmpty
-                    ? inner : element("g", [.plain("transform=\"\(fixed.joined(separator: " "))\"")], holding: inner)
-            } else {
-                placed = parts.reversed().reduce(inner) { inner, part in
-                    part.keys.values == [part.none]
-                        ? inner : element("g", [transform(part.type, part.keys)], holding: inner)
-                }
-            }
-            let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
-            let drawn =
-                opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
-            // A layer glass copies, under an id to copy it by.
-            return copied.contains(layer.identity)
-                ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
+            return all.map { ($0.type, collapsed($0.keys), $0.none) }.filter { $0.1.values != [$0.2] }
+                .map { ($0.0, $0.1) }
         }
 
         /// A layer's drawing with its filters on it, the first innermost: each a group drawn through an SVG filter,
@@ -234,18 +242,10 @@ extension SVGRenderer {
                 }.joined()
             case .group(let layers): return layers.map { self.layer($0, timing: timing) }.joined()
             case .masked(let layers, let mask):
-                // An alpha mask in this layer's own space, reaching past any frame: what it holds shows through it.
-                let id = Format.id("blink-mask", layer.identity)
-                return element(
-                    "mask",
-                    [
-                        .plain(
-                            "id=\"\(id)\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" "
-                                + "x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\"")
-                    ], holding: mask.map { self.layer($0, timing: timing) }.joined())
-                    + element(
-                        "g", [.plain("mask=\"url(#\(id))\"")],
-                        holding: layers.map { self.layer($0, timing: timing) }.joined())
+                return definitions(of: mask, of: layer.identity, timing: timing)
+                    + masked(
+                        layers.map { self.layer($0, timing: timing) }.joined(), through: mask, of: layer.identity,
+                        timing: timing)
             }
         }
 
@@ -553,7 +553,8 @@ extension SVGRenderer {
 
         /// A shape that's always a rounded rectangle, as a rectangle SVG draws exactly.
         private func rounded(
-            _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing
+            _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing,
+            moved: [Attribute]
         ) -> String? {
             guard let rects = rectangles(outline, size: size, timing: timing) else { return nil }
             if let stroke = coat.stroke {
@@ -582,7 +583,8 @@ extension SVGRenderer {
                     attribute("height", collapsed(rects.map { Format.number($0.size.height.points) })),
                 ]
             return definition
-                + element("rect", place + [attribute("rx", rects.map { Format.number($0.radius.points) })] + paint)
+                + element(
+                    "rect", place + [attribute("rx", rects.map { Format.number($0.radius.points) })] + paint + moved)
         }
 
         /// A shape's outline over the scene. SVG blends two paths of the same segments point by point, as outlines blend,
@@ -616,9 +618,10 @@ extension SVGRenderer {
 
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
         /// length of 1 long with SVG's own dash, showing its part of the fractions shown, so its trim runs across all
-        /// its subpaths as the other renderers' does.
-        private func shape(
-            _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing
+        /// its subpaths as the other renderers' does. A shape in a clip is `moved` itself, with no group to move it.
+        func shape(
+            _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing,
+            moved: [Attribute] = []
         ) -> String {
             if let picture = whole(outline, coat, size: size) {
                 return self.picture(picture, over: area(of: coat, in: size, timing: timing).drawn)
@@ -633,12 +636,14 @@ extension SVGRenderer {
                         "g", [.plain("clip-path=\"url(#\(id))\"")],
                         holding: self.picture(picture, over: area(of: coat, in: size, timing: timing).drawn))
             }
-            if let rect = rounded(outline, coat, identity: identity, size: size, timing: timing) { return rect }
+            if let rect = rounded(outline, coat, identity: identity, size: size, timing: timing, moved: moved) {
+                return rect
+            }
             let paths = paths(outline, size: size, timing: timing)
             let d = attribute("d", collapsed(paths.map(Format.path)))
             let (definition, look) = painted(
                 coat, identity: identity, area: area(of: coat, in: size, timing: timing), timing: timing)
-            guard let trim = coat.stroke?.trim else { return definition + element("path", [d] + look) }
+            guard let trim = coat.stroke?.trim else { return definition + element("path", [d] + look + moved) }
             if case .constant(let from) = trim.from, case .constant(let to) = trim.to, from <= 0, to >= 1 {
                 return definition + element("path", look + [d])
             }
@@ -790,21 +795,24 @@ extension SVGRenderer {
             return visibility(from: start, until: cut)
         }
 
-        /// Shows what's inside only from a run's start until its cut.
+        /// Shows what's inside only from a run's start until its cut. Until then it isn't there at all: a browser still
+        /// works out the masks and filters of what's only hidden.
         private func visibility(from start: Moment, until cut: Moment?) -> [Attribute] {
-            let opening: [(Moment, String)] =
-                start > .start ? [(.start, "hidden"), (start, "visible")] : [(.start, "visible")]
-            let closing: [(Moment, String)] = cut.map { $0 < end ? [($0, "hidden")] : [] } ?? []
+            let opening = start > .start ? [(Moment.start, "none"), (start, "inline")] : [(.start, "inline")]
+            let closing = cut.map { $0 < end ? [($0, "none")] : [] } ?? []
             let steps = opening + closing
-            guard steps.count > 1 else { return [] }
-            return [
-                Attribute(
-                    fixed: "visibility=\"\(steps[0].1)\"",
-                    animation:
-                        "<animate attributeName=\"visibility\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
+            return steps.count > 1 ? [stepping("display", steps)] : []
+        }
+
+        /// An attribute that has each value from its moment on.
+        func stepping(_ name: String, _ steps: [(Moment, String)]) -> Attribute {
+            Attribute(
+                fixed: "\(name)=\"\(steps[0].1)\"",
+                animation: steps.count == 1
+                    ? nil
+                    : "<animate attributeName=\"\(name)\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
                         + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\" "
                         + "dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
-            ]
         }
 
         /// A line's stroke shown only while some of it shows: at each key, if some shows there or in the stretch
@@ -816,15 +824,7 @@ extension SVGRenderer {
                 let value = visible ? "visible" : "hidden"
                 if steps.last?.1 != value { steps.append((shown.moments[index], value)) }
             }
-            guard steps.count > 1 else { return steps.first?.1 == "hidden" ? [.plain("visibility=\"hidden\"")] : [] }
-            return [
-                Attribute(
-                    fixed: "visibility=\"\(steps[0].1)\"",
-                    animation:
-                        "<animate attributeName=\"visibility\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
-                        + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\" "
-                        + "dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
-            ]
+            return steps.count == 1 && steps[0].1 == "visible" ? [] : [stepping("visibility", steps)]
         }
 
         func timing(_ keys: Keys<String>) -> String {

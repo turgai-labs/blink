@@ -211,6 +211,11 @@ public struct Layer {
         case masked([Layer], mask: [Layer])
     }
 
+    /// Whether it's a piece of a text painted as shapes, one of those the text is revealed in, in the text's frame.
+    package var isPieceOfText: Bool {
+        if case .placed(kind: "piece", _) = identity.steps.last { true } else { false }
+    }
+
     /// What it's painted with itself: a shape's coats, or a line's one. Text has its colour.
     var coats: [Drawn.Coat] {
         switch content {
@@ -398,7 +403,7 @@ public struct Layer {
 
         /// The outlines of its letters in its frame, those of each piece it's revealed in together: its lines, when it
         /// isn't. Set along a path, each is turned with its character, and those beyond either end aren't there.
-        func letters(startingAt start: Double, _ outline: (Measure.Glyph.Shape) -> Path?) -> [Path] {
+        package func letters(startingAt start: Double, _ outline: (Measure.Glyph.Shape) -> Path?) -> [Path] {
             var letters = [[Path]](repeating: [], count: revealedPieces)
             let pieces = Dictionary(grouping: pieces) { $0.steps[0] }
             for (index, line) in lines.enumerated() {
