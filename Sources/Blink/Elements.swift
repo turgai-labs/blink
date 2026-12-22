@@ -99,6 +99,10 @@ public struct Node: Element {
     /// How it comes in as the run it's in starts and goes out as it's cut, when the run animates them; none when it's
     /// just there. A modifier wrapping it carries it out, as SwiftUI's carry a view's transition.
     public internal(set) var transition: Transition?
+    /// What it's matched with elsewhere, taking its frame as it comes in or goes out; none when it isn't.
+    public internal(set) var matched: MatchedGeometry?
+    /// How what's in it comes and goes, when it's a run that animates it.
+    public internal(set) var change: Run.Change?
     /// The modifiers given so far, to know when another one has to wrap the node first.
     var given: Set<Modifier> = []
 
@@ -178,18 +182,31 @@ public struct Node: Element {
         return group
     }
 
-    /// The node coming in and going out as its transition says, over a run's time, each change along a curve for a
-    /// length: wrapped where it was placed, faded and scaled as a whole, and moved by its own size. Each change takes
-    /// at most half the run; one that's never cut only comes in.
-    func transitioned(lasting length: Length?, _ curve: Curve, over animation: Length) -> Node {
+    /// Whether it's still there after the run it's in is cut, going out as its transition says.
+    var goesOut: Bool { transition.map { $0.removal != Transition.Look() } ?? false }
+
+    /// The node over the time of a run that animates how its elements come and go: coming in as the run starts and
+    /// going out once it's cut, as its transition says, or gone at the cut when it doesn't go out. It's wrapped where
+    /// it was placed, faded and scaled as a whole, and moved by its own size.
+    func changing(_ change: Run.Change) -> Node {
+        var node = transitioned(change)
+        if let cut = change.cut, !goesOut {
+            node.windows.append(Run.Window(start: .start, end: .after(cut)))
+            node.given.insert(.timing)
+        }
+        return node
+    }
+
+    private func transitioned(_ change: Run.Change) -> Node {
         guard let transition else { return self }
-        let each = length.map { min(animation, Length(clamping: $0.duration / 2)) } ?? animation
-        let change = Transitioning(transition: transition, length: each, curve: curve)
+        let insertion = Transitioning(transition: transition, length: change.insertion, curve: change.curve)
+        let removal = Transitioning(transition: transition, length: change.length, curve: change.curve)
         func course<Value: Interpolatable & Equatable>(_ unchanged: Value, _ value: (Transition.Look) -> Value)
             -> Animated<Value>
         {
             Transition.course(
-                unchanged, lasting: length ?? each, insertion: change, removal: length.map { _ in change }, value)
+                unchanged, lasting: change.cut.map { $0 + change.length } ?? change.insertion, insertion: insertion,
+                removal: change.cut.map { _ in removal }, value)
         }
         var inner = self
         inner.transition = nil
@@ -277,7 +294,7 @@ extension Element {
         eachNode { $0.modified(.opacity) { $0.opacity = opacity } }
     }
     public func opacity(_ opacity: some AnimatedConvertible<Opacity>) -> some Element { self.opacity(opacity.animated) }
-    /// How it comes in as the run it's in starts and goes out as it's cut, when the run animates them: SwiftUI's
+    /// How it comes in as the run it's in starts and goes out once it's cut, when the run animates them: SwiftUI's
     /// `transition`.
     public func transition(_ transition: Transition) -> some Element {
         eachNode { $0.changed { $0.transition = transition } }
@@ -571,10 +588,21 @@ public struct Run: Element {
         case after(Length)
     }
 
+    /// How a run's elements come in as it starts and go out once it's cut: along a curve, for a length.
+    public struct Change {
+        public let curve: Curve
+        public let length: Length
+        /// How long after its start the run is cut; none when it never is.
+        public let cut: Length?
+
+        /// How long coming in takes: no longer than the run.
+        public var insertion: Length { cut.map { min(length, $0) } ?? length }
+    }
+
     let window: Window
     let nodes: [Node]
-    /// How its elements' transitions run as it starts and is cut: along a curve, each for a length. None when its
-    /// elements are just there, as SwiftUI's views are when nothing animates the change.
+    /// How its elements come and go. None when they're just there, as SwiftUI's views are when nothing animates the
+    /// change.
     var animation: (curve: Curve, length: Length)?
 
     public init(from start: Moment, end: End = .withHolder, @ElementBuilder _ elements: () -> Elements) {
@@ -589,8 +617,9 @@ public struct Run: Element {
     }
     public init(from start: Cue, @ElementBuilder _ elements: () -> Elements) { self.init(from: start.moment, elements) }
 
-    /// The run with its elements coming in as it starts and going out as it's cut, as their transitions say, each
-    /// change along a curve for a length: SwiftUI's `animation`, for the change a run is.
+    /// The run with its elements coming in as it starts and going out once it's cut, as their transitions say, each
+    /// change along a curve for a length: SwiftUI's `animation`, for the changes a run is. A cut is the moment of
+    /// change: what goes out does so after it, as what comes in then does.
     public func animation(_ curve: Curve, over length: Length) -> Run {
         var run = self
         run.animation = (curve, length)
@@ -600,10 +629,12 @@ public struct Run: Element {
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] {
         guard let animation else { return [Node(.run(window, nodes))] }
-        let length: Length? = if case .after(let length) = window.end { length } else { nil }
-        return [
-            Node(.run(window, nodes.map { $0.transitioned(lasting: length, animation.curve, over: animation.length) }))
-        ]
+        let cut: Length? = if case .after(let length) = window.end { length } else { nil }
+        let change = Change(curve: animation.curve, length: animation.length, cut: cut)
+        // It shows until the last of what goes out has gone.
+        let end: End = cut.map { .after(nodes.contains { $0.goesOut } ? $0 + change.length : $0) } ?? .withHolder
+        let showing = Window(start: window.start, end: end, pace: window.pace, loop: window.loop)
+        return [Node(.run(showing, nodes.map { $0.changing(change) })).changed { $0.change = change }]
     }
 }
 

@@ -1,0 +1,135 @@
+import Blink
+
+/// How an element matched with others moves between their frames and its own, on its own time: from another's as it
+/// comes in, to another's as it goes out.
+struct MatchedMove {
+    /// A frame in the scene: three of its corners, so a turned one is known too, and how big it is in its own space and
+    /// how much that's scaled.
+    struct Frame {
+        let origin: Point
+        let across: Point
+        let down: Point
+        let size: Size
+        let scale: Double
+
+        func point(at anchor: Anchor) -> Point {
+            Point(
+                x: origin.x + anchor.x * (across.x - origin.x) + anchor.y * (down.x - origin.x),
+                y: origin.y + anchor.x * (across.y - origin.y) + anchor.y * (down.y - origin.y))
+        }
+    }
+
+    /// One change of frame: the other's, the element's own once it's settled, and when, how long and along which curve.
+    struct Change {
+        let other: Frame
+        let own: Frame
+        let start: Moment
+        let length: Length
+        let curve: Curve
+
+        /// The other's size in the element's own space.
+        var size: Size {
+            guard own.scale > 0 else { return own.size }
+            return Size(
+                width: Distance(clamping: other.size.width.points * other.scale / own.scale),
+                height: Distance(clamping: other.size.height.points * other.scale / own.scale))
+        }
+
+        /// How much bigger the element is when it fits the other's frame, keeping its proportions.
+        var fit: Scale {
+            let (width, height) = (own.size.width.points, own.size.height.points)
+            guard width > 0, height > 0 else { return .none }
+            return Scale(clamping: min(size.width.points / width, size.height.points / height))
+        }
+
+        /// None of the change until it starts, all of it once it ends.
+        var progress: Animated<Double> {
+            .track(Track(0).hold(for: Length(clamping: start.sinceStart)).move(to: 1, over: length, curve))
+        }
+    }
+
+    let properties: MatchedGeometryProperties
+    let insertion: Change?
+    let removal: Change?
+
+    func placement(_ own: Animated<Placement>, at anchor: Anchor) -> Animated<Placement> {
+        guard properties.contains(.position) else { return own }
+        return course(own) {
+            let point = $0.other.point(at: anchor)
+            return .scene(x: point.x, y: point.y)
+        }
+    }
+
+    /// How big what fills the frame is, inside its padding.
+    func size(_ own: Animated<Size>, inside padding: Insets) -> Animated<Size> {
+        guard properties.contains(.size) else { return own }
+        return course(own) { $0.size.inset(padding) }
+    }
+
+    func scale(_ own: Animated<Scale>) -> Animated<Scale> {
+        guard properties.contains(.size) else { return own }
+        return course(own) { own.value(at: $0.start, .none) * $0.fit }
+    }
+
+    /// A value from the other's as the element comes in, its own, then the other's as it goes out. While its own holds
+    /// still, one track, which every output can write as it is.
+    private func course<Value: Interpolatable>(_ own: Animated<Value>, _ other: (Change) -> Value) -> Animated<Value> {
+        guard case .constant(let settled) = own else {
+            let arriving = insertion.map { Animated.constant(other($0)).blending(to: own, by: $0.progress) } ?? own
+            return removal.map { arriving.blending(to: .constant(other($0)), by: $0.progress) } ?? arriving
+        }
+        var track = Track(insertion.map(other) ?? settled)
+        if let insertion {
+            track = track.hold(for: Length(clamping: insertion.start.sinceStart))
+                .move(to: settled, over: insertion.length, insertion.curve)
+        }
+        if let removal {
+            track = track.hold(for: Length(clamping: removal.start.sinceStart) - track.length)
+                .move(to: other(removal), over: removal.length, removal.curve)
+        }
+        return .track(track)
+    }
+}
+
+extension LayerTree {
+    /// How each matched element moves. One coming in with an animated run comes from the one of its id that was showing
+    /// as the run started; one whose animated run is cut goes to the one of its id coming in then. Each is read as it
+    /// is without matching: the one left as the change starts, the one arrived at once it's settled.
+    mutating func matchedMoves() -> [Identity: MatchedMove] {
+        let elements = matches.map { (identity: $0.identity, matched: $0.matched, run: run(holding: $0.identity)) }
+        return elements.reduce(into: [Identity: MatchedMove]()) { moves, element in
+            guard let run = element.run, let change = run.change, let shift = start(of: element.identity) else {
+                return
+            }
+            let others = elements.filter {
+                $0.matched.key == element.matched.key && $0.identity != element.identity
+            }
+            // Of those showing until now, the one that came last.
+            let before = others.filter {
+                ($0.run?.start ?? .start) < run.start && !($0.run?.cut.map { $0 < run.start } ?? false)
+            }
+            .reduce(nil as (identity: Identity, start: Moment)?) { last, other in
+                let start = other.run?.start ?? .start
+                return last.map { start < $0.start } ?? false ? last : (other.identity, start)
+            }
+            var (insertion, removal): (MatchedMove.Change?, MatchedMove.Change?) = (nil, nil)
+            if let before, let start = Length(run.start.since(shift)) {
+                insertion = MatchedMove.Change(
+                    other: frame(of: before.identity, at: run.start),
+                    own: frame(of: element.identity, at: run.start + change.insertion),
+                    start: .start + start, length: change.insertion, curve: change.curve)
+            }
+            if let cut = run.cut, let after = others.last(where: { $0.run?.start == cut }),
+                let start = Length(cut.since(shift))
+            {
+                removal = MatchedMove.Change(
+                    other: frame(of: after.identity, at: cut + (after.run?.change?.insertion ?? .zero)),
+                    own: frame(of: element.identity, at: cut),
+                    start: .start + start, length: change.length, curve: change.curve)
+            }
+            guard insertion != nil || removal != nil else { return }
+            moves[element.identity] = MatchedMove(
+                properties: element.matched.properties, insertion: insertion, removal: removal)
+        }
+    }
+}

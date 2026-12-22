@@ -92,11 +92,21 @@ public struct Composition {
     /// in the system's at 17 points, SwiftUI's body size.
     public init(_ scene: Scene, measure: Measure) {
         self.scene = scene
+        func place(in tree: inout LayerTree) -> [Layer] {
+            Self.stacked(
+                scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, loudness: .full,
+                font: .system(size: 17), measure,
+                &tree)
+        }
         var tree = LayerTree()
-        let placed = Self.stacked(
-            scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, loudness: .full,
-            font: .system(size: 17), measure,
-            &tree)
+        var placed = place(in: &tree)
+        // Matched elements take each other's frames, which are known once everything is laid out in its own: then it's
+        // laid out again, with each moving between them.
+        let moves = tree.matchedMoves()
+        if !moves.isEmpty {
+            tree = LayerTree(moves: moves)
+            placed = place(in: &tree)
+        }
         layers = placed.map { $0.positioned(in: &tree) }
         sounds = tree.sounds
         var outlines: [Measure.Glyph.Shape: Layer.Path] = [:]

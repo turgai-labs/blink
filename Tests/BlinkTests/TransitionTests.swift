@@ -2,7 +2,7 @@ import Blink
 import BlinkLayout
 import Testing
 
-/// An element in a run comes in as the run starts and goes out as it's cut, as its transition says and over the run's
+/// An element in a run comes in as the run starts and goes out once it's cut, as its transition says and over the run's
 /// animation, as a SwiftUI view does when an animated change inserts and removes it.
 struct TransitionTests {
     static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
@@ -25,14 +25,14 @@ struct TransitionTests {
 
     @Test func anElementFadesInAndOut() {
         let scene = Self.scene(.opacity)
-        let opacities = [1, 1.25, 2, 2.75].map { Self.boxes(scene, at: .seconds($0)).map(\.opacity) }
-        #expect(opacities == [[0], [0.5], [1], [0.5]])
+        let opacities = [1, 1.25, 2, 3, 3.25, 3.5].map { Self.boxes(scene, at: .seconds($0)).map(\.opacity) }
+        #expect(opacities == [[0], [0.5], [1], [1], [0.5], []])
     }
 
     /// `.move(edge:)` moves an element by its own size: a box 20 high comes in from 20 below where it's placed.
     @Test func anElementMovesByItsOwnSize() {
         let scene = Self.scene(.move(edge: .bottom))
-        let centers = [1, 1.25, 2, 2.75].map { Self.boxes(scene, at: .seconds($0)).map(\.center) }
+        let centers = [1, 1.25, 2, 3.25].map { Self.boxes(scene, at: .seconds($0)).map(\.center) }
         #expect(
             centers == [
                 [Point(x: 100, y: 120)], [Point(x: 100, y: 110)], [Point(x: 100, y: 100)], [Point(x: 100, y: 110)],
@@ -43,7 +43,7 @@ struct TransitionTests {
     @Test func aPushGoesOutTheOtherWayAndAScaleGrows() {
         let pushed = Self.scene(.push(from: .trailing))
         #expect(Self.boxes(pushed, at: .seconds(1)).map(\.center) == [Point(x: 140, y: 100)])
-        #expect(Self.boxes(pushed, at: .seconds(2.75)).map(\.center) == [Point(x: 80, y: 100)])
+        #expect(Self.boxes(pushed, at: .seconds(3.25)).map(\.center) == [Point(x: 80, y: 100)])
         let grown = Self.scene(.scale(0.5))
         #expect(Self.boxes(grown, at: .seconds(1)).map(\.size) == [Size(width: 20, height: 10)])
         #expect(Self.boxes(grown, at: .seconds(2)).map(\.size) == [Size(width: 40, height: 20)])
@@ -54,6 +54,7 @@ struct TransitionTests {
         let scene = Self.scene(.opacity, animated: false)
         #expect(Self.boxes(scene, at: .seconds(1)).map(\.opacity) == [1])
         #expect(Self.boxes(scene, at: .seconds(2.9)).map(\.opacity) == [1])
+        #expect(Self.boxes(scene, at: .seconds(3)).isEmpty)
     }
 
     /// The element's own opacity is inside its transition, which a modifier given after it carries out.
@@ -61,5 +62,20 @@ struct TransitionTests {
         let scene = Self.scene(.opacity) { $0.opacity(0.5).padding(4) }
         #expect(Self.boxes(scene, at: .seconds(1.25)).map(\.opacity) == [0.25])
         #expect(Self.boxes(scene, at: .seconds(2)).map(\.center) == [Point(x: 100, y: 100)])
+    }
+
+    /// What doesn't go out is gone at the cut, whether or not something beside it stays to.
+    @Test func whatDoesNotGoOutIsCut() {
+        let scene = Scene(size: Size(width: 400, height: 300), length: .seconds(4)) {
+            Run(from: Cue("in", at: .seconds(1)), until: Cue("out", at: .seconds(3))) {
+                Box(size: Size(width: 10, height: 10)).fill(.white)
+                Box(size: Size(width: 20, height: 20)).fill(.white).transition(.opacity)
+                Box(size: Size(width: 30, height: 30)).fill(.white)
+                    .transition(.asymmetric(insertion: .opacity, removal: .identity))
+            }
+            .animation(.linear, over: .seconds(0.5))
+        }
+        #expect(Self.boxes(scene, at: .seconds(2)).count == 3)
+        #expect(Self.boxes(scene, at: .seconds(3.1)).map(\.size) == [Size(width: 20, height: 20)])
     }
 }

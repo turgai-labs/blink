@@ -96,7 +96,7 @@ extension Composition {
         let wrapped = node.padding != .zero || node.background != nil || node.mask != nil
         // The layer whose space what the node holds is in.
         let inside = wrapped ? identity.appending(.content) : identity
-        let (content, natural): (Layer.Content, Animated<Size>) =
+        let (content, settled): (Layer.Content, Animated<Size>) =
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.mapLinearly { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
@@ -157,6 +157,14 @@ extension Composition {
                 )
             }
         if case .text(let text) = content { tree.add(text, of: inside) }
+        // Matched with another, it's in the other's frame as it comes in or goes out, and in its own between: where
+        // it is, how big what fills its frame is, and how scaled what's as big as itself is.
+        let move = tree.moves[identity]
+        let placement = move?.placement(node.placement, at: node.anchor) ?? node.placement
+        let fills = if case .box = content { true } else { false }
+        let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
+        let natural = fills ? move?.size(settled, inside: node.padding) ?? settled : settled
+        tree.note(node, identity, timing: timing)
         let anchoring: LayerTree.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
@@ -164,14 +172,14 @@ extension Composition {
         // A line takes no room: its own space is its parent's, from its origin, unless it's moved.
         let isLine = if case .line = node.content { true } else { false }
         tree.add(
-            identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: node.placement,
+            identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: placement,
             anchor: anchoring,
-            size: frame, scale: node.scale, rotation: node.rotation, timing: timing, named: node.name)
+            size: frame, scale: scale, rotation: node.rotation, timing: timing, named: node.name)
         guard wrapped else {
             return Layer(
                 identity: identity, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
                 size: natural,
-                scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters,
+                scale: scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters,
                 windows: windows)
         }
 
@@ -221,7 +229,7 @@ extension Composition {
         return Layer(
             identity: identity, content: masked, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
             size: frame,
-            scale: node.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters, windows: windows)
+            scale: scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters, windows: windows)
     }
 
     /// A node's own size as the scene starts, without padding, when it's offered some room.

@@ -90,9 +90,12 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Tracks and cues.** A track is where a value starts, then moves: `hold`, `linear`, `slowIn`, `slowOut`, `slowInOut`,
   `spring`, any Bézier, bent through a point or smooth through stops. A `Cue` names a moment; moves that start from it
   move when it moves.
-- **Transitions.** An element in a `Run` comes in as the run starts and goes out as it's cut, as SwiftUI's
+- **Transitions.** An element in a `Run` comes in as the run starts and goes out once it's cut, as SwiftUI's
   `.transition` says, when the run animates the change: `Run(from: title, until: next) { Text("Hello")
   .transition(.opacity) }.animation(.slowInOut, over: .seconds(0.4))`. `.move(edge:)` moves it by its own size.
+- **Matched geometry.** Elements given the same `.matchedGeometryEffect(id:in:)` take each other's frames as one run
+  gives way to another: the one coming in starts in the frame of the one before and ends in its own, wherever layout put
+  them. A box fills the frame; text, as big as what it says, is scaled to fit it.
 - **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with the same transitions,
   `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before, which goes out as the
   transition says.

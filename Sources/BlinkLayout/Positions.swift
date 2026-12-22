@@ -66,6 +66,47 @@ struct LayerTree {
     /// The scene's sounds, as layout comes to them: they aren't layers, as a sound isn't a picture.
     var sounds: [Composition.Sound] = []
 
+    /// How matched elements move between each other's frames, once those are known.
+    let moves: [Identity: MatchedMove]
+    /// The elements matched with others, in the order they're laid out.
+    private(set) var matches: [(identity: Identity, matched: MatchedGeometry)] = []
+    /// When each run starts in the scene and is cut, and how what's in it comes and goes; only of runs whose time is
+    /// the scene's, starting later.
+    private(set) var runs: [Identity: (start: Moment, cut: Moment?, change: Run.Change?)] = [:]
+
+    init(moves: [Identity: MatchedMove] = [:]) { self.moves = moves }
+
+    /// Notes what matching needs to know of an element.
+    mutating func note(_ node: Node, _ identity: Identity, timing: Timing) {
+        if let matched = node.matched { matches.append((identity, matched)) }
+        guard case .run(let window, _) = node.content, let start = timing.shift else { return }
+        let end: Length? = if case .after(let length) = window.end { length } else { nil }
+        runs[identity] = (start, (node.change?.cut ?? end).map { start + $0 }, node.change)
+    }
+
+    /// The run nearest an element, holding it.
+    func run(holding identity: Identity) -> (start: Moment, cut: Moment?, change: Run.Change?)? {
+        ancestors(of: parents[identity]).first { runs[$0] != nil }.flatMap { runs[$0] }
+    }
+
+    /// When an element's own time starts in the scene's, while it's only that.
+    func start(of identity: Identity) -> Moment? { timings[identity]?.shift }
+
+    /// An element's frame as the scene sees it at a moment.
+    mutating func frame(of identity: Identity, at moment: Moment) -> MatchedMove.Frame {
+        let size = sizes[identity]!.onScene(timings[identity]!).value(at: moment, .none)
+        let scale = ancestors(of: identity).reduce(1.0) { scale, layer in
+            scale * scales[layer]!.onScene(timings[layer]!).value(at: moment, .none).factor
+        }
+        func corner(_ x: Double, _ y: Double) -> Point {
+            convert(
+                .constant(Point(x: x * size.width.points, y: y * size.height.points)), from: identity, to: nil
+            ).value(at: moment, .none)
+        }
+        return MatchedMove.Frame(
+            origin: corner(0, 0), across: corner(1, 0), down: corner(0, 1), size: size, scale: scale)
+    }
+
     private var parents: [Identity: Identity] = [:]
     private var slots: [Identity: Point] = [:]
     private var placements: [Identity: Animated<Placement>] = [:]
