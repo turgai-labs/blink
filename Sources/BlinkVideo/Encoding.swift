@@ -20,7 +20,8 @@
             }
         }
 
-        static func settings(_ format: VideoRenderer.Format, width: Int, height: Int, framesPerSecond: Int) -> [String:
+        static func settings(_ format: VideoRenderer.Format, width: Int, height: Int, framesPerSecond: Double)
+            -> [String:
             Any]
         {
             let primaries =
@@ -45,7 +46,7 @@
                     }
                 let compression: [String: Any] = [
                     // About a fifth of a bit a pixel: crisp edges on flat colour without a large file.
-                    AVVideoAverageBitRateKey: Int(Double(width * height * framesPerSecond) * 0.2),
+                    AVVideoAverageBitRateKey: Int(Double(width * height) * framesPerSecond * 0.2),
                     AVVideoExpectedSourceFrameRateKey: framesPerSecond,
                 ].merging(profile) { $1 }
                 return common.merging([

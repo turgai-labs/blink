@@ -1,0 +1,71 @@
+#if canImport(AVFoundation)
+    import AVFoundation
+    import Blink
+    import BlinkVideo
+    import Foundation
+    import Metal
+    import Testing
+
+    /// Videos rendered to files: a render that fails leaves what was there, and a draft keeps its scene's time.
+    struct VideoRendererTests {
+        static var folder: URL {
+            FileManager.default.temporaryDirectory.appending(path: "blink-video-\(UUID())", directoryHint: .isDirectory)
+        }
+
+        /// A render that fails partway, once its file is being written, leaves the file it was to replace as it was,
+        /// and nothing of its own beside it.
+        @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a GPU"))
+        func aFailedRenderLeavesTheFileItWasToReplace() async throws {
+            let folder = Self.folder
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
+            let url = folder.appending(path: "scene.mov")
+            let old = Data("the video already here".utf8)
+            try old.write(to: url)
+            // A clip whose file isn't there: decoding it fails as the frame showing it is drawn.
+            let missing = try #require(
+                VideoAsset(
+                    name: "missing", url: folder.appending(path: "nowhere.mp4"), container: .mp4,
+                    pixels: (width: 64, height: 36), length: .seconds(1), hasSound: false))
+            let scene = Scene(size: Size(width: 64, height: 36), rate: .fps30, length: .seconds(1)) {
+                Video(missing).at(Point(x: 32, y: 18))
+            }
+            await #expect(throws: (any Error).self) { try await VideoRenderer().render(scene, to: url) }
+            #expect(try Data(contentsOf: url) == old)
+            #expect(
+                try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) == ["scene.mov"]
+            )
+        }
+
+        /// A draft of every fourth frame of a scene at 30 frames a second shows each frame at its own time in the
+        /// scene, 7.5 frames a second: its last, the scene's 57th frame, at 56/30 of a second.
+        @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a GPU"))
+        func aDraftShowsEachFrameAtItsTimeInTheScene() async throws {
+            let folder = Self.folder
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
+            let url = folder.appending(path: "draft.mov")
+            let scene = Scene(size: Size(width: 64, height: 36), rate: .fps30, length: .seconds(2)) {
+                Box(size: Size(width: 20, height: 20)).fill(.white).at(Point(x: 32, y: 18))
+            }
+            let draft = try #require(VideoRenderer.Draft(scale: 1, everyNthFrame: 4))
+            let written = try await VideoRenderer().render(scene, to: url, draft: draft)
+            #expect(written == 15)
+            let asset = AVURLAsset(url: url)
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let reader = try AVAssetReader(asset: asset)
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+            reader.add(output)
+            reader.startReading()
+            var times: [Double] = []
+            // Only buffers holding a picture: the reader hands back markers too, with no samples.
+            while let sample = output.copyNextSampleBuffer() {
+                if CMSampleBufferGetNumSamples(sample) > 0 {
+                    times.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+                }
+            }
+            #expect(times.count == 15)
+            #expect(abs((times.max() ?? 0) - 56.0 / 30) < 0.001)
+        }
+    }
+#endif

@@ -24,21 +24,49 @@
             (self.device, self.commands) = (device, commands)
         }
 
-        /// Renders a scene's frames into a video file, replacing one already there.
+        /// Renders a scene's frames into a video file, replacing one already there once the new one is whole: it's
+        /// written beside it first, so a render that fails leaves the old file as it was.
         /// - Returns: how many frames were written.
         @discardableResult
         public func render(
             _ scene: Blink.Scene, to url: URL, format: Format = .hevc, draft: Draft = .full,
             inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
         ) async throws -> Int {
-            let fileType = Encoding.fileType(format.codec)
-            if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
-                try FileManager.default.removeItem(at: url)
+            let files = FileManager.default
+            let partial = url.deletingLastPathComponent().appending(
+                path: ".\(url.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).\(url.pathExtension)")
+            let written: Int
+            do {
+                written = try await write(scene, to: partial, format: format, draft: draft, inputs: inputs)
+            } catch {
+                // What was written of it goes; the file it was to replace was never touched.
+                if files.fileExists(atPath: partial.path(percentEncoded: false)) {
+                    do { try files.removeItem(at: partial) } catch let removal {
+                        throw Failure.writer("\(error), and what was written of it, \(partial.path), stays: \(removal)")
+                    }
+                }
+                throw error
             }
+            if files.fileExists(atPath: url.path(percentEncoded: false)) {
+                _ = try files.replaceItemAt(url, withItemAt: partial)
+            } else {
+                try files.moveItem(at: partial, to: url)
+            }
+            return written
+        }
+
+        /// Writes a scene's frames into a new video file. Each frame is stamped with its own time in the scene, so a
+        /// draft of every nth frame lasts as long as the scene and keeps with its sound, its rate a fraction if it
+        /// must be.
+        private func write(
+            _ scene: Blink.Scene, to url: URL, format: Format, draft: Draft, inputs: (Frame) -> Inputs,
+            isolation: isolated (any Actor)? = #isolation
+        ) async throws -> Int {
+            let fileType = Encoding.fileType(format.codec)
             let composition = Composition(scene, measure: .coreText)
             let stage = try Stage(
                 scene: scene, scale: draft.scale, depth: format.depth, device: device, commands: commands)
-            let framesPerSecond = max(1, scene.rate.perSecond / draft.everyNthFrame)
+            let framesPerSecond = Double(scene.rate.perSecond) / Double(draft.everyNthFrame)
             let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
             let input = AVAssetWriterInput(
                 mediaType: .video,
@@ -62,14 +90,14 @@
             }
             let videoFrames = VideoFrames()
             let frames = stride(from: 0, to: scene.frames.count, by: draft.everyNthFrame).map { scene.frames[$0] }
-            for (index, frame) in frames.enumerated() {
+            for frame in frames {
                 let picture = composition.picture(at: frame, inputs(frame))
                 try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
                 let buffer = try pool.makeMutablePixelBuffer()
                 try buffer.withUnsafeBuffer { try stage.copy(into: $0) }
                 try await receiver.append(
                     CVReadOnlyPixelBuffer(buffer),
-                    with: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(framesPerSecond)))
+                    with: CMTime(value: CMTimeValue(frame.index), timescale: CMTimeScale(scene.rate.perSecond)))
             }
             receiver.finish()
             await writer.finishWriting()
