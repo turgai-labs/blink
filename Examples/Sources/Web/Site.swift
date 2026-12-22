@@ -40,6 +40,9 @@ enum Site {
             Entry(
                 page: "intro", title: "Turgai, filled with the steppe",
                 scene: Intro(typeface: typeface, pictures: try Intro.steppe()).scene),
+            Entry(
+                page: "bounce", title: "Every world starts with a bounce",
+                scene: Bounce(typeface: typeface).scene),
         ]
         for entry in entries {
             try write(ScenePage(entry: entry), as: "\(entry.page).html")

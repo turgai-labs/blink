@@ -38,6 +38,8 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
     case playback
     /// The intro, Turgai filled with the steppe, as a video, and chosen frames from Core Animation and SwiftUI.
     case intro
+    /// A ball that bounces a world into being, as a video, and chosen frames.
+    case bounce
 
     static let out = URL(filePath: "out", directoryHint: .isDirectory)
     static let checkFrames = [60, 162, 210, 288, 342, 400, 450]
@@ -99,6 +101,12 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
             try await renderer.stills(scene, at: frames, to: Self.out.appending(path: "video/intro"))
             try await Self.swiftUIStills(scene, at: frames, to: Self.out.appending(path: "ui/intro"))
             print("stills of the intro's frames \(Self.introFrames) in out/video/intro and out/ui/intro")
+        case .bounce:
+            let scene = Bounce(typeface: typeface).scene
+            let frames = try await renderer.render(scene, to: Self.out.appending(path: "bounce.mp4"), format: .hevc)
+            let chosen = stride(from: 6, to: scene.frames.count, by: 6).map { scene.frames[$0] }
+            try await renderer.stills(scene, at: chosen, to: Self.out.appending(path: "video/bounce"))
+            print("bounce.mp4: \(frames) frames")
         case .draft:
             let url = Self.out.appending(path: "demo-draft.mp4")
             let started = ContinuousClock.now
