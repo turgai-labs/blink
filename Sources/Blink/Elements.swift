@@ -47,9 +47,8 @@ public struct Node: Element {
         case box(Box)
         case text(Text)
         case line(Line)
-        case path(Path)
-        /// A shape, painted: what a `Shape` is drawn as.
-        case shape(Animated<Outline>, Paint)
+        /// A shape, painted, and how big it is: what a `Shape` is drawn as.
+        case shape(Animated<Outline>, Paint, ShapeSize)
         case image(Image)
         case video(Video)
         /// A sound: nothing to draw, and no room taken.
@@ -125,7 +124,6 @@ public struct Node: Element {
         switch content {
         case .box: "box"
         case .line: "line"
-        case .path: "path"
         case .shape: "shape"
         case .image: "image"
         case .video: "video"
@@ -145,6 +143,12 @@ public struct Node: Element {
         if let name { return .named(name) }
         if case .part(let type, _) = content { return .part(type, place: place) }
         return .placed(kind: kind, place: place)
+    }
+
+    /// The node as a frame holds it: a shape as big as the frame says.
+    func framed(width: Distance?, height: Distance?) -> Node {
+        guard case .shape(let outline, let paint, let size) = content else { return self }
+        return replacing(.shape(outline, paint, size.framed(width: width, height: height)))
     }
 
     /// The node, everything it was given kept, holding something else.
@@ -325,9 +329,11 @@ extension Element {
     }
     public func padding(_ all: Distance) -> some Element { padding(Insets(all)) }
     /// A frame of its own size, either side left to what it holds, as SwiftUI's frame: what it holds sits in it by the
-    /// alignment, a box in it fills it, and nothing is clipped.
+    /// alignment, a box or a shape in it fills it, and nothing is clipped.
     public func frame(width: Distance? = nil, height: Distance? = nil, alignment: Anchor = .center) -> some Element {
-        eachNode { Node(.frame(width: width, height: height, alignment: alignment, [$0])) }
+        eachNode {
+            Node(.frame(width: width, height: height, alignment: alignment, [$0.framed(width: width, height: height)]))
+        }
     }
     /// A box drawn behind the element, filling its frame unless its size says otherwise.
     public func background(_ box: Box) -> some Element {

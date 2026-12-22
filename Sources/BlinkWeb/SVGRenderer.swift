@@ -481,14 +481,11 @@ extension SVGRenderer {
                 + element("rect", place + [attribute("rx", rects.map { Format.number($0.radius.points) })] + paint)
         }
 
-        /// A shape's outline as path data. SVG blends two paths of the same segments point by point, as outlines blend,
+        /// A shape's outline over the scene. SVG blends two paths of the same segments point by point, as outlines blend,
         /// so each move is its two ends made alike and its curve. An outline whose next move takes other segments is
-        /// written twice at that moment, as each move has it.
-        private func path(_ outline: Animated<Outline>, size: Animated<Size>, timing: Timing) -> Attribute {
+        /// there twice at that moment, as each move has it.
+        private func paths(_ outline: Animated<Outline>, size: Animated<Size>, timing: Timing) -> Keys<Layer.Path> {
             let still = size.value(at: timing.own(.start), inputs)
-            if case .constant(let outline) = outline, size.isConstant {
-                return .plain("d=\"\(Format.path(Layer.Path(outline.path(in: still))))\"")
-            }
             // In a frame that changes too, what it is there moment by moment.
             let outlines =
                 size.isConstant
@@ -498,22 +495,19 @@ extension SVGRenderer {
                     let geometry = outline.value(at: own, inputs).geometry(in: size.value(at: own, inputs))
                     return Outline { _ in geometry }
                 }
-            guard outlines.values.count > 1 else {
-                return .plain("d=\"\(Format.path(Layer.Path(outlines.values[0].path(in: still))))\"")
-            }
-            func written(_ path: Blink.Path) -> String { Format.path(Layer.Path(path)) }
+            guard outlines.values.count > 1 else { return .constant(Layer.Path(outlines.values[0].path(in: still))) }
             let moves = outlines.values.indices.dropLast().map { index in
                 let ends = Outline.alike(outlines.values[index], outlines.values[index + 1], in: still)
-                return (from: written(ends.from), to: written(ends.to))
+                return (from: Layer.Path(ends.from), to: Layer.Path(ends.to))
             }
-            let course = moves.indices.reduce(Keys.constant(moves[0].from)) { course, index in
+            return moves.indices.reduce(Keys.constant(moves[0].from)) { course, index in
                 let (from, to) = (outlines.moments[index], outlines.moments[index + 1])
+                let last = course.values[course.values.count - 1]
                 let turned =
-                    course.values[course.values.count - 1] == moves[index].from
+                    Format.path(last) == Format.path(moves[index].from)
                     ? course : course.adding(from, moves[index].from, .linear)
                 return turned.adding(to, moves[index].to, outlines.curves[index])
             }
-            return attribute("d", collapsed(course))
         }
 
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
@@ -521,7 +515,8 @@ extension SVGRenderer {
         /// its subpaths as the other renderers' does.
         private func shape(_ shape: Layer.Shape, identity: Identity, size: Animated<Size>, timing: Timing) -> String {
             if let rect = rounded(shape, identity: identity, size: size, timing: timing) { return rect }
-            let d = path(shape.outline, size: size, timing: timing)
+            let paths = paths(shape.outline, size: size, timing: timing)
+            let d = attribute("d", collapsed(paths.map(Format.path)))
             switch shape.paint {
             case .fill, .gradient:
                 let (gradient, paint) = painted(shape.paint, identity: identity, size: size, timing: timing)
@@ -544,32 +539,37 @@ extension SVGRenderer {
                     return element("path", look + [d])
                 }
                 func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-                // Only a path element is trimmed, and its outline doesn't change.
-                let still = Layer.Path(
-                    shape.outline.value(at: .start, inputs).path(in: size.value(at: .start, inputs)))
-                let subpaths = still.subpaths
-                let lengths = subpaths.map(\.length)
-                let total = lengths.reduce(0, +)
-                var before = 0.0
-                return subpaths.indices.map { index in
-                    let (begins, length) = (before, lengths[index])
-                    before += length
+                let trim = stroke.trim
+                // Each subpath an element, trimmed by where it is in the whole outline as that is at the moment.
+                let still = paths.values.count == 1 ? paths.values[0].subpaths.map(\.length) : nil
+                func lengths(at moment: Moment) -> [Double] {
+                    still
+                        ?? Layer.Path(
+                            shape.outline.value(at: moment, inputs).path(in: size.value(at: moment, inputs))
+                        ).subpaths.map(\.length)
+                }
+                let pieces = paths.map(\.subpaths)
+                return (0..<(pieces.values.map(\.count).max() ?? 0)).map { index in
                     // The part of this subpath the trim shows, as fractions of it.
                     func part(at moment: Moment) -> (from: Double, to: Double) {
                         let (a, b) = (
-                            clamped(stroke.trim.from.value(at: moment, inputs)),
-                            clamped(stroke.trim.to.value(at: moment, inputs))
+                            clamped(trim.from.value(at: moment, inputs)), clamped(trim.to.value(at: moment, inputs))
                         )
-                        guard length > 0 else { return (0, 0) }
-                        func local(_ fraction: Double) -> Double { clamped((fraction * total - begins) / length) }
+                        let lengths = lengths(at: moment)
+                        guard index < lengths.count, lengths[index] > 0 else { return (0, 0) }
+                        let (total, before) = (lengths.reduce(0, +), lengths[..<index].reduce(0, +))
+                        func local(_ fraction: Double) -> Double {
+                            clamped((fraction * total - before) / lengths[index])
+                        }
                         return (local(min(a, b)), local(max(a, b)))
                     }
+                    let piece = pieces.map { index < $0.count ? Format.path($0[index]) : "M 0,0" }
                     let from = keys(Animated<Double>.function { part(at: $0).from }, timing: timing)
                     let shown = keys(Animated<Double>.function { part(at: $0).to - part(at: $0).from }, timing: timing)
                     return element(
                         "path",
                         look + showing(shown) + [
-                            .plain("d=\"\(Format.path(subpaths[index]))\" pathLength=\"1\""),
+                            attribute("d", collapsed(piece)), .plain("pathLength=\"1\""),
                             attribute("stroke-dasharray", shown.map { "\(Format.number($0, decimals: 4)) 1" }),
                             attribute("stroke-dashoffset", from.map { Format.number(-$0, decimals: 4) }),
                         ])

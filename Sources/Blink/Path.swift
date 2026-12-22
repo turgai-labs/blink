@@ -1,7 +1,7 @@
 /// A shape drawn from SVG path data, as an icon set ships it, filled or stroked: what Motion Canvas' `Path` and
-/// Manim's `SVGMobject` draw. Its data is in a view box of its own, which it's fitted into the size it's drawn at,
-/// whole and in the middle, as SwiftUI fits a resizable image. A stroked path can be drawn on with `trim`.
-public struct Path: Element {
+/// Manim's `SVGMobject` draw. Its data is in a view box of its own, which is fitted into the frame it's in, whole and in
+/// the middle, as SwiftUI fits a resizable image; with no frame around it, it's as big as its view box.
+public struct Path: Shape {
     /// A piece of a path, as SVG path data and every renderer's paths have them.
     public enum Segment: Hashable {
         /// A new subpath, starting here.
@@ -19,9 +19,10 @@ public struct Path: Element {
     public let start: Point
     public let segments: [Segment]
     public let viewBox: Size
-    /// The size it's drawn at: its view box's, unless it's given one.
-    public private(set) var size: Size
-    public private(set) var paint: Paint = .fill(.constant(.white))
+    /// The size it was given; none when it's as big as its view box, or as the frame it's in.
+    private var given: Size?
+    /// The size it's drawn at with no frame around it: its view box's, unless it's given one.
+    public var size: Size { given ?? viewBox }
 
     /// A path from SVG path data, in a view box from 0, 0 as big as `viewBox`: the `d` of an SVG `<path>` in an
     /// `<svg viewBox="0 0 24 24">`. Data that isn't SVG path data stops the program, as it can't be drawn.
@@ -29,61 +30,28 @@ public struct Path: Element {
         guard let (start, segments) = PathData.segments(of: data) else {
             preconditionFailure("\"\(data)\" isn't SVG path data")
         }
-        (self.start, self.segments, self.viewBox, size) = (start, segments, viewBox, viewBox)
+        (self.start, self.segments, self.viewBox) = (start, segments, viewBox)
     }
 
     /// A path from where it starts and its segments, in a view box from 0, 0 as big as `viewBox`.
     public init(start: Point, segments: [Segment], in viewBox: Size) {
-        (self.start, self.segments, self.viewBox, size) = (start, segments, viewBox, viewBox)
+        (self.start, self.segments, self.viewBox) = (start, segments, viewBox)
     }
 
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.path(self))] }
+    public var _size: ShapeSize { given.map { .fixed($0) } ?? .ideal(viewBox) }
 
-    /// Drawn at another size, its view box fitted inside it.
-    public func size(_ size: Size) -> Path { changed { $0.size = size } }
-    public func fill(_ color: some AnimatedConvertible<Color>) -> Path { changed { $0.paint = .fill(color.animated) } }
-    public func fill(_ color: Color) -> Path { fill(Animated.constant(color)) }
-    public func fill(_ gradient: LinearGradient) -> Path { changed { $0.paint = .gradient(gradient) } }
-    /// Its outline instead of its inside, joined round, as icon sets draw theirs.
+    /// Drawn at a size of its own, its view box fitted inside it, whatever frame it's in.
+    public func size(_ size: Size) -> Path {
+        var path = self
+        path.given = size
+        return path
+    }
+    /// Its outline instead of its inside, 2 wide unless said, as icon sets draw theirs.
     public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 2, cap: Line.Cap = .round)
         -> Stroked
-    {
-        Stroked(
-            path: changed { $0.paint = .stroke(Paint.Stroke(color.animated, width: width, cap: cap)) })
-    }
+    { Stroked(outline: _outline, stroke: Paint.Stroke(color.animated, width: width, cap: cap), size: _size) }
     public func stroke(_ color: Color, width: Animated<Distance> = 2, cap: Line.Cap = .round) -> Stroked {
         stroke(Animated.constant(color), width: width, cap: cap)
-    }
-
-    /// A stroked path: one that can be drawn on.
-    public struct Stroked: Element {
-        let path: Path
-
-        public var body: Elements { Elements(_nodes) }
-        public var _nodes: [Node] { path._nodes }
-
-        /// Shows only part of its outline, from 0 at its start to 1 at its end, across all its subpaths, as SwiftUI's
-        /// `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.
-        public func trim(from start: Animated<Double> = 0, to end: Animated<Double> = 1) -> Stroked {
-            guard case .stroke(let stroke) = path.paint else { return self }
-            return Stroked(
-                path: path.changed {
-                    $0.paint = .stroke(
-                        Paint.Stroke(stroke.color, width: stroke.width, cap: stroke.cap, trim: (start, end)))
-                })
-        }
-        public func trim(from start: Track<Double>, to end: Track<Double>) -> Stroked {
-            trim(from: .track(start), to: .track(end))
-        }
-        public func trim(from start: Track<Double>) -> Stroked { trim(from: .track(start)) }
-        public func trim(to end: Track<Double>) -> Stroked { trim(to: .track(end)) }
-    }
-
-    private func changed(_ change: (inout Path) -> Void) -> Path {
-        var path = self
-        change(&path)
-        return path
     }
 }
 

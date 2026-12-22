@@ -149,7 +149,7 @@ struct MatchedGeometryTests {
     /// A path too: a star starts as the star it was, in the other's frame, and is a circle at the end.
     @Test func aStarBecomesACircle() {
         let scene = Self.scene {
-            ShapeTests.star.fill(.white).size(Size(width: 50, height: 50)).at(Placement.scene(x: 100, y: 100))
+            ShapeTests.star.fill(.white).frame(width: 50, height: 50).at(Placement.scene(x: 100, y: 100))
                 .matchedGeometryEffect(id: "icon", in: Self.hero)
         } then: {
             Circle().fill(.white).frame(width: 100, height: 100).at(Placement.scene(x: 500, y: 300))

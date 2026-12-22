@@ -100,11 +100,8 @@ extension Composition {
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.mapLinearly { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
-            case .path(let path):
-                (.shape(Layer.Shape(outline: path._outline, paint: path.paint)), .constant(path.size))
-            // A shape fills the room it's offered, as a box does.
-            case .shape(let outline, let paint):
-                (.shape(Layer.Shape(outline: outline, paint: paint)), .constant(inner))
+            case .shape(let outline, let paint, _):
+                (.shape(Layer.Shape(outline: outline, paint: paint)), .constant(start))
             case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
             case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
             // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
@@ -245,8 +242,7 @@ extension Composition {
         switch node.content {
         case .box(let box): return box.size.value(at: .start, .none).size(filling: room)
         case .line: return .zero
-        case .path(let path): return path.size
-        case .shape: return room
+        case .shape(_, _, let size): return size.size(offered: room)
         case .image(let image): return image.size
         case .video(let video): return video.size
         case .audio: return .zero

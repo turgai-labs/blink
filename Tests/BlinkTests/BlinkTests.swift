@@ -930,6 +930,30 @@ struct PathTests {
         #expect(fitted?.path.segments.first == .line(to: Point(x: 510, y: 240)))
     }
 
+    /// In a frame it's fitted to the frame, as any shape fills one; with none it's as big as its view box; and given a
+    /// size of its own, it's that big whatever it's in.
+    @Test func aPathFillsItsFrame() {
+        let square = Path("M0 0H10V10H0Z", in: Size(width: 10, height: 10))
+        func width(_ element: some Element) -> Double? {
+            shape(element).flatMap { painted in
+                if case .line(let to) = painted.path.segments.first { to.x - painted.path.start.x } else { nil }
+            }
+        }
+        #expect(width(square) == 10)
+        #expect(width(square.frame(width: 40, height: 20)) == 20)
+        #expect(width(square.fill(.white).padding(5).frame(width: 40, height: 40)) == 30)
+        #expect(width(square.size(Size(width: 30, height: 30)).fill(.white).frame(width: 40, height: 40)) == 30)
+        #expect(width(Stack(.horizontal) { square }) == 10)
+    }
+
+    /// Any shape's outline can be drawn on, and while it isn't all there it's a path, not a box.
+    @Test func anyStrokedShapeDrawsOn() {
+        let half = Circle().stroke(.white, width: 2).trim(to: 0.5).frame(width: 40, height: 40)
+        #expect(shape(half)?.paint == .stroke(.white, width: 2, cap: .round, from: 0, to: 0.5))
+        let whole = Circle().stroke(.white, width: 2).trim(to: 1).frame(width: 40, height: 40)
+        #expect(shape(whole) == nil)
+    }
+
     @Test func aStrokedPathDrawsOnAsFarAsItsTrim() {
         let drawn = shape(
             Path("M0 0H10", in: Size(width: 10, height: 10)).stroke(.white, width: 2).trim(from: 0.25, to: 0.75))

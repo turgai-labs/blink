@@ -8,38 +8,96 @@ public protocol Shape: Element {
     /// The shape as data, which layout reads: its outline over time, which moves as any value does. One you make is its
     /// path. Written by Blink, not by shapes you make.
     var _outline: Animated<Outline> { get }
+    /// How big it is. Written by Blink, not by shapes you make, which fill the room they're offered.
+    var _size: ShapeSize { get }
 }
 
 extension Shape {
     public var _outline: Animated<Outline> { .constant(.path { self.path(in: $0) }) }
+    public var _size: ShapeSize { .filling }
     public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.shape(_outline, .fill(.constant(.white))))] }
+    public var _nodes: [Node] { [Node(.shape(_outline, .fill(.constant(.white)), _size))] }
 
     /// The shape filled with a colour.
     public func fill(_ color: some AnimatedConvertible<Color>) -> Painted {
-        Painted(outline: _outline, paint: .fill(color.animated))
+        Painted(outline: _outline, paint: .fill(color.animated), size: _size)
     }
     public func fill(_ color: Color) -> Painted { fill(Animated.constant(color)) }
     /// The shape filled with a gradient, whose ends are points of its frame.
-    public func fill(_ gradient: LinearGradient) -> Painted { Painted(outline: _outline, paint: .gradient(gradient)) }
-    /// The shape's outline drawn, as wide as given.
-    public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 1) -> Painted {
-        Painted(
-            outline: _outline,
-            paint: .stroke(Paint.Stroke(color.animated, width: width)))
+    public func fill(_ gradient: LinearGradient) -> Painted {
+        Painted(outline: _outline, paint: .gradient(gradient), size: _size)
     }
-    public func stroke(_ color: Color, width: Animated<Distance> = 1) -> Painted {
-        stroke(Animated.constant(color), width: width)
+    /// The shape's outline drawn, as wide as given, joined round.
+    public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 1, cap: Line.Cap = .round)
+        -> Stroked
+    { Stroked(outline: _outline, stroke: Paint.Stroke(color.animated, width: width, cap: cap), size: _size) }
+    public func stroke(_ color: Color, width: Animated<Distance> = 1, cap: Line.Cap = .round) -> Stroked {
+        stroke(Animated.constant(color), width: width, cap: cap)
     }
 }
 
-/// A shape painted: what `fill` and `stroke` make of one.
+/// How big a shape is.
+public enum ShapeSize {
+    /// As big as the room it's offered.
+    case filling
+    /// This big, unless it's in a frame, which it fills: a path, as big as its view box.
+    case ideal(Size)
+    /// This big, whatever it's in.
+    case fixed(Size)
+
+    /// How big it is in a frame: as big as the frame, on the sides the frame has.
+    func framed(width: Distance?, height: Distance?) -> ShapeSize {
+        guard case .ideal(let size) = self else { return self }
+        if width != nil && height != nil { return .filling }
+        return .fixed(Size(width: width ?? size.width, height: height ?? size.height))
+    }
+
+    /// The size it is when it's offered some room.
+    public func size(offered room: Size) -> Size {
+        switch self {
+        case .filling: room
+        case .ideal(let size), .fixed(let size): size
+        }
+    }
+}
+
+/// A shape filled: what `fill` makes of one.
 public struct Painted: Element {
     let outline: Animated<Outline>
     let paint: Paint
+    let size: ShapeSize
 
     public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.shape(outline, paint))] }
+    public var _nodes: [Node] { [Node(.shape(outline, paint, size))] }
+
+    /// Drawn at a size of its own, whatever frame it's in.
+    public func size(_ size: Size) -> Painted { Painted(outline: outline, paint: paint, size: .fixed(size)) }
+}
+
+/// A shape's outline drawn: what `stroke` makes of one. It can be drawn on.
+public struct Stroked: Element {
+    let outline: Animated<Outline>
+    let stroke: Paint.Stroke
+    let size: ShapeSize
+
+    public var body: Elements { Elements(_nodes) }
+    public var _nodes: [Node] { [Node(.shape(outline, .stroke(stroke), size))] }
+
+    /// Drawn at a size of its own, whatever frame it's in.
+    public func size(_ size: Size) -> Stroked { Stroked(outline: outline, stroke: stroke, size: .fixed(size)) }
+
+    /// Shows only part of its outline, from 0 at its start to 1 at its end, across all its subpaths, as SwiftUI's
+    /// `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.
+    public func trim(from start: Animated<Double> = 0, to end: Animated<Double> = 1) -> Stroked {
+        Stroked(
+            outline: outline,
+            stroke: Paint.Stroke(stroke.color, width: stroke.width, cap: stroke.cap, trim: (start, end)), size: size)
+    }
+    public func trim(from start: Track<Double>, to end: Track<Double>) -> Stroked {
+        trim(from: .track(start), to: .track(end))
+    }
+    public func trim(from start: Track<Double>) -> Stroked { trim(from: .track(start)) }
+    public func trim(to end: Track<Double>) -> Stroked { trim(to: .track(end)) }
 }
 
 /// A shape on its way from one to another, as far as `progress` says: 0 is all the first, 1 all the second. What it is
@@ -96,7 +154,7 @@ public struct Circle: Shape {
 }
 
 /// A path is a shape: its data fitted into the frame it's given, whole and in the middle, as it's drawn.
-extension Path: Shape {
+extension Path {
     public func path(in size: Size) -> Path {
         let scale =
             viewBox.width > .zero && viewBox.height > .zero
