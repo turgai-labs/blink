@@ -113,9 +113,9 @@ public struct GlassOptics {
 
     /// Clear glass's bending: how far in at most, in points and in points of its inner radius, and the radius below which
     /// its profile narrows.
-    static let (farthest, farthestPerPoint, narrowestBelow) = (50.0, 1.07, 26.0)
+    package static let (farthest, farthestPerPoint, narrowestBelow) = (50.0, 1.07, 26.0)
     /// The profile it bends by: depth in points, then how far in it reads as a share of its most.
-    static let bendingProfile: [(Double, Double)] = [
+    package static let bendingProfile: [(Double, Double)] = [
         (0, 1.03), (0.25, 1), (0.75, 0.877), (1.25, 0.78), (1.75, 0.709), (2.5, 0.636), (3.5, 0.535), (5, 0.418),
         (7, 0.293), (9, 0.204), (12, 0.099), (15, 0.034), (18, 0),
     ]

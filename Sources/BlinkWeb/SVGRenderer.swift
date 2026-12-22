@@ -1021,14 +1021,18 @@ extension SVGRenderer {
 
         /// Bytes as base64, as a data URL holds them.
         static func base64(_ bytes: [UInt8]) -> String {
-            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
-            return stride(from: 0, to: bytes.count, by: 3).reduce(into: "") { text, index in
-                let chunk = bytes[index..<min(index + 3, bytes.count)]
-                let value = chunk.enumerated().reduce(0) { $0 | Int($1.element) << (16 - 8 * $1.offset) }
+            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8)
+            var text: [UInt8] = []
+            text.reserveCapacity((bytes.count + 2) / 3 * 4)
+            for index in stride(from: 0, to: bytes.count, by: 3) {
+                let held = min(3, bytes.count - index)
+                var value = 0
+                for offset in 0..<held { value |= Int(bytes[index + offset]) << (16 - 8 * offset) }
                 for position in 0..<4 {
-                    text.append(position <= chunk.count ? alphabet[value >> (18 - 6 * position) & 63] : "=")
+                    text.append(position <= held ? alphabet[value >> (18 - 6 * position) & 63] : UInt8(ascii: "="))
                 }
             }
+            return String(decoding: text, as: UTF8.self)
         }
 
         static func escaped(_ text: String) -> String {

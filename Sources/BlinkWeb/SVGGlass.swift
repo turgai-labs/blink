@@ -160,12 +160,12 @@ extension SVGRenderer.Drawing {
             } ?? .constant(Measures(size: sizes.values[0], radius: .zero))
         let softness = measures.map { optics.softness(inner: $0.inner) }
         let halo = measures.map { optics.halo(inner: $0.inner) }
-        let margin = 3 * max(softness.values.max() ?? 0, halo.values.map(\.softness).max() ?? 0) + 2
+        // As far around it as its softening reads at each size, and what bending reads from further in.
         let region =
-            "filterUnits=\"userSpaceOnUse\" primitiveUnits=\"userSpaceOnUse\" "
-            + "x=\"\(SVGRenderer.Format.number(-margin))\" y=\"\(SVGRenderer.Format.number(-margin))\" "
-            + "width=\"\(SVGRenderer.Format.number(width + 2 * margin))\" "
-            + "height=\"\(SVGRenderer.Format.number(height + 2 * margin))\" color-interpolation-filters=\"sRGB\""
+            region(of: layer, reading: Map.reach) { size in
+                let inner = box == nil ? measures.values[0].inner : min(size.width.points, size.height.points) / 2
+                return 3 * max(optics.softness(inner: inner), optics.halo(inner: inner).softness) + 2
+            } + [.plain("primitiveUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"")]
         // What's behind softened as Apple's glass softens it: by its core, then lightened towards its halo, softened
         // wide, as much as its share of the difference where the halo's lighter.
         let lightens = halo.values.contains { $0.share > 0 }
@@ -311,10 +311,10 @@ extension SVGRenderer.Drawing {
         let filter =
             split
             ? SVGRenderer.element(
-                "filter", [.plain("id=\"\(name)\" \(region)")], holding: primitives[..<bending].joined())
+                "filter", [.plain("id=\"\(name)\"")] + region, holding: primitives[..<bending].joined())
                 + SVGRenderer.element(
-                    "filter", [.plain("id=\"\(name)-colour\" \(region)")], holding: primitives[bending...].joined())
-            : SVGRenderer.element("filter", [.plain("id=\"\(name)\" \(region)")], holding: primitives.joined())
+                    "filter", [.plain("id=\"\(name)-colour\"")] + region, holding: primitives[bending...].joined())
+            : SVGRenderer.element("filter", [.plain("id=\"\(name)\"")] + region, holding: primitives.joined())
         let bent = SVGRenderer.element("g", [.plain("filter=\"url(#\(name))\"")], holding: behind(layer.identity))
         let mask = SVGRenderer.element(
             "mask",
@@ -327,25 +327,82 @@ extension SVGRenderer.Drawing {
             "g", [.plain("mask=\"url(#\(name)-shape)\"")],
             holding: split ? SVGRenderer.element("g", [.plain("filter=\"url(#\(name)-colour)\"")], holding: bent) : bent
         )
-        return filter + mask + shadow(optics, over: shape, name: name, width: width, height: height) + glass
+        return filter + mask + shadow(optics, of: layer, over: shape, name: name) + glass
             + drawnLight
             + (box == nil ? drawnOutline : outline(name: name, measures: measures, sizes: sizes, timing: timing))
     }
 
     /// Its shadow: its shape blurred, a little below, as dark as measured; under the glass, so it shows only outside.
-    private func shadow(_ optics: GlassOptics, over shape: String, name: String, width: Double, height: Double)
-        -> String
-    {
+    private func shadow(_ optics: GlassOptics, of layer: Layer, over shape: String, name: String) -> String {
         let (darkness, softness, drop) = optics.shadow
         guard darkness > 0 else { return "" }
-        let margin = 3 * softness + drop
         let f = SVGRenderer.Format.number
-        return "<filter id=\"\(name)-shadow\" filterUnits=\"userSpaceOnUse\" x=\"\(f(-margin, 2))\" "
-            + "y=\"\(f(-margin, 2))\" width=\"\(f(width + 2 * margin, 2))\" height=\"\(f(height + 2 * margin, 2))\">"
-            + "<feFlood flood-color=\"black\" flood-opacity=\"\(f(darkness, 4))\"/>"
-            + "<feComposite in2=\"SourceAlpha\" operator=\"in\"/>"
-            + "<feGaussianBlur stdDeviation=\"\(f(softness, 2))\"/><feOffset dy=\"\(f(drop, 2))\"/></filter>"
+        return SVGRenderer.element(
+            "filter",
+            [.plain("id=\"\(name)-shadow\"")] + region(of: layer, reading: 0) { _ in 3 * softness + drop },
+            holding: "<feFlood flood-color=\"black\" flood-opacity=\"\(f(darkness, 4))\"/>"
+                + "<feComposite in2=\"SourceAlpha\" operator=\"in\"/>"
+                + "<feGaussianBlur stdDeviation=\"\(f(softness, 2))\"/><feOffset dy=\"\(f(drop, 2))\"/>")
             + "<g filter=\"url(#\(name)-shadow)\">\(shape)</g>"
+    }
+
+    /// Where a glass's filter works, in the glass's own space: its frame and a margin around it, as far as the scene
+    /// shows it and what it reads there. A filter costs a browser as much as it covers, so it follows the glass as it
+    /// grows and leaves the scene, in whole points, each time covering all it does until the next.
+    private func region(of glass: Layer, reading: Double, margin: (Size) -> Double) -> [SVGRenderer.Attribute] {
+        let chain = backdrops[glass.identity]?.chain ?? [glass]
+        let timings = timings(along: chain)
+        /// A point of the scene's in the glass's own space.
+        func own(_ point: Point, at moment: Moment) -> Point {
+            zip(chain, timings).reduce(point) { point, link in
+                let (layer, own) = (link.0, link.1.own(moment))
+                let position = layer.position.value(own: own, scene: moment, inputs)
+                let anchor = layer.anchor.value(own: own, scene: moment, inputs)
+                let (x, y) = (point.x - position.x, point.y - position.y)
+                let turn = layer.rotation.value(at: own, inputs)
+                let scale = max(layer.scale.value(at: own, inputs).factor, 0.000001)
+                return Point(
+                    x: (turn.cosine * x + turn.sine * y) / scale + anchor.x,
+                    y: (turn.cosine * y - turn.sine * x) / scale + anchor.y)
+            }
+        }
+        typealias Sides = (left: Double, top: Double, right: Double, bottom: Double)
+        let sides = sampled(from: .start, to: end) { moment -> Sides in
+            let size = glass.size.value(at: timings[timings.count - 1].own(moment), inputs)
+            let (width, height) = (scene.size.width.points, scene.size.height.points)
+            let corners = [(0, 0), (width, 0), (0, height), (width, height)].map {
+                own(Point(x: $0, y: $1), at: moment)
+            }
+            let (xs, ys, around) = (corners.map(\.x), corners.map(\.y), margin(size))
+            let reach = around + reading
+            func within(_ value: Double, _ all: [Double]) -> Double {
+                min(max(value, all.min()! - reach), all.max()! + reach)
+            }
+            return (
+                within(-around, xs).rounded(.down), within(-around, ys).rounded(.down),
+                within(size.width.points + around, xs).rounded(.up),
+                within(size.height.points + around, ys).rounded(.up)
+            )
+        }
+        let held = sides.values.indices.map { index -> Sides in
+            let (now, next) = (sides.values[index], sides.values[min(index + 1, sides.values.count - 1)])
+            return (
+                min(now.left, next.left), min(now.top, next.top), max(now.right, next.right),
+                max(now.bottom, next.bottom)
+            )
+        }
+        func attribute(_ name: String, _ value: (Sides) -> Double) -> SVGRenderer.Attribute {
+            stepping(
+                name,
+                zip(sides.moments, held).reduce(into: []) { steps, side in
+                    let value = SVGRenderer.Format.number(value(side.1))
+                    if steps.last?.1 != value { steps.append((side.0, value)) }
+                })
+        }
+        return [
+            .plain("filterUnits=\"userSpaceOnUse\""), attribute("x", \.left), attribute("y", \.top),
+            attribute("width") { max(1, $0.right - $0.left) }, attribute("height") { max(1, $0.bottom - $0.top) },
+        ]
     }
 
     /// The dark half-point line just outside a box's edge, as dark as measured by which way the edge faces: darkest
@@ -449,16 +506,18 @@ extension SVGRenderer.Drawing {
 
     // MARK: What's behind
 
+    /// The timing of each layer along a glass's holders.
+    private func timings(along chain: [Layer]) -> [Timing] {
+        chain.reduce(into: []) { timings, layer in
+            timings.append(layer.windows.reversed().reduce(timings.last ?? .scene) { $0.inside($1) })
+        }
+    }
+
     /// The copy of what's behind a glass, in its own space: each level of its holders turned back from its own space
     /// into its holder's, what's before it at that level drawn there, as its holder draws it.
     private func behind(_ glass: Identity) -> String {
         guard let backdrop = backdrops[glass] else { return "" }
-        var timings: [Timing] = []
-        var timing = Timing.scene
-        for layer in backdrop.chain {
-            for window in layer.windows.reversed() { timing = timing.inside(window) }
-            timings.append(timing)
-        }
+        let timings = timings(along: backdrop.chain)
         func copies(_ level: Int) -> String {
             backdrop.levels[level].copied.map {
                 "<use href=\"#\(SVGRenderer.Format.id("blink-layer", $0.identity))\"/>"
@@ -549,7 +608,7 @@ extension SVGRenderer.Drawing {
         let pieces = measures.map(\.pieces)
         let steady = Set(pieces.values).count == 1
         let places: SVGRenderer.Keys<Size> = steady ? sizes : measures.map(\.size)
-        let made = Dictionary(Set(pieces.values).map { ($0, Map.images($0, optics: optics)) }) { first, _ in first }
+        let made = Dictionary(Set(pieces.values).map { ($0, Map.Rim($0, optics: optics)) }) { first, _ in first }
         func number(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 3) }
         func place(_ piece: Map.Piece, _ part: (Size, Map.Pieces) -> Double) -> SVGRenderer.Keys<String> {
             if steady { return places.map { number(part($0, pieces.values[0])) } }
@@ -575,7 +634,7 @@ extension SVGRenderer.Drawing {
                 .contains { $0 > 0.0005 && $1 > 0.0005 }
         }
         let images = shown.map { piece in
-            let hrefs = pieces.map { made[$0]![piece]! }
+            let hrefs = pieces.map { made[$0]!.picture(of: piece) }
             let href: SVGRenderer.Attribute =
                 Set(hrefs.values).count == 1
                 ? .plain("href=\"\(hrefs.values[0])\"")
@@ -643,62 +702,6 @@ extension SVGRenderer.Drawing {
                 case .right: (w - d, k, d, max(0, h - 2 * k))
                 }
             }
-        }
-
-        /// Each piece's picture as a data URL: in red and green how far in to read across and down, a half for none,
-        /// over the displacement's scale; in blue the light, doubled.
-        static func images(_ pieces: Pieces, optics: GlassOptics) -> [Piece: String] {
-            /// Bending and light at a point of the top left quarter, by its distances from the left and the top.
-            func pixel(_ left: Double, _ top: Double, flipX: Bool, flipY: Bool) -> [UInt8] {
-                let r = pieces.corner
-                var (depth, out) = (0.0, (x: 0.0, y: 0.0))
-                if left < r, top < r {
-                    let (dx, dy) = (left - r, top - r)
-                    let distance = (dx * dx + dy * dy).squareRoot()
-                    depth = max(0, r - distance)
-                    out = distance > 0 ? (dx / distance, dy / distance) : (0, 0)
-                } else if left < top {
-                    (depth, out) = (left, (-1, 0))
-                } else {
-                    (depth, out) = (top, (0, -1))
-                }
-                if flipX { out.x = -out.x }
-                if flipY { out.y = -out.y }
-                let shift = optics.shift(depth: depth, inner: pieces.inner)
-                let light = min(1, 2 * optics.rimLight(depth: depth) * out.y * out.y)
-                func byte(_ value: Double) -> UInt8 { UInt8(max(0, min(255, (value * 255).rounded()))) }
-                return [
-                    byte(0.5 - out.x * shift / (2 * reach)), byte(0.5 - out.y * shift / (2 * reach)), byte(light),
-                ]
-            }
-            func picture(_ width: Double, _ height: Double, _ value: (Double, Double) -> [UInt8]) -> String {
-                let (columns, rows) = (
-                    max(1, Int((width * pixels).rounded())), max(1, Int((height * pixels).rounded()))
-                )
-                var rgb: [UInt8] = []
-                rgb.reserveCapacity(columns * rows * 3)
-                for row in 0..<rows {
-                    for column in 0..<columns {
-                        rgb += value(
-                            (Double(column) + 0.5) / Double(columns) * width,
-                            (Double(row) + 0.5) / Double(rows) * height)
-                    }
-                }
-                return "data:image/png;base64,"
-                    + SVGRenderer.Format.base64(SVGRenderer.PNG.file(width: columns, height: rows, pixels: rgb))
-            }
-            let (k, d, far) = (pieces.side, pieces.depth, 1e6)
-            return [
-                .topLeft: picture(k, k) { pixel($0, $1, flipX: false, flipY: false) },
-                .topRight: picture(k, k) { pixel(k - $0, $1, flipX: true, flipY: false) },
-                .bottomLeft: picture(k, k) { pixel($0, k - $1, flipX: false, flipY: true) },
-                .bottomRight: picture(k, k) { pixel(k - $0, k - $1, flipX: true, flipY: true) },
-                // An edge is the same all along it: one pixel long, stretched.
-                .top: picture(1 / pixels, d) { _, y in pixel(far, y, flipX: false, flipY: false) },
-                .bottom: picture(1 / pixels, d) { _, y in pixel(far, d - y, flipX: false, flipY: true) },
-                .left: picture(d, 1 / pixels) { x, _ in pixel(x, far, flipX: false, flipY: false) },
-                .right: picture(d, 1 / pixels) { x, _ in pixel(d - x, far, flipX: true, flipY: false) },
-            ]
         }
     }
 }
