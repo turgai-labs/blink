@@ -17,6 +17,12 @@ public struct Drawn {
 
         package init(_ paint: Paint, stroke: Stroke? = nil) { (self.paint, self.stroke) = (paint, stroke) }
 
+        /// The coat on a part of what it's on, which shows the fractions of its edge the whole's come to on it.
+        package func part(_ share: @escaping (Double) -> Double) -> Coat {
+            guard let trim = stroke?.trim else { return self }
+            return trimmed(from: trim.from.map(share), to: trim.to.map(share))
+        }
+
         /// The same with only part of its edge showing; an inside as it is.
         func trimmed(from start: Animated<Double>, to end: Animated<Double>) -> Coat {
             Coat(paint, stroke: stroke.map { Stroke(width: $0.width, cap: $0.cap, trim: (start, end)) })
@@ -43,6 +49,8 @@ public enum ShapeSize {
     case extent(Animated<Extent>)
     /// This big, unless it's in a frame, which it fills: a path, as big as its view box.
     case ideal(Size)
+    /// As big as its lines, which wrap to the room they're offered, in a frame too: a text.
+    case text(Text)
 
     /// As big as the room it's offered.
     public static var filling: ShapeSize { .extent(.constant(.natural)) }
@@ -51,11 +59,14 @@ public enum ShapeSize {
         switch self {
         case .extent(let extent): extent
         case .ideal(let size): .constant(Extent(size))
+        case .text: .constant(.natural)
         }
     }
 
     /// How big it is behind something, in that thing's whole frame.
-    package var behind: ShapeSize { framed(width: .zero, height: .zero) }
+    package var behind: ShapeSize {
+        if case .text = self { .filling } else { framed(width: .zero, height: .zero) }
+    }
 
     /// How big it is in a frame: as big as the frame, on the sides the frame has.
     func framed(width: Distance?, height: Distance?) -> ShapeSize {
@@ -110,7 +121,7 @@ extension Drawable {
 
 /// Geometry, as SwiftUI's `Shape` is: an outline that fills the frame it's given, with no paint of its own. Drawn
 /// alone it's filled white; `fill` and `stroke` paint it; and it's what a pane of glass is put in. Blink's own are
-/// `Rectangle`, `RoundedRectangle`, `Capsule`, `Circle` and `Path`; one you make gives its outline in
+/// `Rectangle`, `RoundedRectangle`, `Capsule`, `Circle`, `Path` and `Text`; one you make gives its outline in
 /// `path(in:)`, as SwiftUI's do.
 public protocol Shape: Drawable {
     /// Its outline in a frame this big, from the frame's top left.

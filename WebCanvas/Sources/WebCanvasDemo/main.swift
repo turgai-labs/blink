@@ -21,6 +21,10 @@ import WebCanvasScenes
             return Composition(Soft(typeface: font, horizon: horizon).scene, measure: .replaying(Measured.soft))
         case "glass":
             return Composition(Glassy(typeface: font, horizon: horizon).scene, measure: .replaying(Measured.glassy))
+        case "letters":
+            return Composition(
+                Letters(typeface: font, horizon: horizon).scene,
+                measure: .replaying(Measured.letters, outlines: Measured.letterOutlines))
         case "shapes": return Composition(Shapes().scene, measure: .replaying([]))
         case "pictures": return Composition(Pictures(horizon: horizon).scene, measure: .replaying([]))
         case "lines": return Composition(Lines(horizon: horizon).scene, measure: .replaying([]))

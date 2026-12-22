@@ -110,7 +110,8 @@ struct CompositionTests {
         }
         // The stack is 20 + 10 + 40 = 70 wide, from 465 to 535.
         #expect(texts(scene).map(\.center) == [Point(x: 475, y: 250), Point(x: 515, y: 250)])
-        #expect(texts(scene).map(\.identity.description) == ["stack-0 › text-0 › line-0", "stack-0 › text-1 › line-0"])
+        #expect(
+            texts(scene).map(\.identity.description) == ["stack-0 › shape-0 › line-0", "stack-0 › shape-1 › line-0"])
     }
 
     @Test func aVerticalStackLinesItsElementsUpByItsAlignment() {
@@ -137,7 +138,8 @@ struct CompositionTests {
         // As if the group weren't there: two texts in the stack, each faded.
         #expect(texts(scene).map(\.center) == [Point(x: 475, y: 250), Point(x: 515, y: 250)])
         #expect(texts(scene).map(\.opacity) == [0.5, 0.5])
-        #expect(texts(scene).map(\.identity.description) == ["stack-0 › text-0 › line-0", "stack-0 › text-1 › line-0"])
+        #expect(
+            texts(scene).map(\.identity.description) == ["stack-0 › shape-0 › line-0", "stack-0 › shape-1 › line-0"])
     }
 
     @Test func aLayeredStackPlacesWhatItHoldsByItsAlignment() {
@@ -321,7 +323,7 @@ struct CompositionTests {
         // Padding makes the text a group: what it is sits inside it, and each line inside that.
         #expect(
             texts(scene).map(\.identity.description) == [
-                "part-0 › text-0 › content › line-0", "part-1 › text-0 › content › line-0",
+                "part-0 › shape-0 › content › line-0", "part-1 › shape-0 › content › line-0",
             ])
     }
 

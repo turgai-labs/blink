@@ -32,7 +32,12 @@
                     guard let font = faces.fonts[glyph.face],
                         let path = CTFontCreatePathForGlyph(font, CGGlyph(glyph.id), nil)
                     else { return nil }
-                    return Layer.Path(path)
+                    // Some faces build a letter of pieces that overlap, the system's too: joined, so its edge is the
+                    // letter's, with no seams inside, and shorter for it. Any other is as its face draws it, from
+                    // where that starts, as joining starts it elsewhere.
+                    guard let drawn = Layer.Path(path), let joined = Layer.Path(path.normalized(using: .winding))
+                    else { return nil }
+                    return joined.length < drawn.length * 0.995 ? joined : drawn
                 })
         }
 

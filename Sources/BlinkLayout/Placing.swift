@@ -97,15 +97,29 @@ extension Composition {
         let wrapped = node.padding != .zero || node.background != nil || node.mask != nil
         // The layer whose space what the node holds is in.
         let inside = wrapped ? identity.appending(.content) : identity
+        let typesetter = Typesetter(font: font, measure)
+        // A text's lines, where its characters are, however it's painted.
+        let text: Layer.Text? =
+            if case .shape(let drawn) = node.content, case .text(let text) = drawn.size {
+                lines(text, offered: inner, font: text.font ?? font, measure).text
+            } else { nil }
         let (own, settled): (Layer.Content, Animated<Size>) =
             switch node.content {
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
             case .shape(let drawn):
-                (.shape(Layer.Shape(drawn)), drawn.size.extent.mapLinearly { $0.size(filling: inner) })
+                if let text {
+                    (
+                        self.text(text, drawn, size: start, inside, timing: timing, typesetter, measure, &tree),
+                        .constant(start)
+                    )
+                } else {
+                    (
+                        .shape(Layer.Shape(drawn, setBy: typesetter)),
+                        drawn.size.extent.mapLinearly { $0.size(filling: inner) }
+                    )
+                }
             // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
             case .audio: (.group([]), .constant(.zero))
-            case .text(let text):
-                (.text(lines(text, offered: inner, font: text.font ?? font, measure).text), .constant(start))
             case .camera(_, let nodes):
                 // Filling the room it's offered, its elements in the middle.
                 (
@@ -153,7 +167,8 @@ extension Composition {
                     .constant(start)
                 )
             }
-        if case .text(let text) = own { tree.add(text, of: inside) }
+        if let text { tree.add(text, of: inside) }
+        let says: Layer.Text? = if case .text = own { nil } else { text }
         // Matched with another, it's in the other's frame as it comes in or goes out, and in its own between: where
         // it is, how big what fills its frame is, and how scaled what's as big as itself is.
         let move = tree.moves[identity]
@@ -178,7 +193,7 @@ extension Composition {
                 identity: identity, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
                 size: natural,
                 scale: scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters,
-                windows: windows)
+                windows: windows, says: says)
         }
 
         let middle = natural.mapLinearly {
@@ -192,7 +207,7 @@ extension Composition {
             identity: inside, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
             size: natural,
             scale: 1,
-            rotation: .constant(.zero), opacity: 1, filters: [], windows: [])
+            rotation: .constant(.zero), opacity: 1, filters: [], windows: [], says: says)
         let background = node.background.map { background in
             let behind = identity.appending(.background)
             let size = filling(background.size.behind.extent, frame)
@@ -202,7 +217,8 @@ extension Composition {
                 anchor: .frame(.center),
                 size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
             return Layer(
-                identity: behind, content: .shape(Layer.Shape(background)), position: .own(.constant(.zero)),
+                identity: behind, content: .shape(Layer.Shape(background, setBy: typesetter)),
+                position: .own(.constant(.zero)),
                 anchor: .own(.constant(.zero)),
                 size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: node.backgroundFilters,
                 windows: [])
@@ -230,10 +246,13 @@ extension Composition {
         let font = node.font(around: around)
         switch node.content {
         case .line: return .zero
-        case .shape(let drawn): return drawn.size.extent.value(at: .start, .none).size(filling: room)
+        case .shape(let drawn):
+            if case .text(let text) = drawn.size {
+                return lines(text, offered: room, font: text.font ?? font, measure).size
+            }
+            return drawn.size.extent.value(at: .start, .none).size(filling: room)
         case .audio: return .zero
         case .camera: return room
-        case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
         case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             return Size(
@@ -269,6 +288,51 @@ extension Composition {
         natural(node, offered: room.inset(node.padding), font: font, measure).padded(node.padding)
     }
 
+    /// Text as it's painted: in one colour, as text. Any other way it's its letters, a shape as big as the text; revealed,
+    /// each piece of it a shape of its own in the same frame, so one paint goes across them all, as opaque as its share of
+    /// what's revealed, and drawn on in its turn.
+    private static func text(
+        _ text: Layer.Text, _ drawn: Drawn, size: Size, _ identity: Identity, timing: Timing, _ typesetter: Typesetter,
+        _ measure: Measure, _ tree: inout LayerTree
+    ) -> Layer.Content {
+        if drawn.coats.count == 1, drawn.coats[0].stroke == nil, let color = drawn.coats[0].paint.color {
+            return .text(text.colored(color))
+        }
+        func shape(_ coats: [Drawn.Coat], _ letters: @escaping (_ start: Double) -> Path) -> Layer.Content {
+            func outline(_ start: Double) -> Outline {
+                let letters = letters(start)
+                return .path { letters.path(in: $0) }
+            }
+            return .shape(Layer.Shape(outline: text.path?.start.map(outline) ?? .constant(outline(0)), coats: coats))
+        }
+        guard let reveal = text.reveal else {
+            return shape(drawn.coats) { Path(text.letters(startingAt: $0, measure.outline), in: size) }
+        }
+        let count = text.revealedPieces
+        let lengths = text.letters(startingAt: text.path?.start.value(at: .start, .none) ?? 0, measure.outline)
+            .map { $0.length }
+        let middle = Point(x: size.width.points / 2, y: size.height.points / 2)
+        return .group(
+            (0..<count).map { place in
+                let piece = identity.appending(.placed(kind: "piece", place: place))
+                tree.add(
+                    piece, in: identity, slot: .zero, placement: .constant(Placement(middle)), anchor: .frame(.center),
+                    size: .constant(size), scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
+                let (before, length) = (lengths[..<place].reduce(0, +), lengths[place])
+                let whole = lengths.reduce(0, +)
+                let coats = drawn.coats.map { coat in
+                    coat.part { length > 0 ? min(1, max(0, ($0 * whole - before) / length)) : 0 }
+                }
+                return Layer(
+                    identity: piece,
+                    content: shape(coats) { Path([text.letters(startingAt: $0, measure.outline)[place]], in: size) },
+                    position: .own(.constant(.zero)), anchor: .own(.constant(.zero)), size: .constant(size), scale: 1,
+                    rotation: .constant(.zero),
+                    opacity: reveal.fraction.map { Layer.Text.opacity(ofPieceAt: place, of: count, showing: $0) },
+                    filters: [], windows: [])
+            })
+    }
+
     /// Text in a font broken into lines by the renderer's engine, wrapping to the width it's offered, if any, each line
     /// placed one under another by the text's alignment; and how big all of them are.
     static func lines(_ text: Text, offered room: Size, font: Font, _ measure: Measure) -> (
@@ -297,7 +361,8 @@ extension Composition {
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (
             Layer.Text(
-                string: text.string, font: font, color: text.color, lines: lines, reveal: text.reveal,
+                string: text.string, font: font, color: text.color ?? .constant(.white), lines: lines,
+                reveal: text.reveal,
                 path: text.path.map { (Layer.Path(fitting: $0.path), $0.start) }),
             text.path?.path.size ?? Size(width: Distance(clamping: width), height: Distance(clamping: height))
         )
@@ -311,6 +376,28 @@ extension Composition {
         case (_, .constant(let frame)): extent.mapLinearly { $0.size(filling: frame) }
         default: .function { extent.value(at: $0, .none).size(filling: frame.value(at: $0, .none)) }
         }
+    }
+}
+
+extension Typesetter {
+    /// Letters in the font around them, as a renderer's engine sets them with all the room they want.
+    init(font: Font, _ measure: Measure) {
+        self.init { text, start in
+            let (lines, size) = Composition.lines(text, offered: .zero, font: text.font ?? font, measure)
+            return Path(lines.letters(startingAt: start, measure.outline), in: size)
+        }
+    }
+}
+
+extension Path {
+    /// Several paths as one, in a view box.
+    fileprivate init(_ paths: [Layer.Path], in size: Size) {
+        let drawn = paths.filter { !$0.segments.isEmpty }
+        self.init(
+            start: drawn.first?.start ?? .zero,
+            segments: drawn.enumerated().flatMap { index, path in
+                (index == 0 ? [] : [.move(to: path.start)]) + path.segments
+            }, in: size)
     }
 }
 
@@ -360,6 +447,6 @@ extension Layer {
             identity: identity, content: content, position: tree.position(of: identity),
             anchor: tree.anchor(of: identity),
             size: size,
-            scale: scale, rotation: rotation, opacity: opacity, filters: filters, windows: windows)
+            scale: scale, rotation: rotation, opacity: opacity, filters: filters, windows: windows, says: says)
     }
 }

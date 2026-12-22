@@ -10,8 +10,26 @@ public struct Outline: Interpolatable {
     }
 
     private let geometry: (Size) -> Geometry
+    /// The outline once its letters are set; none when it has none, or they're set already.
+    private let setting: ((Typesetter) -> Outline)?
 
-    public init(_ geometry: @escaping (Size) -> Geometry) { self.geometry = geometry }
+    public init(_ geometry: @escaping (Size) -> Geometry) { (self.geometry, setting) = (geometry, nil) }
+
+    private init(setting: @escaping (Typesetter) -> Outline) {
+        geometry = { _ in preconditionFailure("only a scene laid out knows the outlines of a text's letters") }
+        self.setting = setting
+    }
+
+    /// A text's letters, starting this fraction of the way along its path when it has one: fitted into the frame whole
+    /// and in the middle, as a path is. Which they are, only the text engine of the renderer it's laid out for knows.
+    static func letters(of text: Text, startingAt start: Double) -> Outline {
+        Outline(setting: { typesetter in
+            let letters = typesetter.letters(text, start)
+            return .path { letters.path(in: $0) }
+        })
+    }
+    /// The same with its letters set, as layout does before anything's drawn.
+    package func set(by typesetter: Typesetter) -> Outline { setting?(typesetter) ?? self }
 
     /// A rectangle filling the frame, its corners rounded; a radius past half its shorter side makes a capsule.
     public static func rect(cornerRadius: Distance) -> Outline {
@@ -37,6 +55,7 @@ public struct Outline: Interpolatable {
     /// The outline drawn so many times bigger, corners and all: in any frame, what it is in one that much smaller, scaled.
     public func scaled(by factor: Double) -> Outline {
         guard factor > 0, factor != 1 else { return self }
+        if let setting { return Outline(setting: { setting($0).scaled(by: factor) }) }
         func scaled(_ size: Size, _ factor: Double) -> Size {
             Size(
                 width: Distance(clamping: size.width.points * factor),
@@ -70,7 +89,10 @@ public struct Outline: Interpolatable {
 
     /// Two outlines blended are, in every frame, what each is there blended.
     public static func interpolate(_ from: Outline, _ to: Outline, _ progress: Double) -> Outline {
-        Outline { frame in
+        if from.setting != nil || to.setting != nil {
+            return Outline(setting: { interpolate(from.set(by: $0), to.set(by: $0), progress) })
+        }
+        return Outline { frame in
             switch (from.geometry(frame), to.geometry(frame), progress) {
             case (let from, _, 0): from
             case (_, let to, 1): to
@@ -84,6 +106,13 @@ public struct Outline: Interpolatable {
             }
         }
     }
+}
+
+/// What gives a text's letters as one path, in a view box as big as the text: a font and a text engine, which layout has.
+package struct Typesetter {
+    let letters: (_ text: Text, _ start: Double) -> Path
+
+    package init(_ letters: @escaping (_ text: Text, _ start: Double) -> Path) { self.letters = letters }
 }
 
 extension Outline.Geometry {

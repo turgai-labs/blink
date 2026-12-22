@@ -36,6 +36,7 @@ for (name, scene, seconds) in [
     ("shapes", Shapes().scene, [0.2, 0.9, 1.1, 1.7]),
     ("pictures", Pictures(horizon: horizon).scene, [0.2, 0.9, 1.1, 1.7]),
     ("lines", Lines(horizon: horizon).scene, [0.2, 0.9, 1.1, 1.7]),
+    ("letters", Letters(typeface: geist, horizon: horizon).scene, [0.2, 0.9, 1.1, 1.7]),
     ("glass-shapes", GlassShapes(typeface: geist, horizon: horizon).scene, [1.0]),
 ] {
     let frames = seconds.map { scene.frame(at: .seconds($0)) }

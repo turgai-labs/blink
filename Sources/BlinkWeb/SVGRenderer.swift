@@ -218,6 +218,11 @@ extension SVGRenderer {
         }
 
         private func content(_ layer: Layer, timing: Timing) -> String {
+            // Letters painted as shapes, with what they say over them as text that isn't seen, to select and read aloud.
+            drawn(layer, timing: timing) + (layer.says.map { said($0, identity: layer.identity, timing: timing) } ?? "")
+        }
+
+        private func drawn(_ layer: Layer, timing: Timing) -> String {
             switch layer.content {
             case .text(let text): return self.text(text, timing: timing)
             case .line(let line): return self.line(line, identity: layer.identity, timing: timing)
@@ -377,6 +382,43 @@ extension SVGRenderer {
                 drawn.origin.x > -0.000_1, drawn.origin.y > -0.000_1
             else { return nil }
             return picture
+        }
+
+        /// What letters painted as shapes say, as text over them that isn't seen. It's in whatever font the page has, as its
+        /// own isn't worth loading for it, each line stretched to be as wide as the letters under it.
+        private func said(_ text: Layer.Text, identity: Identity, timing: Timing) -> String {
+            let look =
+                "fill=\"transparent\" font-family=\"sans-serif\" font-size=\"\(Format.number(text.font.size.points))\""
+            func stretched(to width: Distance) -> String {
+                "textLength=\"\(Format.number(width.points))\" lengthAdjust=\"spacingAndGlyphs\""
+            }
+            if let (path, start) = text.path {
+                guard let line = text.lines.first else { return "" }
+                let id = Format.id("blink-path", identity)
+                let length = path.length
+                let offset = keys(start, timing: timing).map { Format.number($0 * length) }
+                return "<defs><path id=\"\(id)\" d=\"\(Format.path(path))\"/></defs>"
+                    + element(
+                        "text", [.plain(look)],
+                        holding: element(
+                            "textPath",
+                            [
+                                .plain("href=\"#\(id)\" \(stretched(to: line.size.width))"),
+                                attribute("startOffset", offset),
+                            ], holding: Format.escaped(line.string)))
+            }
+            let spans = text.lines.map { line in
+                let left = line.center.x - line.size.width.points / 2
+                let baseline = line.center.y - line.size.height.points / 2 + line.baseline.points
+                return element(
+                    "tspan",
+                    [
+                        .plain(
+                            "x=\"\(Format.number(left))\" y=\"\(Format.number(baseline))\" "
+                                + stretched(to: line.size.width))
+                    ], holding: Format.escaped(line.string))
+            }
+            return element("text", [.plain(look)], holding: spans.joined())
         }
 
         /// Text in its frame: each line where layout put it, as a span of its own, so the page draws the lines the

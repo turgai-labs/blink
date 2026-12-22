@@ -38,7 +38,6 @@ public enum ElementBuilder {
 public struct Node: Element {
     /// What a node holds.
     public enum Content {
-        case text(Text)
         case line(Line)
         /// A shape, painted, and how big it is: what a `Shape` is drawn as.
         case shape(Drawn)
@@ -119,7 +118,6 @@ public struct Node: Element {
         case .shape: "shape"
         case .audio: "audio"
         case .camera: "camera"
-        case .text: "text"
         case .group: "group"
         case .stack: "stack"
         case .run: "run"
@@ -357,11 +355,16 @@ extension Element {
 
 /// Text: one line, or more where it breaks at `\n` or wraps to the width it's offered, as SwiftUI's does. Its frame is
 /// as big as a renderer's text engine lays its lines out, plus any padding.
-public struct Text: Element {
+///
+/// Its letters are a shape, as any other: filled and stroked with any paint, drawn on, morphed, put behind things. In one
+/// colour it's drawn as text; painted any other way, as its letters' outlines. SVG has it as text either way, to select
+/// and read aloud.
+public struct Text: Shape {
     public let string: String
     /// Its own font; none when it takes the one around it, as SwiftUI's text takes its environment's.
     public private(set) var font: Font?
-    public private(set) var color: Animated<Color> = .constant(.white)
+    /// Its colour; white, and not painted yet, when it's none.
+    public private(set) var color: Animated<Color>?
     /// How its lines line up, when it has more than one: along their leading edges, unless said, as SwiftUI's do.
     public private(set) var alignment: HorizontalAlignment = .leading
     /// Room between its lines.
@@ -378,8 +381,17 @@ public struct Text: Element {
 
     public init(_ string: String) { self.string = string }
 
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.text(self))] }
+    /// Its letters in a frame. Only a scene laid out has a text engine to know them, so asking for them yourself stops
+    /// the program: give the text to what draws it.
+    public func path(in size: Size) -> Path { _outline.value(at: .start, .none).path(in: size) }
+    public var _outline: Animated<Outline> {
+        path.map { $0.start.map { .letters(of: self, startingAt: $0) } } ?? .constant(.letters(of: self, startingAt: 0))
+    }
+    public var _size: ShapeSize { .text(self) }
+    public var _drawn: Drawn {
+        Drawn(outline: _outline, coats: [.init(.color(color ?? .constant(.white)))], size: _size)
+    }
+    public var _under: [Drawn.Coat] { color.map { [.init(.color($0))] } ?? [] }
 
     public func color(_ color: some AnimatedConvertible<Color>) -> Text {
         var text = self

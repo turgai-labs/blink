@@ -102,10 +102,7 @@ struct MatchedMove {
             }
             return .shape(Layer.Shape(outline: shape.outline, coats: coats))
         case .text(let text):
-            return .text(
-                Layer.Text(
-                    string: text.string, font: text.font, color: color, lines: text.lines, reveal: text.reveal,
-                    path: text.path))
+            return .text(text.colored(color))
         default: return own
         }
     }

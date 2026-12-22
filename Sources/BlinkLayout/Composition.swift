@@ -193,6 +193,10 @@ public struct Layer {
     /// only while every window does. None when its time is its holder's.
     public internal(set) var windows: [Run.Window]
 
+    /// The text whose letters it's painted as, for an output whose text can be selected and read aloud to say; none when
+    /// it's drawn as text already, or isn't one.
+    public internal(set) var says: Text? = nil
+
     /// Its own moment at a moment of what holds it; none while it isn't showing.
     public func moment(at holder: Moment, _ inputs: Inputs = .none) -> Moment? {
         windows.reversed().reduce(holder) { moment, window in moment.flatMap { window.moment(at: $0, inputs) } }
@@ -233,7 +237,10 @@ public struct Layer {
 
         public typealias Outline = Blink.Outline
 
-        init(_ drawn: Drawn) { self.init(outline: drawn.outline, coats: drawn.coats) }
+        /// What's drawn for an element, any letters in it set.
+        init(_ drawn: Drawn, setBy typesetter: Typesetter) {
+            self.init(outline: drawn.outline.mapLinearly { $0.set(by: typesetter) }, coats: drawn.coats)
+        }
         init(outline: Animated<Outline>, coats: [Drawn.Coat]) { (self.outline, self.coats) = (outline, coats) }
 
         /// How one of its coats is known apart: the first as the shape is.
@@ -382,6 +389,48 @@ public struct Layer {
             // Down from the path, square to it, to the piece's middle: its baseline is on the path.
             let down = piece.size.height.points / 2 - piece.baseline.points
             return (Point(x: point.x - way.y * down, y: point.y + way.x * down), .towards(x: way.x, y: way.y))
+        }
+
+        /// The same in another colour.
+        func colored(_ color: Animated<Color>) -> Text {
+            Text(string: string, font: font, color: color, lines: lines, reveal: reveal, path: path)
+        }
+
+        /// The outlines of its letters in its frame, those of each piece it's revealed in together: its lines, when it
+        /// isn't. Set along a path, each is turned with its character, and those beyond either end aren't there.
+        func letters(startingAt start: Double, _ outline: (Measure.Glyph.Shape) -> Path?) -> [Path] {
+            var letters = [[Path]](repeating: [], count: revealedPieces)
+            let pieces = Dictionary(grouping: pieces) { $0.steps[0] }
+            for (index, line) in lines.enumerated() {
+                precondition(
+                    !line.glyphs.isEmpty || line.string.allSatisfy { $0.isWhitespace },
+                    "painting a text needs its letters' outlines, which its measure doesn't give")
+                let held = pieces[.placed(kind: "line", place: index)] ?? []
+                for glyph in line.glyphs {
+                    // Of the piece it starts in.
+                    guard let shape = outline(glyph.shape),
+                        let piece = held.last(where: {
+                            $0.along - $0.size.width.points / 2 <= glyph.position.x + 0.01
+                        }) ?? held.first,
+                        let (center, turn) = placed(piece, startingAt: start)
+                    else { continue }
+                    let down = glyph.position.y + piece.baseline.points - piece.size.height.points / 2
+                    letters[piece.place].append(
+                        shape.map {
+                            let (x, y) = ($0.x + glyph.position.x - piece.along, $0.y + down)
+                            return Point(
+                                x: center.x + turn.cosine * x - turn.sine * y,
+                                y: center.y + turn.sine * x + turn.cosine * y)
+                        })
+                }
+            }
+            return letters.map { paths in
+                Path(
+                    start: paths.first?.start ?? .zero,
+                    segments: paths.enumerated().flatMap { index, path in
+                        (index == 0 ? [] : [.move(to: path.start)]) + path.segments
+                    })
+            }
         }
 
         /// How opaque a piece is while a fraction of the text shows: each piece fades in, in turn, as its share of the

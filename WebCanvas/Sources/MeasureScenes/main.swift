@@ -8,14 +8,15 @@ import WebCanvasScenes
 // is built with: `swift run MeasureScenes`, before the demo is built for the web.
 func literal(_ distance: Distance?) -> String { distance.map { "Distance(clamping: \($0.points))" } ?? "nil" }
 
-func source(of answers: [Measure.Answer], named name: String) -> String {
+/// A scene's answers; with the glyphs its lines are drawn with, for one whose letters are painted as shapes.
+func source(of answers: [Measure.Answer], named name: String, glyphs: Bool = false) -> String {
     let entries = answers.map { answer in
         let lines = answer.lines.map { line in
             """
                             Measure.Line(
                                 \(String(reflecting: line.string)),
                                 size: Size(width: Distance(clamping: \(line.size.width.points)), height: Distance(clamping: \(line.size.height.points))),
-                                baseline: Distance(clamping: \(line.baseline.points)), offsets: \(line.offsets)),
+                                baseline: Distance(clamping: \(line.baseline.points)), offsets: \(line.offsets)\(glyphs ? ", glyphs: [\(line.glyphs.map(literal).joined(separator: ", "))]" : "")),
             """
         }.joined(separator: "\n")
         return """
@@ -33,6 +34,43 @@ func source(of answers: [Measure.Answer], named name: String) -> String {
             static var \(name): [Measure.Answer] {
                 [
         \(entries)
+                ]
+            }
+        """
+}
+
+func literal(_ shape: Measure.Glyph.Shape) -> String {
+    "Measure.Glyph.Shape(face: \(String(reflecting: shape.face)), id: \(shape.id))"
+}
+func literal(_ glyph: Measure.Glyph) -> String {
+    "Measure.Glyph(\(literal(glyph.shape)), at: Point(x: \(glyph.position.x), y: \(glyph.position.y)))"
+}
+/// Glyphs' outlines, each as SVG path data.
+func source(of outlines: [Measure.Glyph.Shape: Layer.Path], named name: String) -> String {
+    func point(_ point: Point) -> String {
+        [point.x, point.y].map { String(format: "%.3f", $0) }.joined(separator: " ")
+    }
+    func data(_ path: Layer.Path) -> String {
+        "M" + point(path.start)
+            + path.segments.map {
+                switch $0 {
+                case .move(let to): "M" + point(to)
+                case .line(let to): "L" + point(to)
+                case .quadratic(let control, let to): "Q" + point(control) + " " + point(to)
+                case .cubic(let control1, let control2, let to):
+                    "C" + point(control1) + " " + point(control2) + " " + point(to)
+                case .close: "Z"
+                }
+            }.joined()
+    }
+    let entries = outlines.sorted { ($0.key.face, $0.key.id) < ($1.key.face, $1.key.id) }.map {
+        "            \(literal($0.key)): Layer.Path(Path(\"\(data($0.value))\", in: .zero)),"
+    }
+    return """
+            /// The outlines of the letters painted as shapes, as Core Text drew them.
+            static var \(name): [Measure.Glyph.Shape: Layer.Path] {
+                [
+        \(entries.joined(separator: "\n"))
                 ]
             }
         """
@@ -62,6 +100,9 @@ let (lineFollowing, showcase) = (
 )
 let soft = measured(Soft(typeface: geist, horizon: horizon).scene)
 let glassy = measured(Glassy(typeface: geist, horizon: horizon).scene)
+let letters = Measure.Record()
+_ = Composition(
+    Letters(typeface: geist, horizon: horizon).scene, measure: Measure.coreText.recording(into: letters))
 let file = """
     // Written by `swift run MeasureScenes`: don't edit.
     import Blink
@@ -96,11 +137,15 @@ let file = """
     \(source(of: soft, named: "soft"))
 
     \(source(of: glassy, named: "glassy"))
+
+    \(source(of: letters.answers, named: "letters", glyphs: true))
+
+    \(source(of: letters.outlines, named: "letterOutlines"))
     }
 
     """
 let sources = blink.appending(path: "WebCanvas/Sources")
 try file.write(to: sources.appending(path: "WebCanvasDemo/Measured.swift"), atomically: true, encoding: .utf8)
 print(
-    "measured \(lineFollowing.count + showcase.count + soft.count + glassy.count) texts into WebCanvasDemo/Measured.swift"
+    "measured \(lineFollowing.count + showcase.count + soft.count + glassy.count + letters.answers.count) texts into WebCanvasDemo/Measured.swift"
 )

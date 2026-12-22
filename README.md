@@ -63,7 +63,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Rectangle`,
   `RoundedRectangle`, `Capsule`, `Circle`, `Path` and any you make are shapes: every shape is filled, stroked, sized,
   drawn on, matched and put behind things by the same modifiers, and painted, inside or along its edge, with a colour, a
-  `.linearGradient`, an image or a video: `Circle().fill(photo)`. `Stack` lines elements up side by side, one under another, or
+  `.linearGradient`, an image or a video: `Circle().fill(photo)`. `Text` is one too, its letters the outline:
+  `Text("Blink").fill(photo)`, `Text("Blink").stroke(.white, width: 2).trim(to: track)`. In one colour it's drawn as
+  text; painted any other way, as its letters' outlines. SVG has it as text either way, to select and read aloud. `Stack` lines elements up side by side, one under another, or
   layered on top of each other, moving as one. `Path` draws SVG path data, as icon sets ship it, filled or stroked and
   drawn on with `.trim`; text can be set along one with `.on(path, from:)`, each character turned the way it
   goes, as SVG's `textPath` and After Effects' Path Options set it. `Image` is a rectangle painted with a PNG, JPEG, WebP or AVIF `ImageAsset`, fitted into its size or filling it. `Video` is one painted with an MP4 or QuickTime `VideoAsset`, with its sound, and `Audio` an M4A, WAV or MP3 `AudioAsset`, which
