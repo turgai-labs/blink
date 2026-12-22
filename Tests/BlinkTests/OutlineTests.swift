@@ -1,4 +1,5 @@
 import Blink
+import BlinkLayout
 import Testing
 
 /// Outlines blend as any other value: one at 0, the other at 1, itself with itself, and nothing jumps between.
@@ -121,5 +122,16 @@ struct OutlineTests {
         let crossing = Animated.constant(Self.star).blending(
             to: .constant(Self.heart), by: .track(Track(0).move(to: 1, over: .seconds(1), .linear)))
         #expect(Self.gap(crossing.value(at: .seconds(1), .none), Self.heart) == 0)
+    }
+
+    /// Sharp and rounded rectangles are alike too, and blended point by point are the rectangle between them.
+    @Test func rectanglesAreAlike() {
+        let frame = Size(width: 100, height: 60)
+        let (sharp, round) = (Outline.rect(cornerRadius: 0), Outline.rect(cornerRadius: 20))
+        let ends = Outline.alike(sharp, round, in: frame)
+        let halfway = Outline.interpolate(
+            Outline.path { _ in ends.from }, Outline.path { _ in ends.to }, 0.5
+        ).path(in: frame)
+        #expect(Layer.Path(halfway) == Layer.Path(Outline.rect(cornerRadius: 10).path(in: frame)))
     }
 }

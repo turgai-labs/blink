@@ -55,6 +55,19 @@ public struct Outline: Interpolatable {
         }
     }
 
+    /// Two outlines as paths made of the same segments in the same order, each drawn as it is: blended point by point,
+    /// they're the outlines blended. What an output that blends paths itself, as SVG does, is given.
+    package static func alike(_ from: Outline, _ to: Outline, in frame: Size) -> (from: Path, to: Path) {
+        switch (from.geometry(frame), to.geometry(frame)) {
+        case (.rect(let origin, let size, let radius), .rect(let toOrigin, let toSize, let toRadius)):
+            (
+                Path.cornered(size, radius: radius.points).moved(x: origin.x, y: origin.y, in: frame),
+                Path.cornered(toSize, radius: toRadius.points).moved(x: toOrigin.x, y: toOrigin.y, in: frame)
+            )
+        case (let from, let to): Path.alike(from.path(in: frame), to.path(in: frame), in: frame)
+        }
+    }
+
     /// Two outlines blended are, in every frame, what each is there blended.
     public static func interpolate(_ from: Outline, _ to: Outline, _ progress: Double) -> Outline {
         Outline { frame in
@@ -92,22 +105,32 @@ extension Outline.Geometry {
 // MARK: Blending paths
 
 extension Path {
-    /// A path between two. Made of the same segments in the same order, they blend point by point, as SVG and CSS blend
+    /// A path between two: the two made alike, blended point by point.
+    static func blend(_ from: Path, _ to: Path, _ progress: Double, in frame: Size) -> Path {
+        func mix(_ a: Point, _ b: Point) -> Point { Point.interpolate(a, b, progress) }
+        let (from, to) = alike(from, to, in: frame)
+        return Path(
+            start: mix(from.start, to.start), segments: Segment.paired(from.segments, to.segments, mix) ?? [],
+            in: frame)
+    }
+
+    /// Two paths made of the same segments, each still drawn as it was. Made of the same segments in the same order, they blend point by point, as SVG and CSS blend
     /// paths, so whoever draws both can say which point goes where. Otherwise each piece is paired with the nearest one
     /// like it, a hole with a hole; the two are cut at the same shares of their length, so every corner of both stays a
     /// corner; and a closed one is turned to start where it's nearest the other. A piece with no pair grows from its
     /// middle, or shrinks to it.
-    static func blend(_ from: Path, _ to: Path, _ progress: Double, in frame: Size) -> Path {
-        func mix(_ a: Point, _ b: Point) -> Point { Point.interpolate(a, b, progress) }
-        if let segments = Segment.paired(from.segments, to.segments, mix) {
-            return Path(start: mix(from.start, to.start), segments: segments, in: frame)
-        }
+    static func alike(_ from: Path, _ to: Path, in frame: Size) -> (Path, Path) {
+        if Segment.paired(from.segments, to.segments, { a, _ in a }) != nil { return (from, to) }
         let pairs = Contour.paired(Contour.contours(of: from), Contour.contours(of: to))
-        let blended = pairs.map { Contour.blend($0.0, $0.1, mix) }
-        guard let first = blended.first else { return Path(start: mix(from.start, to.start), segments: [], in: frame) }
-        return Path(
-            start: first.start,
-            segments: first.segments + blended.dropFirst().flatMap { [.move(to: $0.start)] + $0.segments }, in: frame)
+            .map { Contour.alike($0.0, $0.1) }
+        func path(_ pieces: [Contour], from start: Point) -> Path {
+            guard let first = pieces.first else { return Path(start: start, segments: [], in: frame) }
+            return Path(
+                start: first.start,
+                segments: first.segments + pieces.dropFirst().flatMap { [.move(to: $0.start)] + $0.segments },
+                in: frame)
+        }
+        return (path(pairs.map { $0.0 }, from: from.start), path(pairs.map { $0.1 }, from: to.start))
     }
 }
 
@@ -317,18 +340,22 @@ private struct Contour {
         return pairs + rest.map { ($0.contour.vanished, $0.contour) }
     }
 
-    static func blend(_ a: Contour, _ b: Contour, _ mix: (Point, Point) -> Point) -> Contour {
+    /// Two pieces cut into curves of the same kinds, as many in each, starting where they're nearest.
+    static func alike(_ a: Contour, _ b: Contour) -> (Contour, Contour) {
         let b = a.isClosed && b.isClosed ? b.turned(towards: a) : b
         // Where either has a corner, the other is cut too.
         let cuts = (a.shares + b.shares).sorted().reduce(into: [Double]()) { cuts, share in
             if cuts.last.map({ share - $0 > 1e-6 }) ?? true { cuts.append(share) }
         }
-        let curves = zip(a.cut(at: cuts), b.cut(at: cuts)).map { a, b in
-            Curve(
-                mix(a.from, b.from), mix(a.control1, b.control1), mix(a.control2, b.control2), mix(a.to, b.to),
-                isLine: a.isLine && b.isLine)
+        let (one, other) = (a.cut(at: cuts), b.cut(at: cuts))
+        let lines = zip(one, other).map { $0.isLine && $1.isLine }
+        let isClosed = a.isClosed && b.isClosed
+        func piece(_ curves: [Curve]) -> Contour {
+            Contour(
+                zip(curves, lines).map { Curve($0.from, $0.control1, $0.control2, $0.to, isLine: $1) },
+                isClosed: isClosed)
         }
-        return Contour(curves, isClosed: a.isClosed && b.isClosed)
+        return (piece(one), piece(other))
     }
 
     /// Its curves cut at shares of its length, which include where each of them starts.

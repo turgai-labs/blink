@@ -132,9 +132,7 @@ extension Path {
     /// circle in a cubic.
     static func rounded(_ size: Size, radius: Double) -> Path {
         let (width, height) = (size.width.points, size.height.points)
-        let r = max(0, min(radius, width / 2, height / 2))
-        let k = r * 0.552_284_75
-        guard r > 0 else {
+        guard min(radius, width / 2, height / 2) > 0 else {
             return Path(
                 start: Point(x: 0, y: 0),
                 segments: [
@@ -142,6 +140,14 @@ extension Path {
                     .line(to: Point(x: 0, y: height)), .close,
                 ], in: size)
         }
+        return cornered(size, radius: radius)
+    }
+
+    /// The same with a curve at every corner, one of nothing where it's sharp, so any two are made of the same segments.
+    static func cornered(_ size: Size, radius: Double) -> Path {
+        let (width, height) = (size.width.points, size.height.points)
+        let r = max(0, min(radius, width / 2, height / 2))
+        let k = r * 0.552_284_75
         return Path(
             start: Point(x: r, y: 0),
             segments: [

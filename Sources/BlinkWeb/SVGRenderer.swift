@@ -475,23 +475,39 @@ extension SVGRenderer {
             return element("rect", place + [attribute("rx", rects.map { Format.number($0.radius.points) })] + paint)
         }
 
-        /// A shape's outline as path data. One that changes is followed moment by moment: between two paths of the same
-        /// segments SVG blends point by point; where they aren't, it steps from one to the next.
+        /// A shape's outline as path data. SVG blends two paths of the same segments point by point, as outlines blend,
+        /// so each move is its two ends made alike and its curve. An outline whose next move takes other segments is
+        /// written twice at that moment, as each move has it.
         private func path(_ outline: Animated<Outline>, size: Animated<Size>, timing: Timing) -> Attribute {
-            func data(_ moment: Moment) -> Layer.Path {
-                let own = timing.own(moment)
-                return Layer.Path(outline.value(at: own, inputs).path(in: size.value(at: own, inputs)))
+            let still = size.value(at: timing.own(.start), inputs)
+            if case .constant(let outline) = outline, size.isConstant {
+                return .plain("d=\"\(Format.path(Layer.Path(outline.path(in: still))))\"")
             }
-            guard !(outline.isConstant && size.isConstant) else { return .plain("d=\"\(Format.path(data(.start)))\"") }
-            let paths = sampled(from: .start, to: end, data)
-            let written = collapsed(paths.map(Format.path))
-            let alike = paths.values.dropFirst().allSatisfy { $0.blends(with: paths.values[0]) }
-            guard written.values.count > 1, !alike else { return attribute("d", written) }
-            return Attribute(
-                fixed: "d=\"\(written.values[0])\"",
-                animation: "<animate attributeName=\"d\" values=\"\(written.values.joined(separator: ";"))\" "
-                    + "keyTimes=\"\(written.moments.map(keyTime).joined(separator: ";"))\" calcMode=\"discrete\" "
-                    + "dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
+            // In a frame that changes too, what it is there moment by moment.
+            let outlines =
+                size.isConstant
+                ? keys(outline, timing: timing)
+                : sampled(from: .start, to: end) { moment in
+                    let own = timing.own(moment)
+                    let geometry = outline.value(at: own, inputs).geometry(in: size.value(at: own, inputs))
+                    return Outline { _ in geometry }
+                }
+            guard outlines.values.count > 1 else {
+                return .plain("d=\"\(Format.path(Layer.Path(outlines.values[0].path(in: still))))\"")
+            }
+            func written(_ path: Blink.Path) -> String { Format.path(Layer.Path(path)) }
+            let moves = outlines.values.indices.dropLast().map { index in
+                let ends = Outline.alike(outlines.values[index], outlines.values[index + 1], in: still)
+                return (from: written(ends.from), to: written(ends.to))
+            }
+            let course = moves.indices.reduce(Keys.constant(moves[0].from)) { course, index in
+                let (from, to) = (outlines.moments[index], outlines.moments[index + 1])
+                let turned =
+                    course.values[course.values.count - 1] == moves[index].from
+                    ? course : course.adding(from, moves[index].from, .linear)
+                return turned.adding(to, moves[index].to, outlines.curves[index])
+            }
+            return attribute("d", collapsed(course))
         }
 
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a

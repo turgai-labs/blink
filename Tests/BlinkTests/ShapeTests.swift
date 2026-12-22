@@ -83,6 +83,9 @@ struct ShapeTests {
         }
         #expect(first.path != halfway.path)
         let svg = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
-        #expect(svg.contains("attributeName=\"d\""))
+        // One move: its two ends, in the same segments, and its curve. SVG blends them, smoothly.
+        let values = svg.split(separator: "attributeName=\"d\" values=\"").last?.prefix { $0 != "\"" }
+        let ends = (values ?? "").split(separator: ";").map { $0.filter(\.isLetter) }
+        #expect(ends.count == 2 && ends[0] == ends[1])
     }
 }
