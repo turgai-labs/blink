@@ -148,13 +148,27 @@ public struct Node: Element {
 
     /// The node given a modifier. As in SwiftUI, a modifier applies to everything before it: one that goes further in
     /// than a modifier already given, or the same one again, wraps the node in a group first, so a background added
-    /// after an opacity isn't faded by it, and padding twice pads twice.
+    /// after an opacity isn't faded by it, padding twice pads twice, and two opacities are one inside the other. A
+    /// wrapper is where the node was: it takes over where the node was placed, and the node fills it; but a placement
+    /// given again is the wrapper's own, the node's first placement still its own inside it, as a parent moving under
+    /// what follows a place.
     func modified(_ modifier: Modifier, _ change: (inout Node) -> Void) -> Node {
         let wraps = given.contains { $0 >= modifier }
-        var node = wraps ? Node(.group([self])) : self
+        var node = !wraps ? self : modifier == .placement ? Node(.group([self])) : wrapped()
         change(&node)
         node.given.insert(modifier)
         return node
+    }
+
+    /// The node in a group of its own, the group where it was placed and the node in its middle, as big as it.
+    func wrapped() -> Node {
+        guard given.contains(.placement) else { return Node(.group([self])) }
+        var inner = self
+        inner.placement = .constant(.inLayout)
+        var group = Node(.group([inner]))
+        (group.placement, group.anchor) = (placement, anchor)
+        group.given.insert(.placement)
+        return group
     }
 
     /// Whether it takes room where it's laid out: a sound alone doesn't.
@@ -188,7 +202,7 @@ public struct Node: Element {
     /// The node given a filter, after those it has, on the picture of everything given before it. Only a time of
     /// its own goes further out: a filter given after one wraps the node, so the filter isn't on that time.
     func filtered(_ filter: Filter) -> Node {
-        var node = given.contains(.timing) ? Node(.group([self])) : self
+        var node = given.contains(.timing) ? wrapped() : self
         node.filters.append(filter)
         node.given.insert(.filters)
         return node

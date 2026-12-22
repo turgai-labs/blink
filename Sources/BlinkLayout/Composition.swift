@@ -727,10 +727,10 @@ public struct Picture {
                 held.filters.removeLast()
                 // Already at its own moment.
                 held.windows = []
-                // As big as the layer is drawn, as its radius and what's in it are; a shadow's offset turned with it too,
-                // as SwiftUI's shadow, which belongs to its view, turns with it.
-                let scale = space.scale * value(layer.scale)
-                let turn = Angle.radians(space.rotation.radians + value(layer.rotation).radians)
+                // In the space its picture is drawn in: the picture is already as scaled and turned as the layer is, so
+                // a filter given after them, as SwiftUI's, is as big and as turned as the space holding the layer makes
+                // it; one given before them is the layer's own, wrapped in a group whose scale and turn hold it.
+                let (scale, turn) = (space.scale, space.rotation)
                 let resolved: Filter =
                     switch filter {
                     case .blur(let radius): .blur(radius: value(radius).scaled(scale))

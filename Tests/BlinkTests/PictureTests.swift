@@ -40,4 +40,62 @@ struct PictureTests {
         }
         #expect(abs(offset.x - -10) < 1e-9 && abs(offset.y) < 1e-9, "offset \(offset)")
     }
+
+    static func boxes(@ElementBuilder _ elements: () -> Elements) -> [Picture.Box] {
+        picture(elements).everyItem.compactMap { if case .box(let box) = $0 { box } else { nil } }
+    }
+
+    static func filters(@ElementBuilder _ elements: () -> Elements) -> [Picture.Filter] {
+        picture(elements).everyItem.compactMap { if case .filtered(let filtered) = $0 { filtered.filter } else { nil } }
+    }
+
+    /// An opacity given again is one inside the other, as SwiftUI's is: the element, in a group, drawn a quarter
+    /// opaque.
+    @Test func anOpacityGivenAgainIsOneInsideTheOther() throws {
+        let node = try #require(Box(size: Size(width: 10, height: 10)).opacity(0.5).opacity(0.5)._nodes.first)
+        guard case .group = node.content else {
+            Issue.record("not wrapped: \(node.content)")
+            return
+        }
+        let boxes = Self.boxes { Box(size: Size(width: 10, height: 10)).fill(.white).opacity(0.5).opacity(0.5) }
+        #expect(boxes.map(\.opacity) == [0.25])
+    }
+
+    /// An element given padding, or an opacity after a filter, which wraps it, stays where it was placed.
+    @Test func aWrappedElementStaysWhereItWasPlaced() {
+        let padded = Self.boxes {
+            Box(size: Size(width: 40, height: 40)).fill(.white).at(Point(x: 300, y: 200)).padding(0)
+        }
+        #expect(padded.map(\.center) == [Point(x: 300, y: 200)])
+        let faded = Self.boxes {
+            Box(size: Size(width: 40, height: 40)).fill(.white).at(Point(x: 300, y: 200)).blur(radius: 2).opacity(0.5)
+        }
+        #expect(faded.map(\.center) == [Point(x: 300, y: 200)])
+    }
+
+    /// A filter works on the element's picture as it's drawn: given after a scale, it isn't scaled; given before, it
+    /// is, with everything it's on.
+    @Test func aFilterIsAsBigAsWhereItsGiven() {
+        let after = Self.filters { Box(size: Size(width: 20, height: 20)).fill(.white).scale(2).blur(radius: 5) }
+        let before = Self.filters { Box(size: Size(width: 20, height: 20)).fill(.white).blur(radius: 5).scale(2) }
+        guard case .blur(let small) = after.first, case .blur(let large) = before.first else {
+            Issue.record("no blur")
+            return
+        }
+        #expect(small.points == 5 && large.points == 10)
+    }
+
+    /// A shadow given after a turn falls straight down, as SwiftUI's does: the picture it's the shadow of is already
+    /// turned.
+    @Test func aShadowAfterATurnFallsStraightDown() throws {
+        let filters = Self.filters {
+            Box(size: Size(width: 40, height: 20)).fill(.white).rotation(.degrees(90))
+                .shadow(color: .black, radius: 4, y: 10)
+        }
+        guard case .shadow(_, _, let offset) = try #require(filters.first) else {
+            Issue.record("no shadow")
+            return
+        }
+        #expect(abs(offset.x) < 1e-9 && abs(offset.y - 10) < 1e-9, "offset \(offset)")
+    }
 }
