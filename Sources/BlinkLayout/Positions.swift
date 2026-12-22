@@ -112,7 +112,8 @@ struct LayerTree {
         else { preconditionFailure("\(identity) wasn't placed") }
         precondition(resolving.insert(identity).inserted, "\(identity) is placed relative to where it is itself")
         defer { resolving.remove(identity) }
-        let position = Self.course(placement, of: references(placement, slot: slot, in: parents[identity]), timing)
+        let position = Self.course(
+            placement, of: references(placement, slot: slot, in: parents[identity], of: identity), timing)
         positions[identity] = position
         return position
     }
@@ -134,7 +135,8 @@ struct LayerTree {
             anchor = Self.course(
                 placement,
                 of: references(
-                    placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: identity),
+                    placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: identity,
+                    of: identity),
                 timing)
         }
         anchors[identity] = anchor
@@ -145,15 +147,18 @@ struct LayerTree {
     mutating func resolve(_ placement: Placement, for identity: Identity) -> Course<Point> {
         guard let timing = timings[identity] else { preconditionFailure("\(identity) wasn't placed") }
         return Self.course(
-            .constant(placement), of: references(.constant(placement), slot: .zero, in: parents[identity]), timing)
+            .constant(placement),
+            of: references(.constant(placement), slot: .zero, in: parents[identity], of: identity),
+            timing)
     }
 
     /// The points a placement over time refers to, in a space, over scene time.
-    private mutating func references(_ placement: Animated<Placement>, slot: Point, in space: Identity?)
-        -> [Placement.Reference: Animated<Point>]
-    {
+    private mutating func references(
+        _ placement: Animated<Placement>, slot: Point, in space: Identity?, of identity: Identity
+    ) -> [Placement.Reference: Animated<Point>] {
         let references = Set(placement.values.flatMap({ $0.weights.keys }))
-        return Dictionary(uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: space)) })
+        return Dictionary(
+            uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: space, own: identity)) })
     }
 
     /// A placement's course, from the points it refers to. While they all hold still it's on the layer's own time,
@@ -179,11 +184,15 @@ struct LayerTree {
         }
     }
 
-    /// A point a placement refers to, in a space, over scene time.
-    private mutating func point(of reference: Placement.Reference, slot: Point, in space: Identity?) -> Animated<Point>
-    {
+    /// A point a placement of a layer refers to, in a space, over scene time.
+    private mutating func point(
+        of reference: Placement.Reference, slot: Point, in space: Identity?, own identity: Identity
+    ) -> Animated<Point> {
         switch reference {
         case .slot: return .constant(slot)
+        case .width: return sizes[identity]!.onScene(timings[identity]!).mapLinearly { Point(x: $0.width.points, y: 0) }
+        case .height:
+            return sizes[identity]!.onScene(timings[identity]!).mapLinearly { Point(x: 0, y: $0.height.points) }
         case .point(let point): return .constant(point)
         case .scene(let point): return convert(.constant(point), from: nil, to: space)
         case .place(let name, let at):

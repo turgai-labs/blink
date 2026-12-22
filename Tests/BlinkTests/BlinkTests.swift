@@ -1187,13 +1187,18 @@ struct SceneGroupTests {
         #expect(boxes(group.scene, at: .seconds(10)).count == 2)
     }
 
-    @Test func aDissolveFadesTheSceneComingInOverTheOneGoingOut() {
-        let group = SceneGroup(size: Size(width: 1000, height: 500)) {
-            scene(.seconds(4))
-            scene(.seconds(6)).transition(.opacity, over: .seconds(1), .linear)
+    /// `.opacity` fades the scene going out as the one coming in fades in, as SwiftUI's does; one coming in over one
+    /// that stays is a transition that only comes in.
+    @Test func anOpacityTransitionFadesOneSceneOutAndTheOtherIn() {
+        func opacities(_ transition: Transition) -> [Opacity] {
+            let group = SceneGroup(size: Size(width: 1000, height: 500)) {
+                scene(.seconds(4))
+                scene(.seconds(6)).transition(transition, over: .seconds(1), .linear)
+            }
+            return boxes(group.scene, at: .milliseconds(3500)).map(\.opacity)
         }
-        let opacities = boxes(group.scene, at: .milliseconds(3500)).map(\.opacity)
-        #expect(opacities == [1, 1, 0.5, 0.5])
+        #expect(opacities(.opacity) == [0.5, 0.5, 0.5, 0.5])
+        #expect(opacities(.asymmetric(insertion: .opacity, removal: .identity)) == [1, 1, 0.5, 0.5])
     }
 
     @Test func aPushSlidesOneSceneInAndTheOtherOut() {

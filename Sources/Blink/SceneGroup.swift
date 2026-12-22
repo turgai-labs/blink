@@ -32,34 +32,18 @@ public struct SceneGroup {
     /// A scene in the group: a run from its start for its length, holding its background and its elements in a frame
     /// as big as the scene, so an element bigger than the scene doesn't move its points. It comes in and goes out as its
     /// transitions say.
-    static func node(_ scene: Scene, at start: Moment, in size: Size, removal: Scene.Transitioned?) -> Node {
-        let insertion = scene.transition
-        let held =
-            scene.length - (insertion?.length ?? .zero) - (removal?.length ?? .zero)
-        func course<Value: Interpolatable & Equatable>(
-            _ identity: Value, insertion insertionValue: (Transition) -> Value,
-            removal removalValue: (Transition) -> Value
-        ) -> Animated<Value> {
-            let comesIn = insertion.map { insertionValue($0.transition) } ?? identity
-            let goesOut = removal.map { removalValue($0.transition) } ?? identity
-            guard comesIn != identity || goesOut != identity else { return .constant(identity) }
-            var track = Track(comesIn)
-            if let insertion { track = track.move(to: identity, over: insertion.length, insertion.curve) }
-            track = track.hold(for: held)
-            if let removal { track = track.move(to: goesOut, over: removal.length, removal.curve) }
-            return .track(track)
+    static func node(_ scene: Scene, at start: Moment, in size: Size, removal: Transitioning?) -> Node {
+        func course<Value: Interpolatable & Equatable>(_ unchanged: Value, _ value: (Transition.Look) -> Value)
+            -> Animated<Value>
+        {
+            Transition.course(
+                unchanged, lasting: scene.length, insertion: scene.transition, removal: removal, value)
         }
         // How far past an edge of the group a scene is: a whole width or height.
-        func shift(_ edge: Edge?) -> Point {
-            switch edge {
-            case .none: .zero
-            case .leading: Point(x: -size.width.points, y: 0)
-            case .trailing: Point(x: size.width.points, y: 0)
-            case .top: Point(x: 0, y: -size.height.points)
-            case .bottom: Point(x: 0, y: size.height.points)
-            }
+        let shifted = course(Point.zero) { look in
+            let outward = look.edge?.outward ?? .zero
+            return Point(x: outward.x * size.width.points, y: outward.y * size.height.points)
         }
-        let shifted = course(Point.zero, insertion: { shift($0.insertionEdge) }, removal: { shift($0.removalEdge) })
         let group = Node(
             .frame(
                 width: scene.size.width, height: scene.size.height, alignment: .center,
@@ -68,70 +52,98 @@ public struct SceneGroup {
         .changed {
             // In its place in the middle, shifted while it comes in or goes out.
             $0.placement = shifted.mapLinearly { .inLayout + .offset(x: $0.x, y: $0.y) }
-            $0.scale = course(Scale.none, insertion: { $0.insertionScale }, removal: { $0.removalScale })
-            $0.opacity = course(Opacity.solid, insertion: { $0.insertionOpacity }, removal: { $0.removalOpacity })
+            $0.scale = course(Scale.none) { $0.scale }
+            $0.opacity = course(Opacity.solid) { $0.opacity }
         }
         return Node(.run(Run.Window(start: start, end: .after(scene.length)), [group]))
     }
 }
 
-/// How one scene gives way to the next, over the length of time they overlap: SwiftUI's transitions, for scenes. A
-/// transition says how a scene looks off stage, faded, scaled or past an edge: on insertion the scene coming in comes
-/// from that look, on removal the scene going out goes to it. It's given to the scene coming in, as SwiftUI gives one to
-/// a view that appears.
+/// How something comes in and goes out: SwiftUI's transitions. A transition says how it looks off stage, faded, scaled
+/// or past an edge: it comes in from its insertion's look and goes out to its removal's. An element in a run comes in
+/// as the run starts and goes out as it's cut, over the run's animation; a scene in a group comes in over the time it
+/// overlaps the scene before, which goes out over the same time, as the transition the scene comes in with says.
 public struct Transition: Hashable {
-    let insertionOpacity: Opacity
-    let insertionScale: Scale
-    let insertionEdge: Edge?
-    let removalOpacity: Opacity
-    let removalScale: Scale
-    let removalEdge: Edge?
+    /// How something looks off stage.
+    struct Look: Hashable {
+        var opacity: Opacity = .solid
+        var scale: Scale = .none
+        /// The edge it's past, by its whole width or height; none when it's in its place.
+        var edge: Edge? = nil
 
-    init(
-        insertionOpacity: Opacity = .solid, insertionScale: Scale = .none, insertionEdge: Edge? = nil,
-        removalOpacity: Opacity = .solid, removalScale: Scale = .none, removalEdge: Edge? = nil
-    ) {
-        (self.insertionOpacity, self.insertionScale, self.insertionEdge) = (
-            insertionOpacity, insertionScale, insertionEdge
-        )
-        (self.removalOpacity, self.removalScale, self.removalEdge) = (removalOpacity, removalScale, removalEdge)
+        /// Both at once: opacities and scales multiplied, the other's edge where this has none.
+        func combined(with other: Look) -> Look {
+            Look(opacity: opacity * other.opacity, scale: scale * other.scale, edge: edge ?? other.edge)
+        }
     }
+
+    let insertion: Look
+    let removal: Look
+
+    init(insertion: Look, removal: Look) { (self.insertion, self.removal) = (insertion, removal) }
+    /// The same look coming in and going out.
+    init(_ look: Look) { self.init(insertion: look, removal: look) }
 
     /// No change: a cut.
-    public static var identity: Self { Transition() }
-    /// A cross dissolve: the scene coming in fades in over the one going out.
-    public static var opacity: Self { Transition(insertionOpacity: .unseen) }
-    /// The scene coming in slides in from an edge, over the one going out.
-    public static func move(edge: Edge) -> Transition { Transition(insertionEdge: edge) }
-    /// The scene coming in slides in from an edge and pushes the one going out off the opposite edge.
+    public static var identity: Self { Transition(Look()) }
+    /// Fading in from unseen, and out to it.
+    public static var opacity: Self { Transition(Look(opacity: .unseen)) }
+    /// Coming in from past an edge, and going out past it.
+    public static func move(edge: Edge) -> Transition { Transition(Look(edge: edge)) }
+    /// Coming in from past an edge, and going out past the opposite one: what comes in pushes what goes out.
     public static func push(from edge: Edge) -> Transition {
-        Transition(insertionEdge: edge, removalEdge: edge.opposite)
+        Transition(insertion: Look(edge: edge), removal: Look(edge: edge.opposite))
     }
-    /// The scene coming in grows from a scale, over the one going out.
-    public static func scale(_ from: Scale = Scale(clamping: 0)) -> Transition { Transition(insertionScale: from) }
+    /// Growing from a scale, and shrinking to it.
+    public static func scale(_ from: Scale = Scale(clamping: 0)) -> Transition { Transition(Look(scale: from)) }
 
-    /// One transition for the scene coming in, another for the one going out, which goes to the look the second
-    /// would come in from.
+    /// Coming in as one transition does, going out as another does.
     public static func asymmetric(insertion: Transition, removal: Transition) -> Transition {
-        Transition(
-            insertionOpacity: insertion.insertionOpacity, insertionScale: insertion.insertionScale,
-            insertionEdge: insertion.insertionEdge, removalOpacity: removal.insertionOpacity,
-            removalScale: removal.insertionScale, removalEdge: removal.insertionEdge)
+        Transition(insertion: insertion.insertion, removal: removal.removal)
     }
 
-    /// Both at once: opacities and scales multiplied, the other's edge where this has none.
+    /// Both at once.
     public func combined(with other: Transition) -> Transition {
-        Transition(
-            insertionOpacity: insertionOpacity * other.insertionOpacity,
-            insertionScale: insertionScale * other.insertionScale, insertionEdge: insertionEdge ?? other.insertionEdge,
-            removalOpacity: removalOpacity * other.removalOpacity, removalScale: removalScale * other.removalScale,
-            removalEdge: removalEdge ?? other.removalEdge)
+        Transition(insertion: insertion.combined(with: other.insertion), removal: removal.combined(with: other.removal))
+    }
+
+    /// A look over something's time as it comes in and goes out: from its insertion's look to itself, held, then to
+    /// its removal's, ending as its time does. Unchanged when neither changes it.
+    static func course<Value: Interpolatable & Equatable>(
+        _ unchanged: Value, lasting length: Length, insertion: Transitioning?, removal: Transitioning?,
+        _ value: (Look) -> Value
+    ) -> Animated<Value> {
+        let from = insertion.map { value($0.transition.insertion) } ?? unchanged
+        let to = removal.map { value($0.transition.removal) } ?? unchanged
+        guard from != unchanged || to != unchanged else { return .constant(unchanged) }
+        var track = Track(from)
+        if let insertion { track = track.move(to: unchanged, over: insertion.length, insertion.curve) }
+        track = track.hold(for: length - (insertion?.length ?? .zero) - (removal?.length ?? .zero))
+        if let removal { track = track.move(to: to, over: removal.length, removal.curve) }
+        return .track(track)
     }
 }
 
-/// A side of a scene.
+/// A transition as something comes in or goes out with it: what, for how long, along which curve.
+struct Transitioning {
+    let transition: Transition
+    let length: Length
+    let curve: Curve
+}
+
+/// A side of a scene or an element.
 public enum Edge: Hashable {
     case top, leading, bottom, trailing
+
+    /// The way out past it, as a share of a width across and a height down.
+    var outward: Point {
+        switch self {
+        case .leading: Point(x: -1, y: 0)
+        case .trailing: Point(x: 1, y: 0)
+        case .top: Point(x: 0, y: -1)
+        case .bottom: Point(x: 0, y: 1)
+        }
+    }
 
     public var opposite: Edge {
         switch self {
@@ -144,17 +156,10 @@ public enum Edge: Hashable {
 }
 
 extension Scene {
-    /// A transition as a scene in a group comes in with it: what, for how long, along which curve.
-    struct Transitioned {
-        let transition: Transition
-        let length: Length
-        let curve: Curve
-    }
-
     /// How the scene comes in, after the one before it in a group, or from the group's background when it's first.
     public func transition(_ transition: Transition, over length: Length, _ curve: Curve = .slowInOut) -> Scene {
         var scene = self
-        scene.transition = Transitioned(transition: transition, length: length, curve: curve)
+        scene.transition = Transitioning(transition: transition, length: length, curve: curve)
         return scene
     }
 }

@@ -31,6 +31,11 @@ public enum Animated<Value: Interpolatable> {
         function { moment, _ in read(moment) }
     }
 
+    /// Whether it's the same at every moment.
+    public var isConstant: Bool {
+        if case .constant = self { true } else { false }
+    }
+
     /// Where its course changes, from its own start: a track's keys, and those of the values it's made of; none for a
     /// constant or an input.
     public var moments: [Moment] {

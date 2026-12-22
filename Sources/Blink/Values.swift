@@ -227,6 +227,10 @@ public struct Placement: Hashable {
         /// A point of one character of the text of that name, as the renderer's engine set it: a side, a corner or its
         /// middle. Characters count from 0, line after line, without the spaces lines broke at.
         case character(Int, of: String, at: Anchor)
+        /// Its own width, across.
+        case width
+        /// Its own height, down.
+        case height
     }
 
     /// How much of each point, summed.
@@ -252,6 +256,10 @@ public struct Placement: Hashable {
     }
     /// A shift, to add to a placement.
     public static func offset(x: Double = 0, y: Double = 0) -> Placement { .point(x: x, y: y) }
+    /// A shift by so many of its own widths and heights, to add to a placement.
+    public static func offset(widths: Double = 0, heights: Double = 0) -> Placement {
+        Placement([.width: widths, .height: heights])
+    }
 
     public static func + (a: Placement, b: Placement) -> Placement {
         Placement(a.weights.merging(b.weights, uniquingKeysWith: +))

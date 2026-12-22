@@ -9,7 +9,7 @@ public struct Scene {
     /// Every frame, first to last. A scene always has at least one, so a zero-length scene is a still.
     public let frames: [Frame]
     /// How it comes in, in a group of scenes; none when it simply cuts in.
-    var transition: Transitioned?
+    var transition: Transitioning?
 
     public init(
         size: Size = .hd1080, rate: FrameRate = .fps60, length: Length, background: Color = .black,

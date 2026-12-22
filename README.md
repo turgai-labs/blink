@@ -84,13 +84,18 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Lines.** `Line(from:to:)`, bent `through:` a point, turning once at an `elbow:`, or through `points:`, each a placement, so a line runs from
   one element to another (`.place(of: "agent", at: .trailing)`) and follows them as they move. `.stroke`, `.inset`,
   `.radius`, `.trim(from:to:)` to draw it on, as After Effects' Trim Paths and SwiftUI's `trim`, and `.arrow(at:)`.
-- **Values.** A property is a constant, a `Track`, a function of time (sampled where Swift can't run), or an input given
-  with each frame, from a simulation or from events as they happen.
+- **Values.** A property is a constant, a `Track`, an input given with each frame, from a simulation or from events as
+  they happen, or made from others: `map`, `combine`, `delayed(by:)`, `switching(at:to:)` and `blending(to:by:)` make
+  values of values, and a function of time is one too (sampled where Swift can't run).
 - **Tracks and cues.** A track is where a value starts, then moves: `hold`, `linear`, `slowIn`, `slowOut`, `slowInOut`,
   `spring`, any Bézier, bent through a point or smooth through stops. A `Cue` names a moment; moves that start from it
   move when it moves.
-- **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with SwiftUI's transitions,
-  `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before.
+- **Transitions.** An element in a `Run` comes in as the run starts and goes out as it's cut, as SwiftUI's
+  `.transition` says, when the run animates the change: `Run(from: title, until: next) { Text("Hello")
+  .transition(.opacity) }.animation(.slowInOut, over: .seconds(0.4))`. `.move(edge:)` moves it by its own size.
+- **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with the same transitions,
+  `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before, which goes out as the
+  transition says.
 - **Types keep it honest.** Moments and lengths are never negative, opacities stay between 0 and 1, distances never go
   below zero, and only a scene makes its frames.
 

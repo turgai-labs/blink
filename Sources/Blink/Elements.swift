@@ -96,6 +96,9 @@ public struct Node: Element {
     public internal(set) var font: Font?
     /// The weight for that font; none when it keeps the font's own.
     public internal(set) var fontWeight: Font.Weight?
+    /// How it comes in as the run it's in starts and goes out as it's cut, when the run animates them; none when it's
+    /// just there. A modifier wrapping it carries it out, as SwiftUI's carry a view's transition.
+    public internal(set) var transition: Transition?
     /// The modifiers given so far, to know when another one has to wrap the node first.
     var given: Set<Modifier> = []
 
@@ -155,6 +158,7 @@ public struct Node: Element {
     func modified(_ modifier: Modifier, _ change: (inout Node) -> Void) -> Node {
         let wraps = given.contains { $0 >= modifier }
         var node = !wraps ? self : modifier == .placement ? Node(.group([self])) : wrapped()
+        node.transition = transition
         change(&node)
         node.given.insert(modifier)
         return node
@@ -162,13 +166,45 @@ public struct Node: Element {
 
     /// The node in a group of its own, the group where it was placed and the node in its middle, as big as it.
     func wrapped() -> Node {
-        guard given.contains(.placement) else { return Node(.group([self])) }
         var inner = self
-        inner.placement = .constant(.inLayout)
+        inner.transition = nil
+        if given.contains(.placement) { inner.placement = .constant(.inLayout) }
         var group = Node(.group([inner]))
-        (group.placement, group.anchor) = (placement, anchor)
-        group.given.insert(.placement)
+        if given.contains(.placement) {
+            (group.placement, group.anchor) = (placement, anchor)
+            group.given.insert(.placement)
+        }
+        group.transition = transition
         return group
+    }
+
+    /// The node coming in and going out as its transition says, over a run's time, each change along a curve for a
+    /// length: wrapped where it was placed, faded and scaled as a whole, and moved by its own size. Each change takes
+    /// at most half the run; one that's never cut only comes in.
+    func transitioned(lasting length: Length?, _ curve: Curve, over animation: Length) -> Node {
+        guard let transition else { return self }
+        let each = length.map { min(animation, Length(clamping: $0.duration / 2)) } ?? animation
+        let change = Transitioning(transition: transition, length: each, curve: curve)
+        func course<Value: Interpolatable & Equatable>(_ unchanged: Value, _ value: (Transition.Look) -> Value)
+            -> Animated<Value>
+        {
+            Transition.course(
+                unchanged, lasting: length ?? each, insertion: change, removal: length.map { _ in change }, value)
+        }
+        var inner = self
+        inner.transition = nil
+        if given.contains(.placement) { inner.placement = .constant(.inLayout) }
+        let shift = course(Point.zero) { $0.edge?.outward ?? .zero }
+        if !shift.isConstant {
+            inner.placement = shift.mapLinearly { .inLayout + .offset(widths: $0.x, heights: $0.y) }
+            inner.given.insert(.placement)
+        }
+        var wrapper = Node(.group([inner]))
+        if given.contains(.placement) { (wrapper.placement, wrapper.anchor) = (placement, anchor) }
+        wrapper.scale = course(Scale.none) { $0.scale }
+        wrapper.opacity = course(Opacity.solid) { $0.opacity }
+        wrapper.given = [.placement, .scale, .opacity]
+        return wrapper
     }
 
     /// Whether it takes room where it's laid out: a sound alone doesn't.
@@ -241,6 +277,11 @@ extension Element {
         eachNode { $0.modified(.opacity) { $0.opacity = opacity } }
     }
     public func opacity(_ opacity: some AnimatedConvertible<Opacity>) -> some Element { self.opacity(opacity.animated) }
+    /// How it comes in as the run it's in starts and goes out as it's cut, when the run animates them: SwiftUI's
+    /// `transition`.
+    public func transition(_ transition: Transition) -> some Element {
+        eachNode { $0.changed { $0.transition = transition } }
+    }
     /// The element on a time of its own, read from the time of what holds it: everything given before this is on
     /// it, where it is and how it moves included. Given again, its time is read through both.
     private func timed(_ pace: Run.Pace, loop: Length? = nil) -> some Element {
@@ -532,6 +573,9 @@ public struct Run: Element {
 
     let window: Window
     let nodes: [Node]
+    /// How its elements' transitions run as it starts and is cut: along a curve, each for a length. None when its
+    /// elements are just there, as SwiftUI's views are when nothing animates the change.
+    var animation: (curve: Curve, length: Length)?
 
     public init(from start: Moment, end: End = .withHolder, @ElementBuilder _ elements: () -> Elements) {
         (window, self.nodes) = (Window(start: start, end: end), elements().nodes)
@@ -545,8 +589,22 @@ public struct Run: Element {
     }
     public init(from start: Cue, @ElementBuilder _ elements: () -> Elements) { self.init(from: start.moment, elements) }
 
+    /// The run with its elements coming in as it starts and going out as it's cut, as their transitions say, each
+    /// change along a curve for a length: SwiftUI's `animation`, for the change a run is.
+    public func animation(_ curve: Curve, over length: Length) -> Run {
+        var run = self
+        run.animation = (curve, length)
+        return run
+    }
+
     public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.run(window, nodes))] }
+    public var _nodes: [Node] {
+        guard let animation else { return [Node(.run(window, nodes))] }
+        let length: Length? = if case .after(let length) = window.end { length } else { nil }
+        return [
+            Node(.run(window, nodes.map { $0.transitioned(lasting: length, animation.curve, over: animation.length) }))
+        ]
+    }
 }
 
 /// Colours blending from one point of what it fills to another, as SwiftUI's `LinearGradient`: its ends are points of
