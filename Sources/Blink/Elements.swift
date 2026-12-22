@@ -210,7 +210,7 @@ extension Element {
     }
     /// At a point, or moving from point to point: a point is a placement, so a track of points stays a track.
     public func at(_ point: some AnimatedConvertible<Point>, anchor: Anchor = .center) -> some Element {
-        at(point.animated.map(Placement.init), anchor: anchor)
+        at(point.animated.mapLinearly(Placement.init), anchor: anchor)
     }
     public func at(_ point: Point, anchor: Anchor = .center) -> some Element { at(Placement(point), anchor: anchor) }
     /// Turned around its anchor, as SwiftUI's `rotationEffect`: what's around it isn't moved.
@@ -305,7 +305,9 @@ public struct Box: Element {
     public func size(_ size: some AnimatedConvertible<Extent>) -> Box { changed { $0.size = size.animated } }
     public func size(_ size: Size) -> Box { self.size(Extent(size)) }
     /// A size of its own, whatever room it's given.
-    public func size(_ size: some AnimatedConvertible<Size>) -> Box { self.size(size.animated.map(Extent.init)) }
+    public func size(_ size: some AnimatedConvertible<Size>) -> Box {
+        self.size(size.animated.mapLinearly(Extent.init))
+    }
     /// The corners' radius; drawn never past half the shorter side.
     public func radius(_ radius: Animated<Distance>) -> Box { changed { $0.radius = radius } }
     public func radius(_ radius: some AnimatedConvertible<Distance>) -> Box { self.radius(radius.animated) }

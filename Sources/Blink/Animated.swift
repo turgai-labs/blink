@@ -1,30 +1,182 @@
-/// What a property of an element is: a fixed value, a track, a function of time, or an input given with each frame.
+/// What a property of an element is: a value over time. What it means is a function of a moment and the values given
+/// with the frame; it's written as data, so each output reads it its own way, evaluated frame by frame or turned into
+/// keyframes. It's an applicative functor: `constant` is pure, `map` and `combine` lift functions over it, and a value
+/// made of others is an animated value too, as Fran's behaviours (Elliott and Hudak, 1997) are.
 public enum Animated<Value: Interpolatable> {
     case constant(Value)
     case track(Track<Value>)
-    /// Any value at all for a moment measured from the start of what holds the element. Renderers that can't run Swift,
-    /// such as the web, sample it.
-    case function((Moment) -> Value)
     /// A value given with each frame: from a simulation, or from events as they happen.
     case input(InputKey<Value>)
+    /// Made from other values, or any function of time and the frame's inputs. An output that can't run Swift, as the
+    /// web can't, samples it.
+    case derived(Derived<Value>)
 
     public func value(at moment: Moment, _ inputs: Inputs) -> Value {
         switch self {
         case .constant(let value): value
         case .track(let track): track.value(at: moment)
-        case .function(let function): function(moment)
         case .input(let key): inputs[key]
+        case .derived(let derived): derived.read(moment, inputs)
         }
     }
 
-    /// The same course with every value transformed, as `Track.map` transforms a track's.
+    /// Any value at all, from a moment measured from the start of what holds it and the values given with the frame.
+    /// `moments` are where it changes course, if it knows: an output that samples it samples there.
+    public static func function(moments: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value) -> Animated {
+        .derived(Derived(moments: moments, values: { [read(.start, .none)] }, read: read))
+    }
+
+    /// Any value at all, from a moment measured from the start of what holds it.
+    public static func function(_ read: @escaping (Moment) -> Value) -> Animated {
+        function { moment, _ in read(moment) }
+    }
+
+    /// Where its course changes, from its own start: a track's keys, and those of the values it's made of; none for a
+    /// constant or an input.
+    public var moments: [Moment] {
+        switch self {
+        case .constant, .input: []
+        case .track(let track): track.moves.reduce(into: [Moment.start]) { $0.append($0[$0.count - 1] + $1.length) }
+        case .derived(let derived): derived.moments
+        }
+    }
+
+    /// The values it says it takes: a constant's, a track's start, each stop and each value bending its route, those
+    /// of the values it's made of; an input's fallback.
+    public var values: [Value] {
+        switch self {
+        case .constant(let value): [value]
+        case .track(let track):
+            [track.start]
+                + track.moves.flatMap { move -> [Value] in
+                    switch move.route {
+                    case .straight: [move.to]
+                    case .through(let control): [move.to, control]
+                    case .smooth(let before, let after): [move.to, before.value, after.value]
+                    }
+                }
+        case .input(let key): [key.fallback]
+        case .derived(let derived): derived.values()
+        }
+    }
+
+    // MARK: Functor and applicative
+
+    /// Every value transformed, exactly: at every moment, what the transform makes of the value then. A track stays a
+    /// track only where that's the same: use `mapLinearly` for a transform that keeps in-betweens in between.
     public func map<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
         switch self {
         case .constant(let value): .constant(transform(value))
-        case .track(let track): .track(track.map(transform))
-        case .function(let function): .function { transform(function($0)) }
         case .input(let key): .input(key.map(transform))
+        case .track, .derived:
+            .derived(
+                Derived(
+                    moments: moments, values: { values.map(transform) },
+                    read: { transform(value(at: $0, $1)) }))
         }
+    }
+
+    /// Every value transformed by a transform that keeps in-betweens in between, as moving, scaling and adding do: a
+    /// track stays a track, its every value transformed, so an output can write it as keyframes.
+    public func mapLinearly<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
+        switch self {
+        case .track(let track): .track(track.map(transform))
+        default: map(transform)
+        }
+    }
+
+    /// Two values made one by a function of both: at every moment, what it makes of theirs then.
+    public static func combine<A, B>(
+        _ a: Animated<A>, _ b: Animated<B>, _ combined: @escaping (A, B) -> Value
+    ) -> Animated {
+        if case .constant(let x) = a, case .constant(let y) = b { return .constant(combined(x, y)) }
+        return .derived(
+            Derived(
+                moments: Derived<Value>.union(a.moments, b.moments),
+                values: { a.values.flatMap { x in b.values.map { y in combined(x, y) } } },
+                read: { combined(a.value(at: $0, $1), b.value(at: $0, $1)) }))
+    }
+
+    /// Three values made one by a function of them all.
+    public static func combine<A, B, C>(
+        _ a: Animated<A>, _ b: Animated<B>, _ c: Animated<C>, _ combined: @escaping (A, B, C) -> Value
+    ) -> Animated {
+        combine(Animated<Pair<A, B>>.combine(a, b) { Pair($0, $1) }, c) { pair, z in
+            combined(pair.first, pair.second, z)
+        }
+    }
+
+    // MARK: Time
+
+    /// The same course, starting later: until then, its first value.
+    public func delayed(by length: Length) -> Animated {
+        switch self {
+        case .constant, .input: self
+        case .track(let track):
+            .track(
+                Track(
+                    start: track.start,
+                    moves: [Track.Move(to: track.start, length: length, curve: .hold, route: .straight)] + track.moves))
+        case .derived(let derived):
+            .derived(
+                Derived(
+                    moments: [.start] + derived.moments.map { $0 + length }, values: derived.values,
+                    read: { moment, inputs in
+                        derived.read(moment < .start + length ? .start : moment - length, inputs)
+                    }))
+        }
+    }
+
+    /// This course until a moment, another's from then: a step.
+    public func switching(at moment: Moment, to other: Animated) -> Animated {
+        .derived(
+            Derived(
+                moments: Derived<Value>.union(
+                    moments.filter { $0 < moment } + [moment], other.moments.filter { moment < $0 }),
+                values: { values + other.values },
+                read: { $0 < moment ? value(at: $0, $1) : other.value(at: $0, $1) }))
+    }
+
+    /// Crossing from this course to another, as far as `progress` says at each moment, 0 all this and 1 all the other:
+    /// what a transition does between what was and what is.
+    public func blending(to other: Animated, by progress: Animated<Double>) -> Animated {
+        if case .constant(let from) = self, case .constant(let to) = other, case .track(let track) = progress {
+            return .track(track.map { Value.interpolate(from, to, $0) })
+        }
+        return .derived(
+            Derived(
+                moments: Derived<Value>.union(Derived<Value>.union(moments, other.moments), progress.moments),
+                values: { values + other.values },
+                read: { Value.interpolate(value(at: $0, $1), other.value(at: $0, $1), progress.value(at: $0, $1)) }))
+    }
+}
+
+/// A value made from others, or any function of time: how to read it at a moment with the frame's inputs, where its
+/// course changes, and the values it says it takes.
+public struct Derived<Value> {
+    public let moments: [Moment]
+    let values: () -> [Value]
+    let read: (Moment, Inputs) -> Value
+
+    public func value(at moment: Moment, _ inputs: Inputs) -> Value { read(moment, inputs) }
+
+    /// Two lists of moments as one, in order, each once.
+    static func union(_ a: [Moment], _ b: [Moment]) -> [Moment] {
+        (a + b).sorted(by: <).reduce(into: [Moment]()) { all, moment in
+            if all.last.map({ $0 < moment }) ?? true { all.append(moment) }
+        }
+    }
+}
+
+/// Two values held together, so `combine` can make three of two: interpolated part by part.
+struct Pair<A: Interpolatable, B: Interpolatable>: Interpolatable {
+    let first: A
+    let second: B
+
+    init(_ first: A, _ second: B) { (self.first, self.second) = (first, second) }
+
+    static func interpolate(_ from: Pair, _ to: Pair, _ progress: Double) -> Pair {
+        Pair(A.interpolate(from.first, to.first, progress), B.interpolate(from.second, to.second, progress))
     }
 }
 

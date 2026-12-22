@@ -98,7 +98,7 @@ extension Composition {
         let inside = wrapped ? identity.appending(.content) : identity
         let (content, natural): (Layer.Content, Animated<Size>) =
             switch node.content {
-            case .box(let box): (.box(Layer.Box(box)), box.size.map { $0.size(filling: inner) })
+            case .box(let box): (.box(Layer.Box(box)), box.size.mapLinearly { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
             case .path(let path): (.path(Layer.PaintedPath(path)), .constant(path.size))
             // A shape fills the room it's offered, as a box does.
@@ -160,7 +160,7 @@ extension Composition {
         let anchoring: LayerTree.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
-        let frame = wrapped ? natural.map { $0.padded(padding) } : natural
+        let frame = wrapped ? natural.mapLinearly { $0.padded(padding) } : natural
         // A line takes no room: its own space is its parent's, from its origin, unless it's moved.
         let isLine = if case .line = node.content { true } else { false }
         tree.add(
@@ -175,11 +175,11 @@ extension Composition {
                 windows: windows)
         }
 
-        let middle = natural.map {
+        let middle = natural.mapLinearly {
             Point(x: padding.leading.points + $0.width.points / 2, y: padding.top.points + $0.height.points / 2)
         }
         tree.add(
-            inside, in: identity, slot: .zero, placement: middle.map { Placement($0) }, anchor: .frame(.center),
+            inside, in: identity, slot: .zero, placement: middle.mapLinearly { Placement($0) }, anchor: .frame(.center),
             size: natural,
             scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
         let held = Layer(
@@ -197,7 +197,7 @@ extension Composition {
                 }
             tree.add(
                 behind, in: identity, slot: .zero,
-                placement: frame.map { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
+                placement: frame.mapLinearly { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
                 anchor: .frame(.center),
                 size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
             return Layer(
@@ -310,8 +310,8 @@ extension Composition {
     /// changing at once is followed moment by moment, and sampled where Swift can't run.
     static func filling(_ extent: Animated<Extent>, _ frame: Animated<Size>) -> Animated<Size> {
         switch (extent, frame) {
-        case (.constant(let extent), _): frame.map { extent.size(filling: $0) }
-        case (_, .constant(let frame)): extent.map { $0.size(filling: frame) }
+        case (.constant(let extent), _): frame.mapLinearly { extent.size(filling: $0) }
+        case (_, .constant(let frame)): extent.mapLinearly { $0.size(filling: frame) }
         default: .function { extent.value(at: $0, .none).size(filling: frame.value(at: $0, .none)) }
         }
     }

@@ -22,9 +22,19 @@ public enum Course<Value: Interpolatable> {
         if case .own(.constant(let value)) = self { value } else { nil }
     }
 
+    /// Every value transformed, exactly, as `Animated.map` transforms them.
     public func map<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other> {
         switch self {
         case .own(let animated): .own(animated.map(transform))
+        case .following(let follow): .following { transform(follow($0)) }
+        }
+    }
+
+    /// Every value transformed by a transform that keeps in-betweens in between, as `Animated.mapLinearly`: a track
+    /// stays a track.
+    public func mapLinearly<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other> {
+        switch self {
+        case .own(let animated): .own(animated.mapLinearly(transform))
         case .following(let follow): .following { transform(follow($0)) }
         }
     }

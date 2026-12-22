@@ -146,7 +146,8 @@ extension SVGRenderer {
                 ("scale", keys(layer.scale, timing: timing).map { Format.number($0.factor) }, "1"),
                 (
                     "translate",
-                    keys(layer.anchor.map { Point(x: -$0.x, y: -$0.y) }, timing: timing).map(Format.point), "0,0"
+                    keys(layer.anchor.mapLinearly { Point(x: -$0.x, y: -$0.y) }, timing: timing).map(Format.point),
+                    "0,0"
                 ),
             ]
             .map { (type: $0.0, keys: collapsed($0.1), none: $0.2) }
@@ -494,9 +495,9 @@ extension SVGRenderer {
                 let (from, to) = (shown(line.trim.from), shown(line.trim.to))
                 let dash: Animated<Double> =
                     if case .constant(let fixed) = from {
-                        to.map { $0 - fixed }
+                        to.mapLinearly { $0 - fixed }
                     } else if case .constant(let fixed) = to {
-                        from.map { fixed - $0 }
+                        from.mapLinearly { fixed - $0 }
                     } else {
                         .function { moment in to.value(at: moment, .none) - from.value(at: moment, .none) }
                     }
@@ -648,8 +649,8 @@ extension SVGRenderer {
             switch animated {
             case .constant(let value): return .constant(value)
             case .input(let key): return .constant(inputs[key])
-            case .function(let function):
-                return sampled(from: .start, to: end) { function(timing.own($0)) }
+            case .derived(let derived):
+                return sampled(from: .start, to: end) { derived.value(at: timing.own($0), inputs) }
             case .track(let track):
                 // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
                 // moment through the timing.

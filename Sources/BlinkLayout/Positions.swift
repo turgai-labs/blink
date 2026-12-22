@@ -125,7 +125,7 @@ struct LayerTree {
         let anchor: Course<Point>
         switch anchoring {
         case .frame(let fraction):
-            anchor = .own(size.map { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) })
+            anchor = .own(size.mapLinearly { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) })
         case .on(let placement):
             precondition(resolving.insert(identity).inserted, "\(identity) is anchored on where it is itself")
             defer { resolving.remove(identity) }
@@ -164,7 +164,7 @@ struct LayerTree {
         _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ timing: Timing
     ) -> Course<Point> {
         let still = points.compactMapValues({ $0.constant })
-        if still.count == points.count { return .own(placement.map { sum($0, still) }) }
+        if still.count == points.count { return .own(placement.mapLinearly { sum($0, still) }) }
         return .following { scene in
             sum(
                 placement.value(at: timing.own(scene), .none),
@@ -308,24 +308,6 @@ extension Animated {
     /// A layer's value on scene time, read through the layer's timing; before its time starts, as at its start.
     func onScene(_ timing: Timing) -> Animated {
         if constant != nil || timing.shift == .start { return self }
-        return .function { scene in value(at: timing.own(scene), .none) }
-    }
-
-    /// The values it says it takes: a constant's, a track's start, each stop and each value bending its route; a
-    /// function's or an input's at the start.
-    var values: [Value] {
-        switch self {
-        case .constant(let value): return [value]
-        case .track(let track):
-            return [track.start]
-                + track.moves.flatMap { move -> [Value] in
-                    switch move.route {
-                    case .straight: [move.to]
-                    case .through(let control): [move.to, control]
-                    case .smooth(let before, let after): [move.to, before.value, after.value]
-                    }
-                }
-        case .function, .input: return [value(at: .start, .none)]
-        }
+        return .function { scene, inputs in value(at: timing.own(scene), inputs) }
     }
 }

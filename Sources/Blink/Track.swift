@@ -128,8 +128,16 @@ public enum Curve: Hashable {
     case bezier(Bezier)
     /// Overshoots and settles by the end of the move.
     case spring(Bounce)
+    /// A curve of your own: how far along the move is at each fraction of its time, under a name that stands for it,
+    /// as two moves are the same only where their curves are. An output that can't run Swift samples it.
+    case function(CurveFunction)
 
     public static var linear: Self { Curve.bezier(.linear) }
+    /// A curve of your own, under a name that stands for it: how far along the move is at each fraction of its time, 0
+    /// at the start and 1 at the end, and past them for one that overshoots.
+    public static func function(_ name: String, _ progress: @escaping (Double) -> Double) -> Self {
+        .function(CurveFunction(name: name, progress: progress))
+    }
     public static var slowIn: Self { Curve.bezier(.slowIn) }
     public static var slowOut: Self { Curve.bezier(.slowOut) }
     public static var slowInOut: Self { Curve.bezier(.slowInOut) }
@@ -141,6 +149,7 @@ public enum Curve: Hashable {
         case .hold: return u < 1 ? 0 : 1
         case .bezier(let curve): return curve.y(atX: u)
         case .spring(let bounce): return Self.spring(u, bounce: bounce)
+        case .function(let function): return u >= 1 ? 1 : u <= 0 ? 0 : function.progress(u)
         }
     }
 
@@ -156,6 +165,15 @@ public enum Curve: Hashable {
         }
         return u >= 1 ? 1 : position(u) / position(1)
     }
+}
+
+/// A curve given as a function, known by its name.
+public struct CurveFunction: Hashable {
+    public let name: String
+    let progress: (Double) -> Double
+
+    public static func == (a: CurveFunction, b: CurveFunction) -> Bool { a.name == b.name }
+    public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
 /// A value over time: where it starts, then a chain of moves. ASAS's "newton": an animated number that holds its future
