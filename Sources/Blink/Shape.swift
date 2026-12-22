@@ -7,11 +7,11 @@ public protocol Shape: Element {
     func path(in size: Size) -> Path
     /// The shape as data, which layout reads: Blink's own say what they are, so a rectangle's corners can move as a
     /// box's do; one you make is its path. Written by Blink, not by shapes you make.
-    var _outline: Outline { get }
+    var _outline: ShapeData { get }
 }
 
 extension Shape {
-    public var _outline: Outline { .path { self.path(in: $0) } }
+    public var _outline: ShapeData { .path { self.path(in: $0) } }
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { [Node(.shape(_outline, .fill(.constant(.white))))] }
 
@@ -33,7 +33,7 @@ extension Shape {
 
 /// A shape painted: what `fill` and `stroke` make of one.
 public struct Painted: Element {
-    let outline: Outline
+    let outline: ShapeData
     let paint: Path.Paint
 
     public var body: Elements { Elements(_nodes) }
@@ -41,7 +41,7 @@ public struct Painted: Element {
 }
 
 /// What shapes are as data, which layout reads, as a filter is what effects are.
-public enum Outline {
+public enum ShapeData {
     /// A rectangle filling the frame, its corners rounded, never past half its shorter side: a radius that large is a
     /// capsule.
     case rect(cornerRadius: Animated<Distance>)
@@ -55,7 +55,7 @@ public enum Outline {
 public struct Rectangle: Shape {
     public init() {}
     public func path(in size: Size) -> Path { Path.rounded(size, radius: 0) }
-    public var _outline: Outline { .rect(cornerRadius: .constant(.zero)) }
+    public var _outline: ShapeData { .rect(cornerRadius: .constant(.zero)) }
 }
 
 /// A rectangle filling its frame, its corners rounded; a radius past half its shorter side rounds it no further.
@@ -67,14 +67,14 @@ public struct RoundedRectangle: Shape {
     public func path(in size: Size) -> Path {
         Path.rounded(size, radius: cornerRadius.value(at: .start, .none).points)
     }
-    public var _outline: Outline { .rect(cornerRadius: cornerRadius) }
+    public var _outline: ShapeData { .rect(cornerRadius: cornerRadius) }
 }
 
 /// A rectangle filling its frame, rounded at each end as far as it goes.
 public struct Capsule: Shape {
     public init() {}
     public func path(in size: Size) -> Path { Path.rounded(size, radius: .greatestFiniteMagnitude) }
-    public var _outline: Outline { .rect(cornerRadius: .constant(Distance(clamping: .greatestFiniteMagnitude))) }
+    public var _outline: ShapeData { .rect(cornerRadius: .constant(Distance(clamping: .greatestFiniteMagnitude))) }
 }
 
 /// The biggest circle in its frame, in its middle.
@@ -85,7 +85,7 @@ public struct Circle: Shape {
         return Path.rounded(Size(width: Distance(clamping: side), height: Distance(clamping: side)), radius: side / 2)
             .moved(x: (size.width.points - side) / 2, y: (size.height.points - side) / 2, in: size)
     }
-    public var _outline: Outline { .circle }
+    public var _outline: ShapeData { .circle }
 }
 
 /// A path is a shape: its data fitted into the frame it's given, whole and in the middle, as it's drawn.

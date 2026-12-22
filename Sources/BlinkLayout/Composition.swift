@@ -909,7 +909,7 @@ extension Composition {
 extension Layer.Content {
     /// A shape painted, filling a frame this big: a rectangle as a box, so its corners can move and every output draws
     /// it as one; any other outline as a path fitted to the frame.
-    init(_ outline: Outline, _ paint: Blink.Path.Paint, in size: Size) {
+    init(_ outline: ShapeData, _ paint: Blink.Path.Paint, in size: Size) {
         switch outline {
         case .rect(let radius):
             let painted: Blink.Box.Paint =
