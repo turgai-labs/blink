@@ -35,7 +35,8 @@ extension Element {
     public func glassEffect(_ glass: Glass = .regular, in shape: some Shape = .capsule) -> some Element {
         eachNode {
             $0.modified(.background) {
-                $0.background = Drawn(outline: shape._outline, paint: .color(.constant(.white)), size: .filling)
+                $0.background = Drawn(
+                    outline: shape._outline, coats: [.init(.color(.constant(.white)))], size: .filling)
                 $0.backgroundFilters = glass._filters
             }
         }

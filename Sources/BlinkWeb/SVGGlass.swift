@@ -27,7 +27,7 @@ extension SVGRenderer {
                     }
                     switch layer.content {
                     case .group(let held), .masked(let held, mask: _): walk(held, chain: here, before: earlier)
-                    case .text, .line, .shape, .image, .video: break
+                    case .text, .line, .shape: break
                     }
                 }
             }
@@ -43,7 +43,7 @@ extension SVGRenderer {
                 for item in items {
                     switch item {
                     case .masked, .filtered: continue
-                    case .box, .text, .line, .path, .image, .video:
+                    case .box, .text, .line, .path:
                         guard let rect = Picture.bounds(of: [item]) else { continue }
                         bounds[item.identity] = bounds[item.identity].map { $0.union(rect) } ?? rect
                     }
@@ -104,7 +104,8 @@ extension SVGRenderer.Drawing {
     /// The corners' radius of a shape over the scene, while it's a rounded rectangle filling its frame; none when it's
     /// ever anything else.
     private func filling(_ shape: Layer.Shape, layer: Layer, timing: Timing) -> SVGRenderer.Keys<Distance>? {
-        guard shape.stroke == nil, let rects = rectangles(shape.outline, size: layer.size, timing: timing),
+        guard shape.coats.count == 1, shape.coats[0].stroke == nil,
+            let rects = rectangles(shape.outline, size: layer.size, timing: timing),
             rects.moments.indices.allSatisfy({ index in
                 rects.values[index].origin == .zero
                     && rects.values[index].size == layer.size.value(at: timing.own(rects.moments[index]), inputs)

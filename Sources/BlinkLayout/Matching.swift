@@ -88,7 +88,7 @@ struct MatchedMove {
         switch own {
         case .shape(let shape):
             return .shape(
-                Layer.Shape(outline: course(shape.outline) { $0.outline }, paint: shape.paint, stroke: shape.stroke))
+                Layer.Shape(outline: course(shape.outline) { $0.outline }, coats: shape.coats))
         default: return own
         }
     }
@@ -96,8 +96,11 @@ struct MatchedMove {
         guard let color = own.color.map({ course($0) { $0.other.color } }) else { return own }
         switch own {
         case .shape(let shape):
-            return .shape(
-                Layer.Shape(outline: shape.outline, paint: shape.paint.colored(color), stroke: shape.stroke))
+            // What it's in is its first coat: an edge over it keeps its own.
+            let coats = shape.coats.enumerated().map { index, coat in
+                index == 0 ? Drawn.Coat(coat.paint.colored(color), stroke: coat.stroke) : coat
+            }
+            return .shape(Layer.Shape(outline: shape.outline, coats: coats))
         case .text(let text):
             return .text(
                 Layer.Text(
@@ -185,7 +188,7 @@ extension Layer.Content {
     /// The one colour it's painted in; none when it has none, or a gradient.
     var color: Animated<Color>? {
         switch self {
-        case .shape(let shape): shape.paint.color
+        case .shape(let shape): shape.coats.first?.paint.color
         case .text(let text): text.color
         default: nil
         }

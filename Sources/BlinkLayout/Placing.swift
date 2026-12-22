@@ -81,14 +81,15 @@ extension Composition {
                         ($0, loudness.volume(scene, inputs))
                     }
                 })
-        case .video(let video) where video.asset.hasSound && !loudness.isMuted:
+        default: break
+        }
+        if let video = node.sound, video.hasSound && !loudness.isMuted {
             tree.sounds.append(
-                Composition.Sound(identity: identity, file: .video(video.asset)) { scene, inputs in
+                Composition.Sound(identity: identity, file: .video(video)) { scene, inputs in
                     timing.shown(scene, inputs).flatMap { video.sounding(at: $0) }.map {
                         ($0, loudness.volume(scene, inputs))
                     }
                 })
-        default: break
         }
         // What it holds is offered the room inside its padding, as SwiftUI's padding offers.
         let inner = room.inset(node.padding)
@@ -101,8 +102,6 @@ extension Composition {
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
             case .shape(let drawn):
                 (.shape(Layer.Shape(drawn)), drawn.size.extent.mapLinearly { $0.size(filling: inner) })
-            case .image(let image): (.image(Layer.Image(image)), .constant(image.size))
-            case .video(let video): (.video(Layer.Video(video)), .constant(video.size))
             // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
             case .audio: (.group([]), .constant(.zero))
             case .text(let text):
@@ -232,8 +231,6 @@ extension Composition {
         switch node.content {
         case .line: return .zero
         case .shape(let drawn): return drawn.size.extent.value(at: .start, .none).size(filling: room)
-        case .image(let image): return image.size
-        case .video(let video): return video.size
         case .audio: return .zero
         case .camera: return room
         case .text(let text): return lines(text, offered: room, font: text.font ?? font, measure).size
@@ -357,7 +354,7 @@ extension Layer {
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .text, .shape, .image, .video: self.content
+            case .text, .shape: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity),

@@ -93,42 +93,30 @@ public struct Volume: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerL
 /// back or started again are what `Run`, `playbackRate`, `currentTime` and `loop` say, as for anything. Before its
 /// clip's start it shows the first frame, and past its end the last. Its sound, if it has one, plays with it, and is
 /// silent outside the clip. It's media: it has a volume and can be muted.
-public struct Video: Media {
+public struct Video: Media, Drawable {
     public let asset: VideoAsset
-    /// The size it takes in layout.
-    public private(set) var size: Size
-    public private(set) var contentMode: ContentMode = .fit
+    let size: Size?
+    let contentMode: ContentMode
 
-    public init(_ asset: VideoAsset) {
-        self.asset = asset
-        size = Size(
-            width: Distance(clamping: Double(asset.pixels.width)),
-            height: Distance(clamping: Double(asset.pixels.height)))
+    public init(_ asset: VideoAsset) { self.init(asset, size: nil, .fit) }
+    private init(_ asset: VideoAsset, size: Size?, _ contentMode: ContentMode) {
+        (self.asset, self.size, self.contentMode) = (asset, size, contentMode)
     }
 
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.video(self))] }
+    public var _drawn: Drawn { .picture(asset, pixels: asset.pixels, size: size, contentMode) }
+    public var _sound: VideoAsset? { asset }
 
-    /// Drawn in a size of its own, its picture fitted into it or filling it.
-    public func size(_ size: Size, contentMode: ContentMode = .fit) -> Video {
-        changed { ($0.size, $0.contentMode) = (size, contentMode) }
-    }
+    /// Drawn in a size of its own, its picture fitted into it or filling it, cut at its edges.
+    public func size(_ size: Size, contentMode: ContentMode = .fit) -> Video { Video(asset, size: size, contentMode) }
+}
 
-    /// Where its picture is drawn in its frame: the size it takes, fitted or filled, in the middle.
-    public var drawn: (origin: Point, size: Size) { contentMode.place(asset.pixels, in: size) }
-
+extension VideoAsset {
     /// The moment of the clip whose frame shows at a moment of its own: never before its start or past its end.
-    public func showing(at moment: Moment) -> Moment { min(max(moment, .start), .start + asset.length) }
+    package func showing(at moment: Moment) -> Moment { min(max(moment, .start), .start + length) }
 
     /// The moment of its clip that sounds at a moment of its own; none outside the clip.
-    public func sounding(at moment: Moment) -> Moment? {
-        moment >= .start && moment < .start + asset.length ? moment : nil
-    }
-
-    private func changed(_ change: (inout Video) -> Void) -> Video {
-        var video = self
-        change(&video)
-        return video
+    package func sounding(at moment: Moment) -> Moment? {
+        moment >= .start && moment < .start + length ? moment : nil
     }
 }
 

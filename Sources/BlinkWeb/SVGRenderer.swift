@@ -43,7 +43,7 @@ public enum SVGRenderer {
     ) -> String {
         let scene = composition.scene
         precondition(
-            !composition.everyLayer.contains { if case .video = $0.content { true } else { false } },
+            composition.videos.isEmpty,
             "BlinkWeb doesn't draw video yet: how a page holds and times one is being researched")
         // Each picture once, embedded or by its address, in the order of its name, and drawn where it's used.
         let assets = composition.images.sorted { ($0.name, Format.reference($0)) < ($1.name, Format.reference($1)) }
@@ -221,16 +221,12 @@ extension SVGRenderer {
             switch layer.content {
             case .text(let text): return self.text(text, timing: timing)
             case .line(let line): return self.line(line, timing: timing)
-            case .video: preconditionFailure("BlinkWeb doesn't draw video yet")
-            case .shape(let shape): return self.shape(shape, identity: layer.identity, size: layer.size, timing: timing)
-            case .image(let image):
-                // The file's picture, a pixel a point, scaled to where it's drawn.
-                let (x, y) = (
-                    image.size.width.points / Double(image.asset.pixels.width),
-                    image.size.height.points / Double(image.asset.pixels.height)
-                )
-                return "<use href=\"#\(imageIDs[image.asset]!)\" transform=\"translate("
-                    + "\(Format.point(image.origin))) scale(\(Format.number(x, decimals: 6)),\(Format.number(y, decimals: 6)))\"/>"
+            case .shape(let shape):
+                return shape.coats.enumerated().map { index, coat in
+                    self.shape(
+                        shape.outline, coat, identity: Layer.Shape.identity(layer.identity, coat: index),
+                        size: layer.size, timing: timing)
+                }.joined()
             case .group(let layers): return layers.map { self.layer($0, timing: timing) }.joined()
             case .masked(let layers, let mask):
                 // An alpha mask in this layer's own space, reaching past any frame: what it holds shows through it.
@@ -248,15 +244,15 @@ extension SVGRenderer {
             }
         }
 
-        /// How a shape in a frame is painted, inside or along all of its edge: its gradient, defined beside it, if it's
-        /// one, and its attributes.
-        private func painted(_ shape: Layer.Shape, identity: Identity, size: Animated<Size>, timing: Timing)
-            -> (gradient: String, attributes: [Attribute])
+        /// How a shape in a frame is painted, inside or along all of its edge: its gradient or picture, defined beside it,
+        /// if it's one, and its attributes.
+        private func painted(_ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing)
+            -> (definition: String, attributes: [Attribute])
         {
-            guard let stroke = shape.stroke else {
-                return painted(shape.paint, as: "fill", identity: identity, size: size, timing: timing)
+            guard let stroke = coat.stroke else {
+                return painted(coat, as: "fill", identity: identity, size: size, timing: timing)
             }
-            let (gradient, paint) = painted(shape.paint, as: "stroke", identity: identity, size: size, timing: timing)
+            let (definition, paint) = painted(coat, as: "stroke", identity: identity, size: size, timing: timing)
             let cap =
                 switch stroke.cap {
                 case .butt: "butt"
@@ -264,7 +260,7 @@ extension SVGRenderer {
                 case .square: "square"
                 }
             return (
-                gradient,
+                definition,
                 [.plain("fill=\"none\" stroke-linejoin=\"round\" stroke-linecap=\"\(cap)\"")] + paint + [
                     attribute("stroke-width", keys(stroke.width, timing: timing).map { Format.number($0.points) })
                 ]
@@ -273,11 +269,17 @@ extension SVGRenderer {
 
         /// A paint as the attribute it's given in, `fill` or `stroke`.
         private func painted(
-            _ paint: Paint, as name: String, identity: Identity, size: Animated<Size>, timing: Timing
+            _ coat: Drawn.Coat, as name: String, identity: Identity, size: Animated<Size>, timing: Timing
         )
-            -> (gradient: String, attributes: [Attribute])
+            -> (definition: String, attributes: [Attribute])
         {
-            switch paint {
+            switch coat.paint {
+            case .picture(let picture):
+                let id = Format.id("blink-picture", identity)
+                return (
+                    pattern(picture, coat, id: id, size: size, timing: timing),
+                    [.plain("\(name)=\"url(#\(id))\"")]
+                )
             case .color(let color): return ("", [attribute(name, keys(color, timing: timing).map(Format.color))])
             case .gradient(let gradient):
                 // In the frame's own space, as the other renderers draw it: its ends are points of the frame.
@@ -304,6 +306,69 @@ extension SVGRenderer {
                             + end(gradient.end, "2"), holding: stops.joined()), [.plain("\(name)=\"url(#\(id))\"")]
                 )
             }
+        }
+
+        /// A picture as an edge's paint: one tile over all that's drawn, with the picture where it is in the frame.
+        private func pattern(
+            _ picture: PicturePaint, _ coat: Drawn.Coat, id: String, size: Animated<Size>, timing: Timing
+        ) -> String {
+            let sizes = keys(size, timing: timing).values
+            let edge = coat.stroke.map { keys($0.width, timing: timing).values.map(\.points).max() ?? 0 } ?? 0
+            let (width, height) = (
+                sizes.map(\.width.points).max() ?? 0, sizes.map(\.height.points).max() ?? 0
+            )
+            return element(
+                "pattern",
+                [
+                    .plain(
+                        "id=\"\(id)\" patternUnits=\"userSpaceOnUse\" x=\"\(Format.number(-edge))\" "
+                            + "y=\"\(Format.number(-edge))\" width=\"\(Format.number(width + 2 * edge))\" "
+                            + "height=\"\(Format.number(height + 2 * edge))\"")
+                ], holding: self.picture(picture, coat, size: size, timing: timing, from: edge))
+        }
+
+        /// A picture where it is in a frame, all of it: the file's, a pixel a point, scaled to where it's drawn. `from` is
+        /// how far left of and above the frame it's counted from.
+        private func picture(
+            _ picture: PicturePaint, _ coat: Drawn.Coat, size: Animated<Size>, timing: Timing, from corner: Double = 0
+        ) -> String {
+            guard case .image(let asset) = picture.source else {
+                preconditionFailure("BlinkWeb doesn't draw video yet")
+            }
+            func place(_ own: Moment) -> (origin: Point, size: Size) {
+                coat.covered(by: picture, in: size.value(at: own, inputs), at: own, inputs)
+            }
+            func move(_ place: (origin: Point, size: Size)) -> String {
+                Format.point(Point(x: place.origin.x + corner, y: place.origin.y + corner))
+            }
+            func scale(_ place: (origin: Point, size: Size)) -> String {
+                Format.number(place.size.width.points / Double(asset.pixels.width), decimals: 6) + ","
+                    + Format.number(place.size.height.points / Double(asset.pixels.height), decimals: 6)
+            }
+            let href = "href=\"#\(imageIDs[asset]!)\""
+            if size.isConstant && coat.stroke?.width.isConstant ?? true {
+                let place = place(.start)
+                return "<use \(href) transform=\"translate(\(move(place))) scale(\(scale(place)))\"/>"
+            }
+            // Which side it's held by can change on the way, so it's followed moment by moment.
+            let places = sampled(from: .start, to: end) { place(timing.own($0)) }
+            return element(
+                "g", [transform("translate", places.map(move))],
+                holding: element("g", [transform("scale", places.map(scale))], holding: "<use \(href)/>"))
+        }
+
+        /// Whether a coat is a picture and nothing of it is cut off, in a rectangle that holds its size.
+        private func whole(_ outline: Animated<Outline>, _ coat: Drawn.Coat, size: Animated<Size>) -> PicturePaint? {
+            guard case .picture(let picture) = coat.paint, coat.stroke == nil, outline.isConstant, size.isConstant
+            else {
+                return nil
+            }
+            let frame = size.value(at: .start, inputs)
+            let drawn = picture.place(in: frame)
+            guard case .rect(.zero, frame, .zero) = outline.value(at: .start, inputs).geometry(in: frame),
+                drawn.origin.x > -0.000_1, drawn.origin.y > -0.000_1
+            else { return nil }
+            return picture
         }
 
         /// Text in its frame: each line where layout put it, as a span of its own, so the page draws the lines the
@@ -437,15 +502,16 @@ extension SVGRenderer {
         }
 
         /// A shape that's always a rounded rectangle, as a rectangle SVG draws exactly.
-        private func rounded(_ shape: Layer.Shape, identity: Identity, size: Animated<Size>, timing: Timing) -> String?
-        {
-            guard let rects = rectangles(shape.outline, size: size, timing: timing) else { return nil }
-            if let stroke = shape.stroke {
+        private func rounded(
+            _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing
+        ) -> String? {
+            guard let rects = rectangles(outline, size: size, timing: timing) else { return nil }
+            if let stroke = coat.stroke {
                 guard case .constant(let from) = stroke.trim.from, case .constant(let to) = stroke.trim.to, from <= 0,
                     to >= 1
                 else { return nil }
             }
-            let (gradient, paint) = painted(shape, identity: identity, size: size, timing: timing)
+            let (definition, paint) = painted(coat, identity: identity, size: size, timing: timing)
             // While it fills the frame its size is the frame's, whose own keys are exact.
             let frame = keys(size, timing: timing)
             let fills = rects.values.indices.allSatisfy { index in
@@ -464,7 +530,7 @@ extension SVGRenderer {
                     attribute("width", collapsed(rects.map { Format.number($0.size.width.points) })),
                     attribute("height", collapsed(rects.map { Format.number($0.size.height.points) })),
                 ]
-            return gradient
+            return definition
                 + element("rect", place + [attribute("rx", rects.map { Format.number($0.radius.points) })] + paint)
         }
 
@@ -500,14 +566,29 @@ extension SVGRenderer {
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
         /// length of 1 long with SVG's own dash, showing its part of the fractions shown, so its trim runs across all
         /// its subpaths as the other renderers' does.
-        private func shape(_ shape: Layer.Shape, identity: Identity, size: Animated<Size>, timing: Timing) -> String {
-            if let rect = rounded(shape, identity: identity, size: size, timing: timing) { return rect }
-            let paths = paths(shape.outline, size: size, timing: timing)
+        private func shape(
+            _ outline: Animated<Outline>, _ coat: Drawn.Coat, identity: Identity, size: Animated<Size>, timing: Timing
+        ) -> String {
+            if let picture = whole(outline, coat, size: size) {
+                return self.picture(picture, coat, size: size, timing: timing)
+            }
+            // Filling a shape, a picture is cut to it as geometry, which browsers draw sharper and faster than a pattern.
+            if case .picture(let picture) = coat.paint, coat.stroke == nil {
+                let id = Format.id("blink-picture", identity)
+                let inside = shape(
+                    outline, Drawn.Coat(.color(.constant(.white))), identity: identity, size: size, timing: timing)
+                return element("clipPath", [.plain("id=\"\(id)\"")], holding: inside)
+                    + element(
+                        "g", [.plain("clip-path=\"url(#\(id))\"")],
+                        holding: self.picture(picture, coat, size: size, timing: timing))
+            }
+            if let rect = rounded(outline, coat, identity: identity, size: size, timing: timing) { return rect }
+            let paths = paths(outline, size: size, timing: timing)
             let d = attribute("d", collapsed(paths.map(Format.path)))
-            let (gradient, look) = painted(shape, identity: identity, size: size, timing: timing)
-            guard let trim = shape.stroke?.trim else { return gradient + element("path", [d] + look) }
+            let (definition, look) = painted(coat, identity: identity, size: size, timing: timing)
+            guard let trim = coat.stroke?.trim else { return definition + element("path", [d] + look) }
             if case .constant(let from) = trim.from, case .constant(let to) = trim.to, from <= 0, to >= 1 {
-                return gradient + element("path", look + [d])
+                return definition + element("path", look + [d])
             }
             func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
             // Each subpath an element, trimmed by where it is in the whole outline as that is at the moment.
@@ -515,12 +596,12 @@ extension SVGRenderer {
             func lengths(at moment: Moment) -> [Double] {
                 still
                     ?? Layer.Path(
-                        shape.outline.value(at: moment, inputs).path(in: size.value(at: moment, inputs))
+                        outline.value(at: moment, inputs).path(in: size.value(at: moment, inputs))
                     ).subpaths.map(\.length)
             }
             let pieces = paths.map(\.subpaths)
             let count = pieces.values.map(\.count).max() ?? 0
-            return gradient
+            return definition
                 + (0..<count).map { index in
                     // The part of this subpath the trim shows, as fractions of it.
                     func part(at moment: Moment) -> (from: Double, to: Double) {

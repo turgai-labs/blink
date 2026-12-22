@@ -28,6 +28,12 @@ public import JavaScriptKit
         -> CanvasGradient
     @JSSetter(jsName: "fillStyle") func setFillGradient(_ value: CanvasGradient) throws(JSException)
     @JSSetter(jsName: "strokeStyle") func setStrokeGradient(_ value: CanvasGradient) throws(JSException)
+    @JSFunction(jsName: "createPattern") func createImagePattern(_ image: CanvasImage, _ repetition: String)
+        throws(JSException) -> CanvasPattern
+    @JSFunction(jsName: "createPattern") func createFramePattern(_ frame: VideoFrame, _ repetition: String)
+        throws(JSException) -> CanvasPattern
+    @JSSetter(jsName: "fillStyle") func setFillPattern(_ value: CanvasPattern) throws(JSException)
+    @JSSetter(jsName: "strokeStyle") func setStrokePattern(_ value: CanvasPattern) throws(JSException)
     @JSFunction(jsName: "drawImage") func drawImage(
         _ image: CanvasImage, _ x: Double, _ y: Double, _ width: Double, _ height: Double
     ) throws(JSException)
@@ -77,6 +83,21 @@ public import JavaScriptKit
 /// Colours along a line, to fill with.
 @JSClass struct CanvasGradient {
     @JSFunction func addColorStop(_ offset: Double, _ color: String) throws(JSException)
+}
+
+/// A picture to fill or stroke with.
+@JSClass struct CanvasPattern {
+    @JSFunction func setTransform(_ transform: PatternTransform) throws(JSException)
+}
+
+/// Where a pattern is drawn: a matrix, as the canvas's own `setTransform` takes one.
+@JS struct PatternTransform {
+    var a: Double
+    var b: Double
+    var c: Double
+    var d: Double
+    var e: Double
+    var f: Double
 }
 
 /// A `<canvas>` element: the page's, or one made to draw a layer on before it's shown.

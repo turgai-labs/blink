@@ -46,16 +46,8 @@ public struct Path: Shape {
         path.given = size
         return path
     }
-    /// Its outline instead of its inside, 2 wide unless said, as icon sets draw theirs.
-    public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 2, cap: Line.Cap = .round)
-        -> Stroked
-    { stroked(.color(color.animated), width: width, cap: cap) }
-    public func stroke(_ color: Color, width: Animated<Distance> = 2, cap: Line.Cap = .round) -> Stroked {
-        stroke(Animated.constant(color), width: width, cap: cap)
-    }
-    public func stroke(_ gradient: LinearGradient, width: Animated<Distance> = 2, cap: Line.Cap = .round) -> Stroked {
-        stroked(.gradient(gradient), width: width, cap: cap)
-    }
+    /// 2 wide unless said, as icon sets draw theirs.
+    public var _strokeWidth: Animated<Distance> { 2 }
 }
 
 /// SVG path data read into segments: every command, absolute and relative, with arcs as cubic curves.

@@ -136,7 +136,7 @@
             of picture: Picture, from videoFrames: VideoFrames, isolation: isolated (any Actor)? = #isolation
         ) async throws -> [Identity: CGImage] {
             var frames: [Identity: CGImage] = [:]
-            for case .video(let video) in picture.everyItem {
+            for video in picture.videos {
                 frames[video.identity] = try await videoFrames.frame(of: video.asset, at: video.moment)
             }
             return frames

@@ -137,10 +137,8 @@ public final class CanvasRenderer {
             case .text(let text): try draw(text, on: context)
             case .line(let line): try draw(line, on: context)
             case .path(let painted): try draw(painted, on: context)
-            case .image(let image): try draw(image, on: context)
             case .masked(let masked): try draw(masked, on: context, depth: depth)
             case .filtered(let filtered): try draw(filtered, on: context, depth: depth)
-            case .video(let video): try draw(video, on: context)
             }
         }
     }
@@ -265,6 +263,7 @@ public final class CanvasRenderer {
     }
 
     private func draw(_ box: Picture.Box, on context: CanvasContext) throws(JSException) {
+        if let whole = box.whole { return try draw(whole, opacity: box.opacity, on: context) }
         try around(box.center, turned: box.rotation, opacity: box.opacity, on: context)
         let (width, height) = (box.size.width.points, box.size.height.points)
         try context.beginPath()
@@ -272,7 +271,7 @@ public final class CanvasRenderer {
         // The box is traced turned already; its gradient's ends are points of the scene.
         try context.setTransform(1, 0, 0, 1, 0, 0)
         guard let stroke = box.stroke else { return try fill(box.paint, on: context) }
-        try setStroke(box.paint, width: stroke.width, cap: stroke.cap, on: context)
+        guard try setStroke(box.paint, width: stroke.width, cap: stroke.cap, on: context) else { return }
         try context.setLineDash([])
         try context.stroke()
     }
@@ -282,17 +281,23 @@ public final class CanvasRenderer {
         switch paint {
         case .color(let color): try context.setFillStyle(Self.css(color))
         case .gradient(let gradient): try context.setFillGradient(made(gradient, on: context))
+        case .picture(let image):
+            guard let pattern = try made(image, on: context) else { return }
+            try context.setFillPattern(pattern)
         }
         try context.fill()
     }
 
-    /// How what's stroked next is painted, in the scene's own space, joined round.
+    /// How what's stroked next is painted, in the scene's own space, joined round; false while its picture isn't there.
     private func setStroke(_ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap, on context: CanvasContext)
-        throws(JSException)
+        throws(JSException) -> Bool
     {
         switch paint {
         case .color(let color): try context.setStrokeStyle(Self.css(color))
         case .gradient(let gradient): try context.setStrokeGradient(made(gradient, on: context))
+        case .picture(let image):
+            guard let pattern = try made(image, on: context) else { return false }
+            try context.setStrokePattern(pattern)
         }
         try context.setLineWidth(width.points)
         try context.setLineJoin("round")
@@ -303,6 +308,30 @@ public final class CanvasRenderer {
             case .square: "square"
             }
         try context.setLineCap(name)
+        return true
+    }
+
+    /// A picture as a paint, where it's drawn in the scene; none while there's none to draw.
+    private func made(_ image: Picture.Image, on context: CanvasContext) throws(JSException) -> CanvasPattern? {
+        let (pattern, pixels): (CanvasPattern, (width: Int, height: Int))
+        switch image.content {
+        case .image(let asset):
+            guard let picture = images[asset.name] else { return nil }
+            (pattern, pixels) = (try context.createImagePattern(picture, "no-repeat"), asset.pixels)
+        case .video(let asset, let moment):
+            guard let frame = try frame(of: asset, at: moment) else { return nil }
+            (pattern, pixels) = (try context.createFramePattern(frame, "no-repeat"), asset.pixels)
+        }
+        let (x, y) = (
+            image.size.width.points / Double(pixels.width), image.size.height.points / Double(pixels.height)
+        )
+        let (left, top) = (image.size.width.points / 2, image.size.height.points / 2)
+        let (cosine, sine) = (image.rotation.cosine, image.rotation.sine)
+        try pattern.setTransform(
+            PatternTransform(
+                a: cosine * x, b: sine * x, c: -sine * y, d: cosine * y,
+                e: image.center.x - cosine * left + sine * top, f: image.center.y - sine * left - cosine * top))
+        return pattern
     }
 
     private func made(_ gradient: Picture.Gradient, on context: CanvasContext) throws(JSException) -> CanvasGradient {
@@ -341,23 +370,28 @@ public final class CanvasRenderer {
         try context.fillText(text.string, -width / 2, -height / 2 + baseline)
     }
 
-    private func draw(_ image: Picture.Image, on context: CanvasContext) throws(JSException) {
-        try around(image.center, turned: image.rotation, opacity: image.opacity, on: context)
+    /// A picture as it is, turned around its middle.
+    private func draw(_ image: Picture.Image, opacity: Opacity, on context: CanvasContext) throws(JSException) {
+        try around(image.center, turned: image.rotation, opacity: opacity, on: context)
         let (width, height) = (image.size.width.points, image.size.height.points)
-        guard let picture = images[image.asset.name] else { return }
-        try context.drawImage(picture, -width / 2, -height / 2, width, height)
+        switch image.content {
+        case .image(let asset):
+            guard let picture = images[asset.name] else { return }
+            try context.drawImage(picture, -width / 2, -height / 2, width, height)
+        case .video(let asset, let moment):
+            guard let frame = try frame(of: asset, at: moment) else { return }
+            try context.drawFrame(frame, -width / 2, -height / 2, width, height)
+        }
     }
 
-    /// A video's frame for its moment of the clip; while that one decodes, the nearest there is.
-    private func draw(_ video: Picture.Video, on context: CanvasContext) throws(JSException) {
-        guard let shown = try videos[video.asset.name]?.frame(at: video.moment) else {
+    /// A video's frame for a moment of its clip; while that one decodes, the nearest there is.
+    private func frame(of asset: VideoAsset, at moment: Moment) throws(JSException) -> VideoFrame? {
+        guard let shown = try videos[asset.name]?.frame(at: moment) else {
             drewEveryFrame = false
-            return
+            return nil
         }
         if !shown.isExact { drewEveryFrame = false }
-        try around(video.center, turned: video.rotation, opacity: video.opacity, on: context)
-        let (width, height) = (video.size.width.points, video.size.height.points)
-        try context.drawFrame(shown.frame, -width / 2, -height / 2, width, height)
+        return shown.frame
     }
 
     /// A line: its path stroked as far as it's drawn on, with the canvas's own dash, and its arrowheads.
@@ -397,7 +431,7 @@ public final class CanvasRenderer {
         _ path: Layer.Path, from: Double, to: Double, _ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap,
         on context: CanvasContext
     ) throws(JSException) {
-        try setStroke(paint, width: width, cap: cap, on: context)
+        guard try setStroke(paint, width: width, cap: cap, on: context) else { return }
         let total = path.length
         var before = 0.0
         for subpath in path.subpaths {

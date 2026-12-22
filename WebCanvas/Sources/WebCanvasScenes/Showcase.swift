@@ -45,12 +45,11 @@ public struct Showcase {
                         .at(Point(x: 260, y: 180))
                 }
                 Cell(title: "Images") {
-                    Image(horizon).size(Size(width: 300, height: 300), contentMode: .fill)
-                        .mask {
-                            RoundedRectangle(
-                                cornerRadius: Track<Distance>(24).hold(for: .seconds(1)).slowInOut(
-                                    to: 150, over: .milliseconds(1500)))
-                        }
+                    RoundedRectangle(
+                        cornerRadius: Track<Distance>(24).hold(for: .seconds(1)).slowInOut(
+                            to: 150, over: .milliseconds(1500))
+                    )
+                    .size(Size(width: 300, height: 300)).fill(horizon)
                 }
                 Cell(title: "Masks") {
                     Stack(.layered) {

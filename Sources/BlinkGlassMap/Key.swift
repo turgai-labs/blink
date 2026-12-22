@@ -34,8 +34,6 @@ extension GlassMap {
             case text(String, Font, Double, Color, Spot, Size, Angle, Opacity)
             case line([Spot], Double, Double, Distance, Color, Opacity)
             case path([Spot], Picture.Paint, Picture.Stroke?, Opacity)
-            case image(ImageAsset, Spot, Size, Angle, Opacity)
-            case video(Spot, Size, Angle, Opacity)
             case masked([Part], mask: [Part])
             case filtered(Picture.Filter, [Part])
 
@@ -54,12 +52,15 @@ extension GlassMap {
                 }
                 // Where a gradient's ends are in the area too, to a hundredth of a point.
                 func inArea(_ paint: Picture.Paint) -> Picture.Paint {
-                    guard case .gradient(let gradient) = paint else { return paint }
-                    return .gradient(
-                        gradient.map {
-                            let spot = Spot($0, from: origin)
-                            return Point(x: Double(spot.x) / 100, y: Double(spot.y) / 100)
-                        })
+                    func inArea(_ point: Point) -> Point {
+                        let spot = Spot(point, from: origin)
+                        return Point(x: Double(spot.x) / 100, y: Double(spot.y) / 100)
+                    }
+                    switch paint {
+                    case .color: return paint
+                    case .gradient(let gradient): return .gradient(gradient.map(inArea))
+                    case .picture(let image): return .picture(image.placed(at: inArea(image.center)))
+                    }
                 }
                 switch item {
                 case .box(let box):
@@ -77,11 +78,6 @@ extension GlassMap {
                         line.opacity)
                 case .path(let painted):
                     self = .path(spots(painted.path), inArea(painted.paint), painted.stroke, painted.opacity)
-                case .image(let image):
-                    self = .image(
-                        image.asset, Spot(image.center, from: origin), image.size, image.rotation, image.opacity)
-                case .video(let video):
-                    self = .video(Spot(video.center, from: origin), video.size, video.rotation, video.opacity)
                 case .masked(let masked):
                     self = .masked(
                         masked.items.map { Part($0, from: origin) }, mask: masked.mask.map { Part($0, from: origin) })

@@ -202,8 +202,6 @@ public struct Layer {
         case text(Text)
         case line(Line)
         case shape(Shape)
-        case image(Image)
-        case video(Video)
         case group([Layer])
         /// Layers showing only through others: where the mask's layers are opaque, and as opaque as they are.
         case masked([Layer], mask: [Layer])
@@ -215,43 +213,24 @@ public struct Layer {
         switch content {
         case .group(let layers): layers
         case .masked(let layers, let mask): layers + mask
-        case .text, .line, .shape, .image, .video: []
+        case .text, .line, .shape: []
         }
     }
 
-    /// An outline in the frame, whatever size that is then, painted inside or along its edge.
+    /// An outline in the frame, whatever size that is then, and what it's painted with, the first at the back.
     public struct Shape {
         public let outline: Animated<Outline>
-        public let paint: Blink.Paint
-        /// How its edge is drawn; none when it's its inside that's painted.
-        public let stroke: Drawn.Stroke?
+        public let coats: [Drawn.Coat]
 
         public typealias Outline = Blink.Outline
 
-        init(_ drawn: Drawn) { self.init(outline: drawn.outline, paint: drawn.paint, stroke: drawn.stroke) }
-        init(outline: Animated<Outline>, paint: Blink.Paint, stroke: Drawn.Stroke?) {
-            (self.outline, self.paint, self.stroke) = (outline, paint, stroke)
+        init(_ drawn: Drawn) { self.init(outline: drawn.outline, coats: drawn.coats) }
+        init(outline: Animated<Outline>, coats: [Drawn.Coat]) { (self.outline, self.coats) = (outline, coats) }
+
+        /// How one of its coats is known apart: the first as the shape is.
+        package static func identity(_ identity: Identity, coat index: Int) -> Identity {
+            index == 0 ? identity : identity.appending(.placed(kind: "coat", place: index))
         }
-    }
-
-    /// A picture in the frame: where it's drawn, fitted into the frame or filling it, in the middle.
-    public struct Image {
-        public let asset: ImageAsset
-        /// Where its picture's top left is in the frame, and how big it's drawn.
-        public let origin: Point
-        public let size: Size
-
-        init(_ image: Blink.Image) { (asset, origin, size) = (image.asset, image.drawn.origin, image.drawn.size) }
-    }
-
-    /// A video in the frame: where its picture is drawn, and how it plays.
-    public struct Video {
-        public let video: Blink.Video
-        /// Where its picture's top left is in the frame, and how big it's drawn.
-        public let origin: Point
-        public let size: Size
-
-        init(_ video: Blink.Video) { (self.video, origin, size) = (video, video.drawn.origin, video.drawn.size) }
     }
 
     /// Text in its frame, which is as big as its lines: each line where layout put it.
@@ -433,8 +412,6 @@ public struct Picture {
         case text(Text)
         case line(Line)
         case path(PaintedPath)
-        case image(Image)
-        case video(Video)
         /// Items showing only through others.
         case masked(Masked)
         /// Items drawn as one picture, with a filter on it.
@@ -446,11 +423,26 @@ public struct Picture {
             case .text(let text): text.identity
             case .line(let line): line.identity
             case .path(let path): path.identity
-            case .image(let image): image.identity
-            case .video(let video): video.identity
             case .masked(let masked): masked.identity
             case .filtered(let filtered): filtered.identity
             }
+        }
+
+        /// What it's painted with; none for what isn't one shape.
+        public var paint: Paint? {
+            switch self {
+            case .box(let box): box.paint
+            case .path(let path): path.paint
+            case .text, .line, .masked, .filtered: nil
+            }
+        }
+
+        /// The video it's painted with; none for anything else.
+        public var video: Video? {
+            guard case .picture(let image) = paint, case .video(let asset, let moment) = image.content else {
+                return nil
+            }
+            return Video(identity: identity, asset: asset, moment: moment)
         }
 
         /// The items it holds, as a layer's `sublayers`: a masked item's and its mask's, and a filtered item's. The
@@ -459,7 +451,7 @@ public struct Picture {
             switch self {
             case .masked(let masked): masked.items + masked.mask
             case .filtered(let filtered): filtered.items
-            case .box, .text, .line, .path, .image, .video: []
+            case .box, .text, .line, .path: []
             }
         }
     }
@@ -475,12 +467,23 @@ public struct Picture {
         /// How its edge is drawn, all of it; none when it's filled.
         public let stroke: Stroke?
         public let opacity: Opacity
+
+        /// The picture it's all of, with nothing of it cut off: an output can draw it as it is.
+        public var whole: Image? {
+            guard case .picture(let image) = paint, stroke == nil, radius == .zero else { return nil }
+            let (x, y) = (abs(image.center.x - center.x), abs(image.center.y - center.y))
+            let (width, height) = (
+                size.width.points - image.size.width.points, size.height.points - image.size.height.points
+            )
+            return x < 0.000_1 && y < 0.000_1 && width > -0.000_1 && height > -0.000_1 ? image : nil
+        }
     }
 
     /// What's painted at a moment, a shape's inside or its edge.
     public enum Paint: Hashable {
         case color(Color)
         case gradient(Gradient)
+        case picture(Image)
     }
 
     /// An edge at a moment, joined round: how wide it's drawn, its ends, and the part of it that shows, from one
@@ -536,16 +539,15 @@ public struct Picture {
         public let filter: Filter
     }
 
-    /// A video's picture at a moment, where it's drawn in the scene, and which moment of the clip shows.
+    /// A video that shows in a picture: which moment of its clip, for the item it's in.
     public struct Video {
         public let identity: Identity
         public let asset: VideoAsset
         public let moment: Moment
-        public let center: Point
-        public let size: Size
-        public let rotation: Angle
-        public let opacity: Opacity
     }
+
+    /// The videos that show in it, in masks and filtered items too.
+    public var videos: [Video] { everyItem.compactMap { $0.video } }
 
     /// Every item it shows, each followed by the items it holds.
     /// What's drawn before an item, as a renderer draws one after another, those behind first: every item before it,
@@ -572,7 +574,7 @@ public struct Picture {
                         Filtered(
                             identity: filtered.identity, items: Self.items(filtered.items, before: identity),
                             filter: filtered.filter)))
-            case .box, .text, .line, .path, .image, .video: break
+            case .box, .text, .line, .path: break
             }
             return kept
         }
@@ -622,8 +624,6 @@ public struct Picture {
                     height: Distance(clamping: box.size.height.points + edge))
                 include(center: box.center, size: size, rotation: box.rotation)
             case .text(let text): include(center: text.center, size: text.size, rotation: text.rotation)
-            case .image(let image): include(center: image.center, size: image.size, rotation: image.rotation)
-            case .video(let video): include(center: video.center, size: video.size, rotation: video.rotation)
             case .path(let painted):
                 include(painted.path, width: painted.stroke?.width.points ?? 0)
             case .line(let line):
@@ -654,14 +654,25 @@ public struct Picture {
         public let mask: [Item]
     }
 
-    /// A picture, where it's drawn in the scene: its middle, how big, how far it's turned around its middle.
-    public struct Image {
-        public let identity: Identity
-        public let asset: ImageAsset
+    /// A picture where it's drawn in the scene, and how far it's turned around its middle.
+    public struct Image: Hashable {
+        /// An image's, or a video's at a moment of its clip.
+        public enum Content: Hashable {
+            case image(ImageAsset)
+            case video(VideoAsset, at: Moment)
+        }
+
+        public let content: Content
         public let center: Point
         public let size: Size
         public let rotation: Angle
-        public let opacity: Opacity
+
+        /// The same picture somewhere else, a video's at its clip's start: the shape of what it's in doesn't change as it
+        /// plays.
+        package func placed(at center: Point) -> Image {
+            let still: Content = if case .video(let asset, _) = content { .video(asset, at: .start) } else { content }
+            return Image(content: still, center: center, size: size, rotation: rotation)
+        }
     }
 
     /// A path painted, where it is in the scene.
@@ -819,59 +830,52 @@ public struct Picture {
                 ]
             case .shape(let shape):
                 let geometry = value(shape.outline).geometry(in: size)
-                let paint: Paint =
-                    switch shape.paint {
-                    case .color(let color): .color(value(color))
-                    case .gradient(let gradient): .gradient(placed(gradient))
+                return shape.coats.enumerated().map { index, coat in
+                    let identity = Layer.Shape.identity(layer.identity, coat: index)
+                    func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
+                    let stroke = coat.stroke.map { stroke in
+                        let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
+                        return Stroke(
+                            width: value(stroke.width).scaled(scale), cap: stroke.cap, from: min(a, b), to: max(a, b))
                     }
-                func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-                let stroke = shape.stroke.map { stroke in
-                    let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
-                    return Stroke(
-                        width: value(stroke.width).scaled(scale), cap: stroke.cap, from: min(a, b), to: max(a, b))
-                }
-                // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
-                if case .rect(let origin, let size, let radius) = geometry,
-                    stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
-                {
-                    let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
-                    return [
-                        .box(
+                    let paint: Paint =
+                        switch coat.paint {
+                        case .color(let color): .color(value(color))
+                        case .gradient(let gradient): .gradient(placed(gradient))
+                        case .picture(let picture):
+                            .picture(
+                                {
+                                    let drawn = coat.covered(by: picture, in: size, at: moment, inputs)
+                                    return Image(
+                                        content: {
+                                            switch picture.source {
+                                            case .image(let asset): .image(asset)
+                                            case .video(let asset): .video(asset, at: asset.showing(at: moment))
+                                            }
+                                        }(),
+                                        center: inner.point(
+                                            Point(
+                                                x: drawn.origin.x + drawn.size.width.points / 2,
+                                                y: drawn.origin.y + drawn.size.height.points / 2)),
+                                        size: drawn.size.scaled(scale), rotation: rotation)
+                                }())
+                        }
+                    // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
+                    if case .rect(let origin, let size, let radius) = geometry,
+                        stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
+                    {
+                        let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
+                        return .box(
                             Box(
-                                identity: layer.identity, center: inner.point(middle), size: size.scaled(scale),
+                                identity: identity, center: inner.point(middle), size: size.scaled(scale),
                                 rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
                                 opacity: opacity))
-                    ]
-                }
-                return [
-                    .path(
+                    }
+                    return .path(
                         PaintedPath(
-                            identity: layer.identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
+                            identity: identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
                             paint: paint, stroke: stroke, opacity: opacity))
-                ]
-            case .image(let image):
-                return [
-                    .image(
-                        Image(
-                            identity: layer.identity, asset: image.asset,
-                            center: inner.point(
-                                Point(
-                                    x: image.origin.x + image.size.width.points / 2,
-                                    y: image.origin.y + image.size.height.points / 2)),
-                            size: image.size.scaled(scale), rotation: rotation, opacity: opacity))
-                ]
-            case .video(let video):
-                return [
-                    .video(
-                        Video(
-                            identity: layer.identity, asset: video.video.asset,
-                            moment: video.video.showing(at: moment),
-                            center: inner.point(
-                                Point(
-                                    x: video.origin.x + video.size.width.points / 2,
-                                    y: video.origin.y + video.size.height.points / 2)),
-                            size: video.size.scaled(scale), rotation: rotation, opacity: opacity))
-                ]
+                }
             case .group(let layers):
                 return items(layers, at: moment, scene: scene, inputs, in: inner)
             case .masked(let layers, let mask):
@@ -898,12 +902,20 @@ extension Composition {
 
     /// The video files the scene plays, each once.
     public var videos: Set<VideoAsset> {
-        Set(everyLayer.compactMap { if case .video(let video) = $0.content { video.video.asset } else { nil } })
+        Set(pictures.compactMap { if case .video(let asset) = $0 { asset } else { nil } })
     }
 
     /// The picture files the scene draws, each once.
     public var images: Set<ImageAsset> {
-        Set(everyLayer.compactMap { if case .image(let image) = $0.content { image.asset } else { nil } })
+        Set(pictures.compactMap { if case .image(let asset) = $0 { asset } else { nil } })
+    }
+
+    /// Every picture something's painted with.
+    private var pictures: [PicturePaint.Source] {
+        everyLayer.flatMap { layer -> [PicturePaint.Source] in
+            guard case .shape(let shape) = layer.content else { return [] }
+            return shape.coats.compactMap { if case .picture(let picture) = $0.paint { picture.source } else { nil } }
+        }
     }
 
     /// The typefaces of our own the scene's text is in, each once: what an output has to have before it draws.
@@ -918,4 +930,19 @@ extension Composition {
 extension Layer.Path {
     /// A path element's geometry as it is, in its own view box.
     public init(_ path: Blink.Path) { self.init(start: path.start, segments: path.segments) }
+}
+
+extension Drawn.Coat {
+    /// Where a picture is in the frame: over all of it that's painted, which an edge drawn half outside the frame reaches
+    /// past.
+    package func covered(by picture: PicturePaint, in frame: Size, at moment: Moment, _ inputs: Inputs)
+        -> (origin: Point, size: Size)
+    {
+        guard let edge = stroke?.width.value(at: moment, inputs).points else { return picture.place(in: frame) }
+        let drawn = picture.place(
+            in: Size(
+                width: Distance(clamping: frame.width.points + edge),
+                height: Distance(clamping: frame.height.points + edge)))
+        return (Point(x: drawn.origin.x - edge / 2, y: drawn.origin.y - edge / 2), drawn.size)
+    }
 }

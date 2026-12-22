@@ -1,18 +1,22 @@
-/// What's drawn for one element: an outline, what it's painted with, whether that's its inside or its edge, and how big
-/// it is, each of them over time. Every shape is this, painted or not.
+/// What's drawn for one element: an outline, what it's painted with, and how big it is, each of them over time. Every
+/// shape is this, painted or not.
 public struct Drawn {
     public let outline: Animated<Outline>
-    public let paint: Paint
-    /// How its edge is drawn; none when it's its inside that's painted.
-    public let stroke: Stroke?
+    /// What it's painted with, the first at the back: a shape filled, then stroked, has two.
+    public let coats: [Coat]
     public let size: ShapeSize
 
-    init(outline: Animated<Outline>, paint: Paint, stroke: Stroke? = nil, size: ShapeSize) {
-        (self.outline, self.paint, self.stroke, self.size) = (outline, paint, stroke, size)
-    }
-
     /// The same at another size.
-    func sized(_ size: ShapeSize) -> Drawn { Drawn(outline: outline, paint: paint, stroke: stroke, size: size) }
+    func sized(_ size: ShapeSize) -> Drawn { Drawn(outline: outline, coats: coats, size: size) }
+
+    /// One coat of paint, inside the outline or along its edge.
+    public struct Coat {
+        public let paint: Paint
+        /// How the edge is drawn; none when it's the inside that's painted.
+        public let stroke: Stroke?
+
+        package init(_ paint: Paint, stroke: Stroke? = nil) { (self.paint, self.stroke) = (paint, stroke) }
+    }
 
     /// An outline's edge, joined round: how wide it's drawn, its ends, and the fractions of it that show.
     public struct Stroke {
@@ -56,15 +60,47 @@ public enum ShapeSize {
     }
 }
 
-/// An element that's one outline, painted: a shape, or what `fill` and `stroke` make of one.
+/// An element that's one outline, painted: a shape, what `fill` and `stroke` make of one, an `Image` or a `Video`.
 public protocol Drawable: Element {
     /// The element as data, which layout reads. Written by Blink, not by shapes you make.
     var _drawn: Drawn { get }
+    /// What's under a stroke given to it: all it's painted with, or nothing for a shape not painted yet. Written by Blink.
+    var _under: [Drawn.Coat] { get }
+    /// How wide a stroke is when it isn't said. Written by Blink.
+    var _strokeWidth: Animated<Distance> { get }
+    /// The video whose sound plays with it. Written by Blink.
+    var _sound: VideoAsset? { get }
 }
 
 extension Drawable {
     public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.shape(_drawn))] }
+    public var _nodes: [Node] { [Node(.shape(_drawn)).changed { $0.sound = _sound }] }
+    public var _under: [Drawn.Coat] { _drawn.coats }
+    public var _strokeWidth: Animated<Distance> { 1 }
+    public var _sound: VideoAsset? { nil }
+
+    /// Its outline drawn, as wide as given, joined round: over what it's painted with, or alone on a shape that isn't
+    /// painted.
+    public func stroke(
+        _ color: some AnimatedConvertible<Color>, width: Animated<Distance>? = nil, cap: Line.Cap = .round
+    ) -> Stroked { stroked(.color(color.animated), width: width, cap: cap) }
+    public func stroke(_ color: Color, width: Animated<Distance>? = nil, cap: Line.Cap = .round) -> Stroked {
+        stroked(.color(.constant(color)), width: width, cap: cap)
+    }
+    /// Its outline drawn in a gradient, whose ends are points of its frame.
+    public func stroke(_ gradient: LinearGradient, width: Animated<Distance>? = nil, cap: Line.Cap = .round) -> Stroked
+    { stroked(.gradient(gradient), width: width, cap: cap) }
+    /// Its outline drawn in a picture, which covers all that's drawn, or is fitted into it.
+    public func stroke(
+        _ picture: some PictureAsset, contentMode: ContentMode = .fill, width: Animated<Distance>? = nil,
+        cap: Line.Cap = .round
+    ) -> Stroked { stroked(.picture(picture, contentMode), width: width, cap: cap) }
+
+    private func stroked(_ paint: Paint, width: Animated<Distance>?, cap: Line.Cap) -> Stroked {
+        let edge = Drawn.Coat(paint, stroke: .init(width: width ?? _strokeWidth, cap: cap))
+        return Stroked(
+            _drawn: Drawn(outline: _drawn.outline, coats: _under + [edge], size: _drawn.size), _sound: _sound)
+    }
 }
 
 /// Geometry, as SwiftUI's `Shape` is: an outline that fills the frame it's given, with no paint of its own. Drawn
@@ -84,29 +120,20 @@ public protocol Shape: Drawable {
 extension Shape {
     public var _outline: Animated<Outline> { .constant(.path { self.path(in: $0) }) }
     public var _size: ShapeSize { .filling }
-    public var _drawn: Drawn { Drawn(outline: _outline, paint: .color(.constant(.white)), size: _size) }
+    public var _drawn: Drawn { Drawn(outline: _outline, coats: [.init(.color(.constant(.white)))], size: _size) }
+    public var _under: [Drawn.Coat] { [] }
 
     /// The shape filled with a colour.
     public func fill(_ color: some AnimatedConvertible<Color>) -> Painted { painted(.color(color.animated)) }
     public func fill(_ color: Color) -> Painted { fill(Animated.constant(color)) }
     /// The shape filled with a gradient, whose ends are points of its frame.
     public func fill(_ gradient: LinearGradient) -> Painted { painted(.gradient(gradient)) }
+    /// The shape filled with a picture, which covers its frame, or is fitted into it.
+    public func fill(_ picture: some PictureAsset, contentMode: ContentMode = .fill) -> Painted {
+        painted(.picture(picture, contentMode))
+    }
     private func painted(_ paint: Paint) -> Painted {
-        Painted(_drawn: Drawn(outline: _outline, paint: paint, size: _size))
-    }
-    /// The shape's outline drawn, as wide as given, joined round.
-    public func stroke(_ color: some AnimatedConvertible<Color>, width: Animated<Distance> = 1, cap: Line.Cap = .round)
-        -> Stroked
-    { stroked(.color(color.animated), width: width, cap: cap) }
-    public func stroke(_ color: Color, width: Animated<Distance> = 1, cap: Line.Cap = .round) -> Stroked {
-        stroke(Animated.constant(color), width: width, cap: cap)
-    }
-    /// The shape's outline drawn in a gradient, whose ends are points of its frame.
-    public func stroke(_ gradient: LinearGradient, width: Animated<Distance> = 1, cap: Line.Cap = .round) -> Stroked {
-        stroked(.gradient(gradient), width: width, cap: cap)
-    }
-    func stroked(_ paint: Paint, width: Animated<Distance>, cap: Line.Cap) -> Stroked {
-        Stroked(_drawn: Drawn(outline: _outline, paint: paint, stroke: .init(width: width, cap: cap), size: _size))
+        Painted(_drawn: Drawn(outline: _outline, coats: [.init(paint)], size: _size))
     }
 
     /// The shape at a size of its own, whatever room it's given.
@@ -143,24 +170,26 @@ public struct Painted: Drawable {
 /// A shape's outline drawn: what `stroke` makes of one. It can be drawn on.
 public struct Stroked: Drawable {
     public let _drawn: Drawn
+    public let _sound: VideoAsset?
 
     /// Drawn at a size of its own, whatever room it's given.
     public func size(_ size: some AnimatedConvertible<Extent>) -> Stroked {
-        Stroked(_drawn: _drawn.sized(.extent(size.animated)))
+        Stroked(_drawn: _drawn.sized(.extent(size.animated)), _sound: _sound)
     }
     public func size(_ size: some AnimatedConvertible<Size>) -> Stroked {
         self.size(size.animated.mapLinearly { Extent($0) })
     }
     public func size(_ size: Size) -> Stroked { self.size(Extent(size)) }
 
-    /// Shows only part of its outline, from 0 at its start to 1 at its end, across all its subpaths, as SwiftUI's
+    /// Shows only part of its last stroke, from 0 at its start to 1 at its end, across all its subpaths, as SwiftUI's
     /// `trim` and After Effects' Trim Paths do: tracks from 0 to 1 draw it on.
     public func trim(from start: Animated<Double> = 0, to end: Animated<Double> = 1) -> Stroked {
-        Stroked(
-            _drawn: Drawn(
-                outline: _drawn.outline, paint: _drawn.paint,
-                stroke: _drawn.stroke.map { .init(width: $0.width, cap: $0.cap, trim: (start, end)) },
-                size: _drawn.size))
+        let last = _drawn.coats.count - 1
+        let coats = _drawn.coats.enumerated().map { index, coat in
+            guard index == last, let stroke = coat.stroke else { return coat }
+            return .init(coat.paint, stroke: .init(width: stroke.width, cap: stroke.cap, trim: (start, end)))
+        }
+        return Stroked(_drawn: Drawn(outline: _drawn.outline, coats: coats, size: _drawn.size), _sound: _sound)
     }
     public func trim(from start: Track<Double>, to end: Track<Double>) -> Stroked {
         trim(from: .track(start), to: .track(end))

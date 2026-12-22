@@ -60,31 +60,33 @@ extension ContentMode {
     }
 }
 
-/// A picture, drawn as SwiftUI's `Image` draws one: at a point per pixel, or fitted into a size of its own, in the
-/// middle.
-public struct Image: Element {
+/// A picture: a rectangle painted with one, at a point per pixel, or filling the frame it's in, or in a size of its own,
+/// fitted into it unless it's to fill it.
+public struct Image: Drawable {
     public let asset: ImageAsset
-    /// The size it takes in layout.
-    public private(set) var size: Size
-    public private(set) var contentMode: ContentMode = .fit
+    let size: Size?
+    let contentMode: ContentMode
 
-    public init(_ asset: ImageAsset) {
-        self.asset = asset
-        size = Size(
-            width: Distance(clamping: Double(asset.pixels.width)),
-            height: Distance(clamping: Double(asset.pixels.height)))
+    public init(_ asset: ImageAsset) { self.init(asset, size: nil, .fit) }
+    private init(_ asset: ImageAsset, size: Size?, _ contentMode: ContentMode) {
+        (self.asset, self.size, self.contentMode) = (asset, size, contentMode)
     }
 
-    public var body: Elements { Elements(_nodes) }
-    public var _nodes: [Node] { [Node(.image(self))] }
+    public var _drawn: Drawn { .picture(asset, pixels: asset.pixels, size: size, contentMode) }
 
-    /// Drawn in a size of its own, its picture fitted into it or filling it.
-    public func size(_ size: Size, contentMode: ContentMode = .fit) -> Image {
-        var image = self
-        (image.size, image.contentMode) = (size, contentMode)
-        return image
+    /// Drawn in a size of its own, its picture fitted into it or filling it, cut at its edges.
+    public func size(_ size: Size, contentMode: ContentMode = .fit) -> Image { Image(asset, size: size, contentMode) }
+}
+
+extension Drawn {
+    /// A rectangle painted with a picture, a point per pixel unless it has a size of its own.
+    static func picture(
+        _ asset: some PictureAsset, pixels: (width: Int, height: Int), size: Size?, _ contentMode: ContentMode
+    ) -> Drawn {
+        let natural = Size(
+            width: Distance(clamping: Double(pixels.width)), height: Distance(clamping: Double(pixels.height)))
+        return Drawn(
+            outline: Rectangle()._outline, coats: [.init(.picture(asset, contentMode))],
+            size: size.map { .extent(.constant(Extent($0))) } ?? .ideal(natural))
     }
-
-    /// Where its picture is drawn in its frame: the size it takes, fitted or filled, in the middle.
-    public var drawn: (origin: Point, size: Size) { contentMode.place(asset.pixels, in: size) }
 }

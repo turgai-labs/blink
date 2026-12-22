@@ -87,9 +87,23 @@ extension Layer {
                 case .path(let path): return .path(Path(path))
                 }
             }
-            if let color = shape.paint.color, !opaque(color) { return nil }
-            guard let stroke = shape.stroke else { return filled() }
-            return .stroke(Path(geometry.path(in: frame)), width: stroke.width.value(at: own, inputs).points)
+            let coats = shape.coats.compactMap { coat -> Outline? in
+                if let color = coat.paint.color, !opaque(color) { return nil }
+                if let stroke = coat.stroke {
+                    return .stroke(Path(geometry.path(in: frame)), width: stroke.width.value(at: own, inputs).points)
+                }
+                // A picture fitted into its rectangle covers only where it is: what of it is see-through isn't read.
+                if case .picture(let picture) = coat.paint, picture.contentMode == .fit,
+                    case .rect(.zero, frame, .zero) = geometry
+                {
+                    let drawn = picture.place(in: frame)
+                    return .placed(
+                        .rect(drawn.size, radius: 0),
+                        Transform(a: 1, b: 0, c: 0, d: 1, x: drawn.origin.x, y: drawn.origin.y))
+                }
+                return filled()
+            }
+            return coats.isEmpty ? nil : coats.count == 1 ? coats[0] : .union(coats)
         case .line(let line):
             guard opaque(line.color) else { return nil }
             let drawing = line.drawing(at: own, scene: scene, inputs)
@@ -97,13 +111,6 @@ extension Layer {
                 Outline.path(Path(start: head[0], segments: head.dropFirst().map { .line(to: $0) } + [.close]))
             }
             return .union([.stroke(drawing.path, width: line.width.value(at: own, inputs).points)] + heads)
-        case .image(let image):
-            // Its frame: what of it is see-through isn't read.
-            return .placed(
-                .rect(image.size, radius: 0), Transform(a: 1, b: 0, c: 0, d: 1, x: image.origin.x, y: image.origin.y))
-        case .video(let video):
-            return .placed(
-                .rect(video.size, radius: 0), Transform(a: 1, b: 0, c: 0, d: 1, x: video.origin.x, y: video.origin.y))
         case .group(let layers):
             let held = layers.compactMap { $0.placedOutline(holder: own, scene: scene, inputs, glyphs: glyphs) }
             return held.isEmpty ? nil : .union(held)

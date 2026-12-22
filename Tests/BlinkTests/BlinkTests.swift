@@ -356,7 +356,7 @@ struct ImageTests {
             element.at(Point(x: 500, y: 250))
         }
         return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
-            if case .image(let image) = $0 { image } else { nil }
+            if case .picture(let image) = $0.paint { image } else { nil }
         }.first
     }
 
@@ -432,6 +432,65 @@ struct ImageTests {
                 == Size(width: 200, height: 100))
         #expect(image(Image(asset).size(Size(width: 100, height: 100)))?.center == Point(x: 500, y: 250))
     }
+
+    static func items(_ element: some Element, at moment: Moment = .start) -> [Picture.Item] {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
+            element.at(Point(x: 500, y: 250))
+        }
+        return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
+    }
+
+    /// As a path does: a picture in a frame fills it, fitted inside.
+    @Test func anImageFillsItsFrame() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+        #expect(image(Image(asset).frame(width: 100, height: 100))?.size == Size(width: 100, height: 50))
+    }
+
+    /// Any shape is painted with a picture, which covers it unless it's to fit; round, it's cut, and whole, it isn't.
+    @Test func anyShapeIsPaintedWithAPicture() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+        let side = Size(width: 100, height: 100)
+        #expect(image(Circle().fill(asset).size(side))?.size == Size(width: 200, height: 100))
+        #expect(image(Circle().fill(asset, contentMode: .fit).size(side))?.size == Size(width: 100, height: 50))
+        func isWhole(_ element: some Element) -> Bool? {
+            Self.items(element).compactMap { if case .box(let box) = $0 { box.whole != nil } else { nil } }.first
+        }
+        #expect(isWhole(Image(asset)) == true && isWhole(Image(asset).size(side)) == true)
+        #expect(isWhole(Image(asset).size(side, contentMode: .fill)) == false)
+        #expect(isWhole(Circle().fill(asset).size(side)) == false)
+        // An edge reaches half its width past the frame, and the picture covers all of it.
+        #expect(image(Circle().stroke(asset, width: 20).size(side))?.size == Size(width: 240, height: 120))
+    }
+
+    /// A stroke goes over what a shape's painted with, and trims alone; on a shape not painted yet, it's all there is.
+    @Test func aStrokeGoesOverAFill() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+        let bordered = Self.items(Image(asset).stroke(.white, width: 4).trim(to: 0.5))
+        #expect(bordered.count == 2 && Set(bordered.map(\.identity)).count == 2)
+        guard case .box(let photo) = bordered.first, case .path(let edge) = bordered.last else {
+            Issue.record("not a photo and part of its edge")
+            return
+        }
+        #expect(photo.whole != nil && edge.paint == .color(.white) && edge.stroke?.to == 0.5)
+        #expect(Self.items(Rectangle().size(Size(width: 10, height: 10)).stroke(.white)).count == 1)
+        #expect(Self.items(Circle().size(Size(width: 10, height: 10)).fill(.black).stroke(.white)).count == 2)
+    }
+
+    /// In SVG a picture that's whole is drawn as it is, one filling a shape is cut to it, and an edge's is a pattern.
+    @Test func svgPaintsWithAPicture() {
+        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+        func svg(_ element: some Element) -> String {
+            SVGRenderer.drawing(
+                of: Composition(
+                    Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { element },
+                    measure: CompositionTests.measure))
+        }
+        let side = Size(width: 100, height: 100)
+        let whole = svg(Image(asset))
+        #expect(!whole.contains("<pattern") && !whole.contains("<clipPath"))
+        #expect(svg(Circle().fill(asset).size(side)).contains("clip-path=\"url(#blink-picture"))
+        #expect(svg(Circle().stroke(asset, width: 8).size(side)).contains("stroke=\"url(#blink-picture"))
+    }
 }
 
 struct VideoTests {
@@ -439,6 +498,17 @@ struct VideoTests {
         let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Examples/Assets/Clips/demo.mp4")
         return VideoAsset(name: "demo", bytes: [UInt8](try Data(contentsOf: file)))
+    }
+
+    /// A video keeps its sound whatever's drawn over it; as a paint it's only a picture.
+    @Test func aBorderedVideoStillSounds() throws {
+        let clip = try #require(try Self.clip())
+        func sounds(_ element: some Element) -> Int {
+            let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { element }
+            return Composition(scene, measure: CompositionTests.measure).sounds.count
+        }
+        #expect(sounds(Video(clip).stroke(.white, width: 4).trim(to: 0.5)) == 1)
+        #expect(sounds(Circle().fill(clip)) == 0)
     }
 
     @Test func aClipKnowsItsSizeLengthAndSoundFromItsHeader() throws {
@@ -468,7 +538,8 @@ struct VideoTests {
     static func showing(at moment: Moment, @ElementBuilder _ elements: () -> Elements) throws -> Moment {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(12), elements)
         let items = Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
-        return try #require(items.compactMap { if case .video(let video) = $0 { video.moment } else { nil } }.first)
+        let video = items.compactMap { $0.video }.first
+        return try #require(video?.moment)
     }
 
     @Test func aClipCanPlayFasterAndRoundAndRound() throws {
@@ -599,9 +670,7 @@ struct TimingTests {
         let clip = try #require(try VideoTests.clip())
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) { Video(clip).playbackRate(0.5) }
         let composition = Composition(scene, measure: CompositionTests.measure)
-        let video = composition.picture(at: .seconds(2)).items.compactMap { item -> Picture.Video? in
-            if case .video(let video) = item { video } else { nil }
-        }.first
+        let video = composition.picture(at: .seconds(2)).videos.first
         #expect(video?.moment.seconds == 1)
         let stretches = try #require(composition.sounds.first).stretches(in: scene)
         #expect(stretches.count == 1 && abs((stretches.first?.rate ?? 0) - 0.5) < 0.000_1)

@@ -42,8 +42,6 @@ public struct Node: Element {
         case line(Line)
         /// A shape, painted, and how big it is: what a `Shape` is drawn as.
         case shape(Drawn)
-        case image(Image)
-        case video(Video)
         /// A sound: nothing to draw, and no room taken.
         case audio(Audio)
         /// Elements seen through a camera on a point.
@@ -80,6 +78,8 @@ public struct Node: Element {
     public internal(set) var windows: [Run.Window] = []
     /// How loud the sound in it is, each over its own time; as loud as all together. None when it's as recorded.
     public internal(set) var volumes: [Animated<Volume>] = []
+    /// The video whose sound plays while it's drawn; none for what has none.
+    public internal(set) var sound: VideoAsset?
     /// Whether the sound in it isn't played.
     public internal(set) var isMuted = false
     /// What's done to its picture once it's drawn, in order; none when nothing is.
@@ -117,8 +117,6 @@ public struct Node: Element {
         switch content {
         case .line: "line"
         case .shape: "shape"
-        case .image: "image"
-        case .video: "video"
         case .audio: "audio"
         case .camera: "camera"
         case .text: "text"

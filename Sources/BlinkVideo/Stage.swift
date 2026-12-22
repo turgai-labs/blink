@@ -42,7 +42,7 @@
         /// The scene's background.
         private let ground: CGColor
         /// Each picture file decoded once.
-        private var decoded: [ImageAsset: CGImage] = [:]
+        private var pictures: [ImageAsset: CGImage] = [:]
 
         /// The layers an item is drawn with.
         private enum Drawn {
@@ -51,8 +51,6 @@
             case text(CAShapeLayer, shown: Picture.Text)
             case line(DrawnLine)
             case shape(DrawnShape)
-            /// A layer showing a picture: an image's, or a video's frame.
-            case contents(CALayer)
             /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
             case masked(holder: CALayer, mask: CALayer)
             /// A layer holding what a filtered item holds, with the filter on it.
@@ -63,11 +61,10 @@
             /// Its layers in the stage's own tree: hidden together when it isn't in a picture.
             var layers: [CALayer] {
                 switch self {
-                case .box(let box): [box.shape, box.gradient]
+                case .box(let box): box.layers
                 case .text(let layer, _): [layer]
                 case .line(let line): [line.stroke, line.arrowheads]
-                case .shape(let shape): [shape.shape, shape.gradient]
-                case .contents(let layer): [layer]
+                case .shape(let shape): shape.layers
                 case .masked(let holder, _): [holder]
                 case .filtered(let holder): [holder]
                 case .glass(let layer): [layer]
@@ -79,6 +76,10 @@
             let shape: CAShapeLayer
             /// A gradient, as big as the shape it's shown through.
             let gradient: CAGradientLayer
+            /// A picture, an image's or a video's frame, as big as it's drawn.
+            let picture: CALayer
+
+            var layers: [CALayer] { [shape, gradient, picture] }
         }
         private struct DrawnLine {
             let stroke: CAShapeLayer
@@ -263,8 +264,6 @@
                 case .text(let text): show(text, depth: depth, in: parent)
                 case .line(let line): show(line, depth: depth, in: parent)
                 case .path(let painted): show(painted, depth: depth, in: parent)
-                case .image(let image): show(image, depth: depth, in: parent)
-                case .video(let video): show(video, depth: depth, in: parent)
                 case .masked(let masked): show(masked, depth: depth, in: parent)
                 case .filtered(let filtered): show(filtered, depth: depth, in: parent)
                 }
@@ -359,28 +358,32 @@
                 layers = made(in: parent)
                 drawn[box.identity] = .box(layers)
             }
+            let whole = box.whole != nil
             let path = CGPath(
                 roundedRect: CGRect(
                     x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
                     width: box.size.width.points, height: box.size.height.points),
                 cornerWidth: box.radius.points, cornerHeight: box.radius.points,
                 transform: [Self.turning(around: box.center, by: box.rotation)])
-            paint(layers, path, with: box.paint, stroke: box.stroke, opacity: box.opacity, depth: depth)
+            paint(
+                layers, path, with: box.paint, frame: frames[box.identity], stroke: box.stroke, isWhole: whole,
+                opacity: box.opacity, depth: depth)
         }
 
         private func made(in parent: CALayer) -> DrawnShape {
-            let layers = DrawnShape(shape: CAShapeLayer(), gradient: CAGradientLayer())
-            parent.addSublayer(layers.shape)
-            parent.addSublayer(layers.gradient)
+            let layers = DrawnShape(shape: CAShapeLayer(), gradient: CAGradientLayer(), picture: CALayer())
+            layers.picture.contentsGravity = .resize
+            for layer in layers.layers { parent.addSublayer(layer) }
             return layers
         }
 
-        /// A path painted inside or along its edge: a colour is the shape layer's own, and a gradient shows through it.
+        /// A path painted inside or along its edge: a colour is the shape layer's own, and a gradient or a picture shows
+        /// through it, a picture that's whole as it is.
         private func paint(
-            _ layers: DrawnShape, _ path: CGPath, with paint: Picture.Paint, stroke: Picture.Stroke?, opacity: Opacity,
-            depth: Int
+            _ layers: DrawnShape, _ path: CGPath, with paint: Picture.Paint, frame: CGImage?, stroke: Picture.Stroke?,
+            isWhole: Bool = false, opacity: Opacity, depth: Int
         ) {
-            for layer in [layers.shape, layers.gradient] {
+            for layer in layers.layers {
                 layer.opacity = Float(opacity.value)
                 layer.zPosition = CGFloat(depth * 2 + 1)
                 layer.isHidden = true
@@ -391,6 +394,9 @@
                 layers.shape.isHidden = false
                 draw(path, stroke: stroke, in: Self.cgColor(color), on: layers.shape)
             case .gradient(let gradient): show(gradient, through: path, stroke: stroke, on: layers.gradient)
+            case .picture(let image):
+                let picture: CGImage? = if case .image(let asset) = image.content { decoded(asset) } else { frame }
+                show(image, picture, through: isWhole ? nil : path, stroke: stroke, on: layers.picture)
             }
         }
 
@@ -492,26 +498,39 @@
                 drawn[shape.identity] = .shape(layers)
             }
             paint(
-                layers, Self.cgPath(shape.path), with: shape.paint, stroke: shape.stroke, opacity: shape.opacity,
-                depth: depth)
+                layers, Self.cgPath(shape.path), with: shape.paint, frame: frames[shape.identity], stroke: shape.stroke,
+                opacity: shape.opacity, depth: depth)
         }
 
-        private func show(_ image: Picture.Image, depth: Int, in parent: CALayer) {
-            let layer = contentsLayer(for: image.identity, in: parent)
-            let picture =
-                decoded[image.asset]
-                ?? {
-                    let made = Pictures.decoded(image.asset)
-                    decoded[image.asset] = made
-                    return made
-                }()
+        /// A picture turned around its middle, shown through a path or its edge, both where they are in the scene; all of
+        /// it through none.
+        private func show(
+            _ image: Picture.Image, _ picture: CGImage?, through path: CGPath?, stroke: Picture.Stroke?,
+            on layer: CALayer
+        ) {
+            layer.isHidden = false
             layer.contents = picture
-            layer.bounds = CGRect(x: 0, y: 0, width: image.size.width.points, height: image.size.height.points)
+            let (width, height) = (image.size.width.points, image.size.height.points)
+            layer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
             layer.position = CGPoint(x: image.center.x, y: image.center.y)
             layer.setAffineTransform(CGAffineTransform(rotationAngle: image.rotation.radians))
-            layer.opacity = Float(image.opacity.value)
-            layer.zPosition = CGFloat(depth * 2 + 1)
-            layer.isHidden = false
+            guard let path else {
+                layer.mask = nil
+                return
+            }
+            // The path in the picture's own space: moved back to its middle, turned back, and from its top left.
+            var toLayer = CGAffineTransform(translationX: width / 2, y: height / 2)
+                .rotated(by: -image.rotation.radians).translatedBy(x: -image.center.x, y: -image.center.y)
+            let shape = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            draw(path.copy(using: &toLayer) ?? path, stroke: stroke, in: CGColor(gray: 0, alpha: 1), on: shape)
+            layer.mask = shape
+        }
+
+        private func decoded(_ asset: ImageAsset) -> CGImage? {
+            if let picture = pictures[asset] { return picture }
+            let picture = Pictures.decoded(asset)
+            pictures[asset] = picture
+            return picture
         }
 
         /// A line of text as the outlines of its glyphs, where Core Text sets them: the glyphs, kerning and ligatures
@@ -540,28 +559,6 @@
                 }
             }
             return path
-        }
-
-        /// The layer showing an image's or a video's picture, made the first time.
-        private func contentsLayer(for identity: Identity, in parent: CALayer) -> CALayer {
-            if case .contents(let layer) = drawn[identity] { return layer }
-            let layer = CALayer()
-            layer.contentsGravity = .resize
-            parent.addSublayer(layer)
-            drawn[identity] = .contents(layer)
-            return layer
-        }
-
-        /// A video's frame, turned around its middle.
-        private func show(_ video: Picture.Video, depth: Int, in parent: CALayer) {
-            let layer = contentsLayer(for: video.identity, in: parent)
-            layer.contents = frames[video.identity]
-            layer.bounds = CGRect(x: 0, y: 0, width: video.size.width.points, height: video.size.height.points)
-            layer.position = CGPoint(x: video.center.x, y: video.center.y)
-            layer.setAffineTransform(CGAffineTransform(rotationAngle: video.rotation.radians))
-            layer.opacity = Float(video.opacity.value)
-            layer.zPosition = CGFloat(depth * 2 + 1)
-            layer.isHidden = false
         }
 
         /// A path as Core Graphics draws it.

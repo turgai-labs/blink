@@ -40,7 +40,7 @@
         {
             let decoder = VideoFrames()
             var frames: [Identity: CGImage] = [:]
-            for case .video(let video) in composition.picture(at: frame, inputs).everyItem {
+            for video in composition.picture(at: frame, inputs).videos {
                 frames[video.identity] = try await decoder.frame(of: video.asset, at: video.moment)
             }
             return SceneView(composition, at: frame, inputs: inputs, frames: frames)
@@ -106,13 +106,10 @@
         ) {
             for item in items {
                 switch item {
-                case .box(let box): draw(box, in: context)
+                case .box(let box): draw(box, picture: shown(by: item, frames: frames), in: context)
                 case .text(let text): draw(text, in: context)
                 case .line(let line): draw(line, in: context)
-                case .path(let painted): draw(painted, in: context)
-                case .image(let image): draw(image, in: context)
-                case .video(let video):
-                    frames(video).map { draw(video, frame: $0, in: context) }
+                case .path(let painted): draw(painted, picture: shown(by: item, frames: frames), in: context)
                 case .masked(let masked):
                     var through = context
                     through.clipToLayer { mask in draw(masked.mask, in: mask, frames: frames, glass: glass) }
@@ -137,19 +134,14 @@
             }
         }
 
-        /// A video's frame, turned around its middle.
-        private static func draw(_ video: BlinkLayout.Picture.Video, frame: CGImage, in context: GraphicsContext) {
-            var drawing = context
-            drawing.opacity = video.opacity.value
-            drawing.concatenate(turning(around: video.center, by: video.rotation))
-            drawing.draw(
-                SwiftUI.Image(decorative: frame, scale: 1),
-                in: CGRect(
-                    x: video.center.x - video.size.width.points / 2, y: video.center.y - video.size.height.points / 2,
-                    width: video.size.width.points, height: video.size.height.points))
+        /// The picture an item is painted with: an image's, or the frame its video shows; none while there's none.
+        private static func shown(by item: Item, frames: (BlinkLayout.Picture.Video) -> CGImage?) -> CGImage? {
+            if let video = item.video { return frames(video) }
+            guard case .picture(let image) = item.paint, case .image(let asset) = image.content else { return nil }
+            return decoded(asset)
         }
 
-        private static func draw(_ box: BlinkLayout.Picture.Box, in context: GraphicsContext) {
+        private static func draw(_ box: BlinkLayout.Picture.Box, picture: CGImage?, in context: GraphicsContext) {
             let rect = CGRect(
                 x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
                 width: box.size.width.points, height: box.size.height.points)
@@ -157,25 +149,36 @@
                 .applying(turning(around: box.center, by: box.rotation))
             var shape = context
             shape.opacity = box.opacity.value
-            paint(path, with: box.paint, stroke: box.stroke, in: shape)
+            if let whole = box.whole { return draw(whole, picture, in: shape) }
+            paint(path, with: box.paint, picture: picture, stroke: box.stroke, in: shape)
         }
 
         /// A path painted inside, or along its edge, trimmed as SwiftUI trims.
         private static func paint(
-            _ path: SwiftUI.Path, with paint: BlinkLayout.Picture.Paint, stroke: BlinkLayout.Picture.Stroke?,
-            in context: GraphicsContext
+            _ path: SwiftUI.Path, with paint: BlinkLayout.Picture.Paint, picture: CGImage?,
+            stroke: BlinkLayout.Picture.Stroke?, in context: GraphicsContext
         ) {
-            let shading: GraphicsContext.Shading =
-                switch paint {
-                case .color(let color): .color(swiftUI(color))
-                case .gradient(let gradient): shading(gradient)
-                }
+            let shading: GraphicsContext.Shading
+            switch paint {
+            case .color(let color): shading = .color(swiftUI(color))
+            case .gradient(let gradient): shading = Self.shading(gradient)
+            case .picture(let image):
+                // Shown through what's painted: the inside, or the edge as an outline of its own.
+                guard stroke?.shows ?? true else { return }
+                var through = context
+                through.clip(to: stroke.map { trimmed(path, $0).strokedPath(style($0)) } ?? path)
+                return draw(image, picture, in: through)
+            }
             guard let stroke else { return context.fill(path, with: shading) }
             guard stroke.shows else { return }
-            context.stroke(
-                stroke.from == 0 && stroke.to == 1 ? path : path.trimmedPath(from: stroke.from, to: stroke.to),
-                with: shading,
-                style: StrokeStyle(lineWidth: stroke.width.points, lineCap: lineCap(stroke.cap), lineJoin: .round))
+            context.stroke(trimmed(path, stroke), with: shading, style: style(stroke))
+        }
+
+        private static func trimmed(_ path: SwiftUI.Path, _ stroke: BlinkLayout.Picture.Stroke) -> SwiftUI.Path {
+            stroke.from == 0 && stroke.to == 1 ? path : path.trimmedPath(from: stroke.from, to: stroke.to)
+        }
+        private static func style(_ stroke: BlinkLayout.Picture.Stroke) -> StrokeStyle {
+            StrokeStyle(lineWidth: stroke.width.points, lineCap: lineCap(stroke.cap), lineJoin: .round)
         }
 
         private static func shading(_ gradient: BlinkLayout.Picture.Gradient) -> GraphicsContext.Shading {
@@ -220,17 +223,20 @@
         }
 
         /// A shape that's no rounded rectangle.
-        private static func draw(_ shape: BlinkLayout.Picture.PaintedPath, in context: GraphicsContext) {
+        private static func draw(
+            _ shape: BlinkLayout.Picture.PaintedPath, picture: CGImage?, in context: GraphicsContext
+        ) {
             var drawing = context
             drawing.opacity = shape.opacity.value
-            paint(swiftUIPath(shape.path), with: shape.paint, stroke: shape.stroke, in: drawing)
+            paint(swiftUIPath(shape.path), with: shape.paint, picture: picture, stroke: shape.stroke, in: drawing)
         }
 
         /// A picture, turned around its middle.
-        private static func draw(_ image: BlinkLayout.Picture.Image, in context: GraphicsContext) {
-            guard let picture = decoded(image.asset) else { return }
+        private static func draw(
+            _ image: BlinkLayout.Picture.Image, _ picture: CGImage?, in context: GraphicsContext
+        ) {
+            guard let picture else { return }
             var drawing = context
-            drawing.opacity = image.opacity.value
             drawing.concatenate(turning(around: image.center, by: image.rotation))
             drawing.draw(
                 SwiftUI.Image(decorative: picture, scale: 1),
