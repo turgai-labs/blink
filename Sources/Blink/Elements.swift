@@ -68,7 +68,7 @@ public struct Node: Element {
         case frame(width: Distance?, height: Distance?, alignment: Anchor, [Node])
     }
 
-    public let content: Content
+    public private(set) var content: Content
     /// A name for the element, where structure can't tell it apart or something has to point at it: the exception.
     public internal(set) var name: String?
     public internal(set) var placement: Animated<Placement> = .constant(.inLayout)
@@ -146,6 +146,9 @@ public struct Node: Element {
         if case .part(let type, _) = content { return .part(type, place: place) }
         return .placed(kind: kind, place: place)
     }
+
+    /// The node, everything it was given kept, holding something else.
+    func replacing(_ content: Content) -> Node { changed { $0.content = content } }
 
     func changed(_ change: (inout Node) -> Void) -> Node {
         var node = self
@@ -365,6 +368,16 @@ public struct Box: Element {
         case fill(Animated<Color>)
         case gradient(LinearGradient)
         case stroke(Animated<Color>, width: Animated<Distance>)
+
+        /// The same paint for any outline; none for a gradient, which only a box is filled with.
+        public var path: Path.Paint? {
+            switch self {
+            case .fill(let color): .fill(color)
+            case .gradient: nil
+            case .stroke(let color, let width):
+                .stroke(Path.Stroke(color: color, width: width, cap: .round, trim: (0, 1)))
+            }
+        }
     }
 
     /// A box filling the frame it's given: as a background, the frame of what it's behind.

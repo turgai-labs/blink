@@ -115,6 +115,85 @@ struct MatchedGeometryTests {
         #expect(halfway(.size)?.size == Size(width: 120, height: 60))
     }
 
+    /// Corners go with the frame, from the other's radius to its own: no jump as one takes the other's place.
+    @Test func cornersAreMatched() {
+        let scene = Self.scene {
+            Box(size: Size(width: 40, height: 20)).radius(10).fill(.white)
+                .at(Placement.scene(x: 100, y: 100)).matchedGeometryEffect(id: "card", in: Self.hero)
+        } then: {
+            Box(size: Size(width: 200, height: 100)).radius(30).fill(.white)
+                .at(Placement.scene(x: 500, y: 300)).matchedGeometryEffect(id: "card", in: Self.hero)
+        }
+        #expect([0.5, 1, 1.5, 2].map { Self.boxes(scene, at: $0).map(\.radius) } == [[10], [10], [20], [30]])
+    }
+
+    /// A circle becomes a card in another place: as wide and tall as the frame on the way, not scaled to fit it.
+    @Test func aCircleBecomesACard() {
+        let scene = Self.scene {
+            Circle().fill(.white).frame(width: 40, height: 40).at(Placement.scene(x: 100, y: 100))
+                .matchedGeometryEffect(id: "card", in: Self.hero)
+        } then: {
+            RoundedRectangle(cornerRadius: 10).fill(.white).frame(width: 200, height: 100)
+                .at(Placement.scene(x: 500, y: 300)).matchedGeometryEffect(id: "card", in: Self.hero)
+        }
+        let frames = [0.5, 1, 2].compactMap { Self.boxes(scene, at: $0).first }
+        #expect(frames.map(\.center) == [Point(x: 100, y: 100), Point(x: 100, y: 100), Point(x: 500, y: 300)])
+        #expect(
+            frames.map(\.size) == [
+                Size(width: 40, height: 40), Size(width: 40, height: 40), Size(width: 200, height: 100),
+            ])
+        #expect(frames.map(\.radius) == [20, 20, 10])
+        #expect(Self.boxes(scene, at: 1.5).first?.center == Point(x: 300, y: 200))
+    }
+
+    /// A path too: a star starts as the star it was, in the other's frame, and is a circle at the end.
+    @Test func aStarBecomesACircle() {
+        let scene = Self.scene {
+            ShapeTests.star.fill(.white).size(Size(width: 50, height: 50)).at(Placement.scene(x: 100, y: 100))
+                .matchedGeometryEffect(id: "icon", in: Self.hero)
+        } then: {
+            Circle().fill(.white).frame(width: 100, height: 100).at(Placement.scene(x: 500, y: 300))
+                .matchedGeometryEffect(id: "icon", in: Self.hero)
+        }
+        let paths = [0.5, 1, 1.5, 2].map { ShapeTests.drawn(scene, at: .seconds($0)) }.map {
+            if case .path(let painted) = $0 { painted.path } else { nil as Layer.Path? }
+        }
+        #expect(paths[0] != nil && paths[0] == paths[1])
+        #expect(paths[2] != nil && paths[2] != paths[1])
+        #expect(paths[3] == nil && Self.boxes(scene, at: 2).first?.radius == 50)
+    }
+
+    /// Corners look the same in the scene, however each is scaled: 10 in one twice as big is 20 there.
+    @Test func cornersAreMatchedAsTheScenesOwn() {
+        let scene = Self.scene {
+            Box(size: Size(width: 40, height: 40)).radius(10).fill(.white)
+                .matchedGeometryEffect(id: "card", in: Self.hero).scale(2).at(Placement.scene(x: 100, y: 100))
+        } then: {
+            Box(size: Size(width: 200, height: 100)).radius(30).fill(.white)
+                .matchedGeometryEffect(id: "card", in: Self.hero).scale(0.5).at(Placement.scene(x: 500, y: 300))
+        }
+        let (before, after) = (Self.boxes(scene, at: 0.5).first, Self.boxes(scene, at: 1).first)
+        #expect(before?.radius == 20)
+        #expect(after?.radius == 20)
+        #expect(before?.size == after?.size)
+    }
+
+    /// Its colour only when asked for.
+    @Test func coloursAreMatchedWhenAskedFor() {
+        func starting(_ properties: MatchedGeometryProperties) -> Picture.Paint? {
+            let scene = Self.scene {
+                Box(size: Size(width: 40, height: 20)).fill(.black).at(Placement.scene(x: 100, y: 100))
+                    .matchedGeometryEffect(id: "card", in: Self.hero)
+            } then: {
+                Self.large.at(Placement.scene(x: 500, y: 300))
+                    .matchedGeometryEffect(id: "card", in: Self.hero, properties: properties)
+            }
+            return Self.boxes(scene, at: 1).first?.paint
+        }
+        #expect(starting(.geometry) == .fill(.white))
+        #expect(starting([.geometry, .color]) == .fill(.black))
+    }
+
     /// Another id, or the same in another namespace, is another thing.
     @Test func onlyTheSameIdInTheSameNamespaceMatches() {
         for (id, space) in [("other", Self.hero), ("card", Namespace("elsewhere"))] {

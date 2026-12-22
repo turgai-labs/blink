@@ -96,7 +96,7 @@ extension Composition {
         let wrapped = node.padding != .zero || node.background != nil || node.mask != nil
         // The layer whose space what the node holds is in.
         let inside = wrapped ? identity.appending(.content) : identity
-        let (content, settled): (Layer.Content, Animated<Size>) =
+        let (own, settled): (Layer.Content, Animated<Size>) =
             switch node.content {
             case .box(let box): (.box(Layer.Box(box)), box.size.mapLinearly { $0.size(filling: inner) })
             case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
@@ -158,19 +158,20 @@ extension Composition {
                     .constant(start)
                 )
             }
-        if case .text(let text) = content { tree.add(text, of: inside) }
+        if case .text(let text) = own { tree.add(text, of: inside) }
         // Matched with another, it's in the other's frame as it comes in or goes out, and in its own between: where
         // it is, how big what fills its frame is, and how scaled what's as big as itself is.
         let move = tree.moves[identity]
         let placement = move?.placement(node.placement, at: node.anchor) ?? node.placement
         let fills =
-            switch content {
+            switch own {
             case .box, .shape: true
             default: false
             }
         let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
         let natural = fills ? move?.size(settled, inside: node.padding) ?? settled : settled
-        tree.note(node, identity, timing: timing)
+        let content = move?.content(own, in: settled.value(at: .start, .none)) ?? own
+        tree.note(node, identity, own, timing: timing)
         let anchoring: LayerTree.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
@@ -207,7 +208,6 @@ extension Composition {
                 switch background {
                 case .box(let box): (.box(Layer.Box(box)), filling(box.size, frame))
                 case .shape(let outline, let paint):
-
                     (.shape(Layer.Shape(outline: outline, paint: paint)), frame)
                 }
             tree.add(

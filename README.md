@@ -98,7 +98,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   blend into each other in exact numbers; any other two by their points, corners kept.
 - **Matched geometry.** Elements given the same `.matchedGeometryEffect(id:in:)` take each other's frames as one run
   gives way to another: the one coming in starts in the frame of the one before and ends in its own, wherever layout put
-  them. A box fills the frame; text, as big as what it says, is scaled to fit it.
+  them. A box or any shape fills the frame, its outline becoming the other's: a circle becomes a card. Text, as big as
+  what it says, is scaled to fit it. `properties: [.geometry, .color]` matches colours too.
 - **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with the same transitions,
   `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before, which goes out as the
   transition says.

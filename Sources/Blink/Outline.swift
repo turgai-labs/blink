@@ -34,6 +34,27 @@ public struct Outline: Interpolatable {
 
     public func path(in frame: Size) -> Path { geometry(frame).path(in: frame) }
 
+    /// The outline drawn so many times bigger, corners and all: in any frame, what it is in one that much smaller, scaled.
+    public func scaled(by factor: Double) -> Outline {
+        guard factor > 0, factor != 1 else { return self }
+        func scaled(_ size: Size, _ factor: Double) -> Size {
+            Size(
+                width: Distance(clamping: size.width.points * factor),
+                height: Distance(clamping: size.height.points * factor))
+        }
+        func scaled(_ point: Point) -> Point { Point(x: point.x * factor, y: point.y * factor) }
+        return Outline { frame in
+            switch geometry(scaled(frame, 1 / factor)) {
+            case .rect(let origin, let size, let radius):
+                .rounded(
+                    origin: scaled(origin), size: scaled(size, factor),
+                    cornerRadius: Distance(clamping: radius.points * factor))
+            case .path(let path):
+                .path(Path(start: scaled(path.start), segments: path.segments.map { $0.map(scaled) }, in: frame))
+            }
+        }
+    }
+
     /// Two outlines blended are, in every frame, what each is there blended.
     public static func interpolate(_ from: Outline, _ to: Outline, _ progress: Double) -> Outline {
         Outline { frame in

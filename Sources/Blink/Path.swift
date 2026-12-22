@@ -19,6 +19,21 @@ public struct Path: Element {
     public enum Paint {
         case fill(Animated<Color>)
         case stroke(Stroke)
+
+        public var color: Animated<Color> {
+            switch self {
+            case .fill(let color): color
+            case .stroke(let stroke): stroke.color
+            }
+        }
+        /// The same paint in another colour.
+        public func colored(_ color: Animated<Color>) -> Paint {
+            switch self {
+            case .fill: .fill(color)
+            case .stroke(let stroke):
+                .stroke(Stroke(color: color, width: stroke.width, cap: stroke.cap, trim: stroke.trim))
+            }
+        }
     }
 
     /// A path's outline: its colour, how wide, its ends, and the fractions of it that show.

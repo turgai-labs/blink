@@ -11,6 +11,9 @@ struct MatchedMove {
         let down: Point
         let size: Size
         let scale: Double
+        /// What it's the shape of, and its colour; none for what has none.
+        let outline: Outline?
+        let color: Color?
 
         func point(at anchor: Anchor) -> Point {
             Point(
@@ -34,6 +37,9 @@ struct MatchedMove {
                 width: Distance(clamping: other.size.width.points * other.scale / own.scale),
                 height: Distance(clamping: other.size.height.points * other.scale / own.scale))
         }
+
+        /// The other's outline as the element's own space has it: as scaled in the scene as the other's is.
+        var outline: Outline? { own.scale > 0 ? other.outline?.scaled(by: other.scale / own.scale) : other.outline }
 
         /// How much bigger the element is when it fits the other's frame, keeping its proportions.
         var fit: Scale {
@@ -71,21 +77,72 @@ struct MatchedMove {
         return course(own) { own.value(at: $0.start, .none) * $0.fit }
     }
 
-    /// A value from the other's as the element comes in, its own, then the other's as it goes out. While its own holds
-    /// still, one track, which every output can write as it is.
-    private func course<Value: Interpolatable>(_ own: Animated<Value>, _ other: (Change) -> Value) -> Animated<Value> {
-        guard case .constant(let settled) = own else {
-            let arriving = insertion.map { Animated.constant(other($0)).blending(to: own, by: $0.progress) } ?? own
-            return removal.map { arriving.blending(to: .constant(other($0)), by: $0.progress) } ?? arriving
+    /// What the element is, its outline and its colour on the way between the others' and its own.
+    func content(_ own: Layer.Content, in size: Size) -> Layer.Content {
+        let content = properties.contains(.shape) ? shaped(own, in: size) : own
+        return properties.contains(.color) ? colored(content) : content
+    }
+
+    private func shaped(_ own: Layer.Content, in size: Size) -> Layer.Content {
+        guard insertion?.outline != nil || removal?.outline != nil else { return own }
+        switch own {
+        case .shape(let shape):
+            return .shape(Layer.Shape(outline: course(shape.outline) { $0.outline }, paint: shape.paint))
+        case .box(let box):
+            if let paint = box.paint.path {
+                return .shape(Layer.Shape(outline: course(box.outline) { $0.outline }, paint: paint))
+            }
+            // Only a box is filled with a gradient, so what's matched of an outline is its corners.
+            let radius = box.radius.mapLinearly { corner(of: .rect(cornerRadius: $0), in: size) ?? $0 }
+            return .box(
+                Layer.Box(
+                    radius: course(radius) { change in change.outline.flatMap { corner(of: $0, in: change.size) } },
+                    paint: box.paint))
+        default: return own
         }
-        var track = Track(insertion.map(other) ?? settled)
-        if let insertion {
+    }
+    private func corner(of outline: Outline, in size: Size) -> Distance? {
+        if case .rect(_, _, let radius) = outline.geometry(in: size) { radius } else { nil }
+    }
+
+    private func colored(_ own: Layer.Content) -> Layer.Content {
+        guard let color = own.color.map({ course($0) { $0.other.color } }) else { return own }
+        switch own {
+        case .shape(let shape): return .shape(Layer.Shape(outline: shape.outline, paint: shape.paint.colored(color)))
+        case .box(let box):
+            switch box.paint {
+            case .fill: return .box(Layer.Box(radius: box.radius, paint: .fill(color)))
+            case .stroke(_, let width): return .box(Layer.Box(radius: box.radius, paint: .stroke(color, width: width)))
+            case .gradient: return own
+            }
+        case .text(let text):
+            return .text(
+                Layer.Text(
+                    string: text.string, font: text.font, color: color, lines: text.lines, reveal: text.reveal,
+                    path: text.path))
+        default: return own
+        }
+    }
+
+    /// A value from the other's as the element comes in, its own, then the other's as it goes out. While its own holds
+    /// still, one track, which every output can write as it is. Where the other has none, its own.
+    private func course<Value: Interpolatable>(_ own: Animated<Value>, _ other: (Change) -> Value?) -> Animated<Value> {
+        let (first, last) = (insertion.flatMap(other), removal.flatMap(other))
+        guard first != nil || last != nil else { return own }
+        guard case .constant(let settled) = own else {
+            var course = own
+            if let insertion, let first { course = .constant(first).blending(to: course, by: insertion.progress) }
+            if let removal, let last { course = course.blending(to: .constant(last), by: removal.progress) }
+            return course
+        }
+        var track = Track(first ?? settled)
+        if let insertion, first != nil {
             track = track.hold(for: Length(clamping: insertion.start.sinceStart))
                 .move(to: settled, over: insertion.length, insertion.curve)
         }
-        if let removal {
+        if let removal, let last {
             track = track.hold(for: Length(clamping: removal.start.sinceStart) - track.length)
-                .move(to: other(removal), over: removal.length, removal.curve)
+                .move(to: last, over: removal.length, removal.curve)
         }
         return .track(track)
     }
@@ -130,6 +187,30 @@ extension LayerTree {
             guard insertion != nil || removal != nil else { return }
             moves[element.identity] = MatchedMove(
                 properties: element.matched.properties, insertion: insertion, removal: removal)
+        }
+    }
+}
+
+extension Layer.Box {
+    var outline: Animated<Outline> { radius.mapLinearly { .rect(cornerRadius: $0) } }
+}
+
+extension Layer.Content {
+    /// The outline of what fills its frame; none of anything else.
+    var outline: Animated<Outline>? {
+        switch self {
+        case .box(let box): box.outline
+        case .shape(let shape): shape.outline
+        default: nil
+        }
+    }
+    /// The one colour it's painted in; none when it has none, or a gradient.
+    var color: Animated<Color>? {
+        switch self {
+        case .box(let box): box.paint.path?.color
+        case .shape(let shape): shape.paint.color
+        case .text(let text): text.color
+        default: nil
         }
     }
 }

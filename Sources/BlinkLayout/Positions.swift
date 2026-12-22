@@ -70,6 +70,8 @@ struct LayerTree {
     let moves: [Identity: MatchedMove]
     /// The elements matched with others, in the order they're laid out.
     private(set) var matches: [(identity: Identity, matched: MatchedGeometry)] = []
+    /// What each of them is, for its outline and its colour.
+    private var contents: [Identity: Layer.Content] = [:]
     /// When each run starts in the scene and is cut, and how what's in it comes and goes; only of runs whose time is
     /// the scene's, starting later.
     private(set) var runs: [Identity: (start: Moment, cut: Moment?, change: Run.Change?)] = [:]
@@ -77,8 +79,11 @@ struct LayerTree {
     init(moves: [Identity: MatchedMove] = [:]) { self.moves = moves }
 
     /// Notes what matching needs to know of an element.
-    mutating func note(_ node: Node, _ identity: Identity, timing: Timing) {
-        if let matched = node.matched { matches.append((identity, matched)) }
+    mutating func note(_ node: Node, _ identity: Identity, _ content: Layer.Content, timing: Timing) {
+        if let matched = node.matched {
+            matches.append((identity, matched))
+            contents[identity] = content
+        }
         guard case .run(let window, _) = node.content, let start = timing.shift else { return }
         let end: Length? = if case .after(let length) = window.end { length } else { nil }
         runs[identity] = (start, (node.change?.cut ?? end).map { start + $0 }, node.change)
@@ -104,7 +109,9 @@ struct LayerTree {
             ).value(at: moment, .none)
         }
         return MatchedMove.Frame(
-            origin: corner(0, 0), across: corner(1, 0), down: corner(0, 1), size: size, scale: scale)
+            origin: corner(0, 0), across: corner(1, 0), down: corner(0, 1), size: size, scale: scale,
+            outline: contents[identity]?.outline?.value(at: timings[identity]!.own(moment), .none),
+            color: contents[identity]?.color?.value(at: timings[identity]!.own(moment), .none))
     }
 
     private var parents: [Identity: Identity] = [:]
