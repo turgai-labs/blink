@@ -2,10 +2,13 @@ import Blink
 import BlinkGlassMap
 import BlinkLayout
 import Foundation
-import ImageIO
 import Testing
 
 @testable import BlinkWeb
+
+#if canImport(ImageIO)
+    import ImageIO
+#endif
 
 struct SVGGlassTests {
     /// Glass over stripes, growing, beside a box it never reaches.
@@ -94,21 +97,23 @@ struct SVGGlassTests {
         #expect(images.allSatisfy { !$0.contains("width=\"0\"") && !$0.contains("height=\"0\"") })
     }
 
-    @Test func aPNGReadsBackAsItsPixels() throws {
-        let rgb: [UInt8] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30]
-        let file = SVGRenderer.PNG.file(width: 2, height: 2, pixels: rgb)
-        let source = try #require(CGImageSourceCreateWithData(Data(file) as CFData, nil))
-        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
-        #expect(image.width == 2 && image.height == 2)
-        var pixels = [UInt8](repeating: 0, count: 16)
-        let space = try #require(image.colorSpace)
-        let context = try #require(
-            CGContext(
-                data: &pixels, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
-                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
-        context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 2))
-        #expect((0..<4).flatMap { Array(pixels[$0 * 4..<$0 * 4 + 3]) } == rgb)
-    }
+    #if canImport(ImageIO)
+        @Test func aPNGReadsBackAsItsPixels() throws {
+            let rgb: [UInt8] = [255, 0, 0, 0, 255, 0, 0, 0, 255, 10, 20, 30]
+            let file = SVGRenderer.PNG.file(width: 2, height: 2, pixels: rgb)
+            let source = try #require(CGImageSourceCreateWithData(Data(file) as CFData, nil))
+            let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            #expect(image.width == 2 && image.height == 2)
+            var pixels = [UInt8](repeating: 0, count: 16)
+            let space = try #require(image.colorSpace)
+            let context = try #require(
+                CGContext(
+                    data: &pixels, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8,
+                    space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 2, height: 2))
+            #expect((0..<4).flatMap { Array(pixels[$0 * 4..<$0 * 4 + 3]) } == rgb)
+        }
+    #endif
 
     /// Glass in a capsule is masked to a capsule in SVG, as in every output: its corners half its shorter side, though
     /// a capsule's radius is endless, which SVG can't write.
