@@ -496,10 +496,11 @@ struct ImageTests {
 }
 
 struct VideoTests {
-    static func clip() throws -> VideoAsset? {
+    static func clip() throws -> VideoAsset? { VideoAsset(name: "demo", bytes: try file()) }
+    static func file() throws -> [UInt8] {
         let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Examples/Assets/Clips/demo.mp4")
-        return VideoAsset(name: "demo", bytes: [UInt8](try Data(contentsOf: file)))
+        return [UInt8](try Data(contentsOf: file))
     }
 
     /// A video keeps its sound whatever's drawn over it; as a paint it's only a picture.

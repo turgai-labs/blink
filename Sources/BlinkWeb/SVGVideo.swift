@@ -100,7 +100,7 @@ extension SVGRenderer.Drawing {
     ) -> String {
         let (width, height) = asset.pixels
         let video =
-            "<video\(asset.alternatives.isEmpty ? " src=\"\(SVGRenderer.Format.reference(asset))\"" : "") "
+            "<video\(asset.preferred.isEmpty ? " src=\"\(SVGRenderer.Format.reference(asset))\"" : "") "
             + "muted autoplay loop playsinline style=\"\(Self.corner);width:\(width)px;height:\(height)px;"
             + "max-width:none\">\(Self.sources(of: asset))</video>"
         let place = placement(of: picture, over: area(of: coat, in: size, timing: timing).drawn)
@@ -115,11 +115,11 @@ extension SVGRenderer.Drawing {
     /// A video's files when it has more than one, for a browser to play the first it can; its own, the last, whatever the
     /// browser says of it.
     private static func sources(of asset: VideoAsset) -> String {
-        guard !asset.alternatives.isEmpty else { return "" }
-        return asset.alternatives.map { file in
+        guard !asset.preferred.isEmpty else { return "" }
+        return asset.preferred.map { file in
             let kind = SVGRenderer.Format.kind(of: file.container)
-            return "<source src=\"\(SVGRenderer.Format.reference(.url(file.url), kind: kind))\" "
-                + "type=\"\(kind); codecs=&quot;\(file.codec)&quot;\">"
+            let codec = file.codec.map { "; codecs=&quot;\($0)&quot;" } ?? ""
+            return "<source src=\"\(SVGRenderer.Format.reference(file.file, kind: kind))\" type=\"\(kind)\(codec)\">"
         }.joined() + "<source src=\"\(SVGRenderer.Format.reference(asset))\">"
     }
 

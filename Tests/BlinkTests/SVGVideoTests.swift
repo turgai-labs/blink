@@ -67,21 +67,20 @@ struct SVGVideoTests {
         return [UInt8](try Data(contentsOf: tests.appending(path: "Videos/\(name).mp4")))
     }
 
-    static func alternative(_ name: String) throws -> VideoAsset.Alternative? {
-        VideoAsset.Alternative(bytes: try file(name), url: try #require(URL(string: "\(name).mp4?a&b")))
+    static func source(_ name: String) throws -> VideoAsset.Source {
+        try VideoAsset.Source(bytes: try file(name), url: try #require(URL(string: "\(name).mp4?a&b")))
     }
 
     /// As ffmpeg says of the same files: H.264 High, level 1; HEVC Main, level 1; AV1 Main, level 2, 8 bits.
     @Test(arguments: [("h264", "avc1.64000a"), ("hevc", "hvc1.1.6.L30.90"), ("av1", "av01.0.00M.08")])
-    func anAlternativeKnowsItsCodec(name: String, codec: String) throws {
-        #expect(try Self.alternative(name)?.codec == codec)
+    func aSourceKnowsItsCodec(name: String, codec: String) throws {
+        #expect(try Self.source(name).codec == codec)
     }
 
-    /// A browser plays the first it can: the page's choices in order, then the video's own file.
-    @Test func aPageListsAVideosFiles() throws {
-        let own = try #require(VideoAsset(name: "clip", bytes: try Self.file("h264")))
-        let smaller = try ["av1", "hevc"].compactMap(Self.alternative)
-        let video = try #require(own.alternatives(smaller))
+    /// A browser plays the first it can: the page's choices in order, the last the one everything plays.
+    @Test func aPageListsAVideosSources() throws {
+        let video = try VideoAsset(
+            name: "clip", sources: [Self.source("av1"), Self.source("hevc"), .init(bytes: Self.file("h264"))])
         let page = Self.drawing { Video(video) }
         let sources = page.matches(of: /<source src="([^"]{1,40})[^>]*>/).map { String($0.output.1) }
         #expect(sources.count == 3)
@@ -90,10 +89,24 @@ struct SVGVideoTests {
         #expect(!page.contains("<video src"))
     }
 
-    @Test func anAlternativeIsTheSameVideo() throws {
-        let hevc = try #require(try Self.alternative("hevc"))
-        #expect(Self.sky.alternatives([hevc]) == nil)
-        #expect(VideoAsset.Alternative(bytes: [1, 2, 3], url: hevc.url) == nil)
+    /// One source is the video its file is.
+    @Test func aVideoOfOneSourceIsItsFile() throws {
+        let file = try Self.file("h264")
+        #expect(try VideoAsset(name: "clip", sources: [.init(bytes: file)]) == VideoAsset(name: "clip", bytes: file))
+        let linked = try VideoAsset(name: "clip", sources: [Self.source("h264")])
+        #expect(Self.drawing { Video(linked) }.contains("<video src=\"h264.mp4?a&amp;b\""))
+    }
+
+    @Test func sourcesThatArentOneVideoSayWhy() throws {
+        let (clip, small) = (try VideoAsset.Source(bytes: VideoTests.file()), try Self.source("av1"))
+        #expect(throws: VideoAsset.Failure.noSources) { try VideoAsset(name: "clip", sources: []) }
+        #expect(throws: VideoAsset.Failure.name("a clip")) { try VideoAsset(name: "a clip", sources: [small]) }
+        #expect(throws: VideoAsset.Failure.size("av1.mp4?a&b", last: "a file given as bytes")) {
+            try VideoAsset(name: "clip", sources: [small, clip])
+        }
+        #expect(throws: VideoAsset.Failure.notAVideo("a file given as bytes")) {
+            try VideoAsset.Source(bytes: [1, 2, 3])
+        }
     }
 
     /// Two drawings on a page never take each other's definitions, and the same one is always written the same.

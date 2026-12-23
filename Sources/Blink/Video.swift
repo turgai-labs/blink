@@ -14,16 +14,16 @@ public struct VideoAsset: Hashable {
     public let length: Length
     public let hasSound: Bool
     public let source: FileSource
-    /// Other files of the same video, for a page: the one it should rather load first.
-    public internal(set) var alternatives: [Alternative] = []
+    /// The files a page should rather load than `source`, the first most of all.
+    public let preferred: [Source]
 
     /// A video from its file, if the bytes are an MP4 or QuickTime file with a picture whose size and length its
     /// header gives, and the name is letters, digits, `-` and `_`.
     public init?(name: String, bytes: [UInt8]) {
         guard namesAFile(name), let header = Self.read(bytes), header.pixels.width > 0, header.pixels.height > 0
         else { return nil }
-        (self.name, container, pixels, length, hasSound, source) = (
-            name, header.container, header.pixels, header.length, header.hasSound, .file(bytes: bytes)
+        (self.name, container, pixels, length, hasSound, source, preferred) = (
+            name, header.container, header.pixels, header.length, header.hasSound, .file(bytes: bytes), []
         )
     }
 
@@ -34,13 +34,13 @@ public struct VideoAsset: Hashable {
         hasSound: Bool
     ) {
         guard namesAFile(name), pixels.width > 0, pixels.height > 0 else { return nil }
-        (self.name, self.container, self.pixels, self.length, self.hasSound, source) = (
-            name, container, pixels, length, hasSound, .url(url)
+        (self.name, self.container, self.pixels, self.length, self.hasSound, source, preferred) = (
+            name, container, pixels, length, hasSound, .url(url), []
         )
     }
 
     public static func == (a: VideoAsset, b: VideoAsset) -> Bool {
-        a.name == b.name && a.source == b.source && a.alternatives == b.alternatives
+        a.name == b.name && a.source == b.source && a.preferred == b.preferred
     }
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 

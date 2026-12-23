@@ -60,8 +60,8 @@ changes) stops the drawing with a message naming the element.
 A `Video` in such a scene, or a shape filled with one, is the page's own `<video>`, between a drawing of what's behind it
 and one of what's before it. Scrolling moves, cuts and fades it with the rest, while it plays by itself, looping and
 silent. The scene is as wide as what holds it; to cover a window instead, size it by its class:
-`.blink-scene { width: max(100vw, 160vh) }`. A video with smaller files of the same, `sky.alternatives([av1, hevc])`, lets
-each browser load the first it can play. Glass over a video, a mask on one, and a video in a scene that plays by
+`.blink-scene { width: max(100vw, 160vh) }`. A video with several files,
+`try VideoAsset(name: "sky", sources: [av1, hevc, h264])`, lets each browser load the first it can play. Glass over a video, a mask on one, and a video in a scene that plays by
 itself aren't drawn in a page.
 
 ## How it fits together
