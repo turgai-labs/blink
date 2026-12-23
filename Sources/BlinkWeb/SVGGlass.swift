@@ -21,6 +21,8 @@ extension SVGRenderer {
             var found: [(chain: [Layer], before: [[Layer]])] = []
             func walk(_ layers: [Layer], chain: [Layer], before: [[Layer]]) {
                 for (index, layer) in layers.enumerated() {
+                    // Only what glass is, or is in, needs what's before it.
+                    guard layer.hasGlass else { continue }
                     let (here, earlier) = (chain + [layer], before + [Array(layers[..<index])])
                     if layer.filters.contains(where: { if case .glass = $0 { true } else { false } }) {
                         found.append((here, earlier))
@@ -81,6 +83,13 @@ extension SVGRenderer {
                     )
                 })
         }
+    }
+}
+
+extension Layer {
+    /// Whether it's glass, or what it holds is.
+    fileprivate var hasGlass: Bool {
+        filters.contains { if case .glass = $0 { true } else { false } } || sublayers.contains { $0.hasGlass }
     }
 }
 

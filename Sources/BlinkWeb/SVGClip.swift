@@ -166,7 +166,8 @@ extension SVGRenderer.Drawing {
     private func transform(_ moves: [Move]) -> SVGRenderer.Attribute {
         let still = moves.prefix { $0.keys.values.count == 1 }
         let changing = moves.dropFirst(still.count).map { move in
-            let keys = move.keys.values.count > 1 ? move.keys : move.keys.adding(end, move.keys.values[0], .linear)
+            var keys = move.keys
+            if keys.values.count == 1 { keys.add(end, keys.values[0], .linear) }
             return
                 "<animateTransform attributeName=\"transform\" type=\"\(move.type)\" additive=\"sum\"\(timing(keys))/>"
         }

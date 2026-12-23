@@ -105,16 +105,18 @@ extension SVGRenderer {
     /// A value's course over the whole scene: moments from its start to its end, a value at each, and the curve into
     /// each value after the first.
     struct Keys<Value> {
-        let moments: [Moment]
-        let values: [Value]
-        let curves: [Bezier]
+        private(set) var moments: [Moment]
+        private(set) var values: [Value]
+        private(set) var curves: [Bezier]
 
         static func constant(_ value: Value) -> Keys { Keys(moments: [.start], values: [value], curves: []) }
         func map<Other>(_ transform: (Value) -> Other) -> Keys<Other> {
             Keys<Other>(moments: moments, values: values.map(transform), curves: curves)
         }
-        func adding(_ moment: Moment, _ value: Value, _ curve: Bezier) -> Keys {
-            Keys(moments: moments + [moment], values: values + [value], curves: curves + [curve])
+        mutating func add(_ moment: Moment, _ value: Value, _ curve: Bezier) {
+            moments.append(moment)
+            values.append(value)
+            curves.append(curve)
         }
     }
 
@@ -642,14 +644,14 @@ extension SVGRenderer {
                 let ends = Outline.alike(outlines.values[index], outlines.values[index + 1], in: still)
                 return (from: Layer.Path(ends.from), to: Layer.Path(ends.to))
             }
-            return moves.indices.reduce(Keys.constant(moves[0].from)) { course, index in
-                let (from, to) = (outlines.moments[index], outlines.moments[index + 1])
-                let last = course.values[course.values.count - 1]
-                let turned =
-                    Format.path(last) == Format.path(moves[index].from)
-                    ? course : course.adding(from, moves[index].from, .linear)
-                return turned.adding(to, moves[index].to, outlines.curves[index])
+            var course = Keys.constant(moves[0].from)
+            for (index, move) in moves.enumerated() {
+                if Format.path(course.values[course.values.count - 1]) != Format.path(move.from) {
+                    course.add(outlines.moments[index], move.from, .linear)
+                }
+                course.add(outlines.moments[index + 1], move.to, outlines.curves[index])
             }
+            return course
         }
 
         /// A shape in its frame: filled, or stroked. A trimmed stroke is drawn a subpath at a time, each on a path a
@@ -916,27 +918,23 @@ extension SVGRenderer {
                 guard let start = timing.shift else {
                     return sampled(from: .start, to: end) { track.value(at: timing.own($0)) }
                 }
-                let opened =
-                    start > .start
-                    ? Keys.constant(track.start).adding(start, track.start, .linear) : .constant(track.start)
-                let course = track.moves.reduce((keys: opened, from: track.start, at: start)) { course, move in
-                    (
-                        keys: course.at < end
-                            ? self.adding(
-                                move, from: course.from, at: course.at, of: track, start: start, to: course.keys)
-                            : course.keys, from: move.to, at: course.at + move.length
-                    )
+                var keys = Keys.constant(track.start)
+                if start > .start { keys.add(start, track.start, .linear) }
+                var (from, at) = (track.start, start)
+                for move in track.moves {
+                    if at < end { add(move, from: from, at: at, of: track, start: start, to: &keys) }
+                    (from, at) = (move.to, at + move.length)
                 }
-                let last = course.keys.moments[course.keys.moments.count - 1]
-                return last < end ? course.keys.adding(end, track.end, .linear) : course.keys
+                if keys.moments[keys.moments.count - 1] < end { keys.add(end, track.end, .linear) }
+                return keys
             }
         }
 
         /// One move of a track added to its course: as one curve when SVG can draw it, in pieces when it can't.
-        private func adding<Value>(
+        private func add<Value>(
             _ move: Track<Value>.Move, from: Value, at moment: Moment, of track: Track<Value>, start: Moment,
-            to keys: Keys<Value>
-        ) -> Keys<Value> {
+            to keys: inout Keys<Value>
+        ) {
             let finish = moment + move.length
             let fits = !(end < finish)
             let straight: Bool =
@@ -946,21 +944,19 @@ extension SVGRenderer {
                 }
             switch move.curve {
             case _ where move.length == .zero:
-                return keys.adding(moment + Self.instant, move.to, .linear)
+                keys.add(moment + Self.instant, move.to, .linear)
             case .hold where fits:
-                return keys.adding(
-                    moment + (move.length - Self.instant), from, .linear
-                )
-                .adding(finish, move.to, .linear)
+                keys.add(moment + (move.length - Self.instant), from, .linear)
+                keys.add(finish, move.to, .linear)
             case .bezier(let curve) where fits && straight:
-                return keys.adding(finish, move.to, curve)
+                keys.add(finish, move.to, curve)
             default:
                 // A spring, a bent or smooth move, which go beyond what one SVG timing curve can say, or a move the
                 // scene ends in the middle of.
                 let stop = fits ? finish : end
-                return (1...pieces(from: moment, to: stop)).reduce(keys) { keys, index in
+                for index in 1...pieces(from: moment, to: stop) {
                     let at = sampledMoment(index, from: moment, to: stop)
-                    return keys.adding(at, track.value(at: Moment(sinceStart: at.since(start))), .linear)
+                    keys.add(at, track.value(at: Moment(sinceStart: at.since(start))), .linear)
                 }
             }
         }
@@ -968,10 +964,12 @@ extension SVGRenderer {
         func sampled<Value>(from: Moment, to: Moment, _ value: (Moment) -> Value) -> Keys<Value> {
             if let still { return .constant(value(still)) }
             let count = pieces(from: from, to: to)
-            return (1...count).reduce(Keys(moments: [from], values: [value(from)], curves: [])) { keys, index in
+            var keys = Keys(moments: [from], values: [value(from)], curves: [])
+            for index in 1...count {
                 let at = sampledMoment(index, from: from, to: to)
-                return keys.adding(at, value(at), .linear)
+                keys.add(at, value(at), .linear)
             }
+            return keys
         }
 
         private func pieces(from: Moment, to: Moment) -> Int {
