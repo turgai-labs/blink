@@ -20,7 +20,7 @@ public final class CanvasPlayer {
     private var paused: Moment? = .start
     private var anchor: (moment: Moment, time: Double, clock: Clock) = (.start, 0, .page)
     private var frame: JSTypedClosure<(Double) -> Void>?
-    /// The page's number for the call it's been asked to make before it next draws.
+    /// The page's number for the call it's been asked to make before it next draws: only while it plays.
     private var request: Double?
     /// The moment last drawn while playing.
     private var last = Moment.start
@@ -38,9 +38,8 @@ public final class CanvasPlayer {
     /// Stops for good: its sound ends, and it draws no more.
     func close() throws(JSException) {
         try pause()
-        if let request { try cancelAnimationFrame(request) }
         frame?.release()
-        (frame, request) = (nil, nil)
+        frame = nil
     }
 
     /// Loads the scene's files and decodes its sound: the page waits for it, then the scene's start is drawn.
@@ -61,6 +60,12 @@ public final class CanvasPlayer {
             }
         }
         self.frame = frame
+        try ask()
+    }
+
+    /// Asks the page for the next frame, while it plays.
+    private func ask() throws(JSException) {
+        guard paused == nil, request == nil, let frame else { return }
         request = try requestAnimationFrame(frame)
     }
 
@@ -91,11 +96,14 @@ public final class CanvasPlayer {
         guard let from = paused else { return }
         paused = nil
         try start(from: playing == .once && !(from < end) ? .start : from)
+        try ask()
     }
 
     public func pause() throws(JSException) {
         guard paused == nil else { return }
         paused = try moment
+        if let request { try cancelAnimationFrame(request) }
+        request = nil
         try sound?.stop()
     }
 
@@ -132,17 +140,19 @@ public final class CanvasPlayer {
     /// Before each time the page draws: the moment showing is drawn while it plays, and sound started when the
     /// page has just let it play, or the scene has gone round to its start.
     private func tick() throws(JSException) {
-        if let frame { request = try requestAnimationFrame(frame) }
-        guard paused == nil else { return }
-        let showing = try moment
+        request = nil
+        try ask()
+        var showing = try moment
         // A moment before the last one drawn: the scene went round to its start, and its sound starts again.
         if showing < last {
             try start(from: .start)
+            showing = try moment
         } else if anchor.clock == .page, let sound, try sound.isRunning {
             try start(from: showing)
+            showing = try moment
         }
-        last = try moment
-        try renderer.draw(composition.picture(at: last))
+        last = showing
+        try renderer.draw(composition.picture(at: showing))
         if playing == .once, !(last < end) { try pause() }
     }
 
