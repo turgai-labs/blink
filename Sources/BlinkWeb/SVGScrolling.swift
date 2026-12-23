@@ -141,7 +141,8 @@ extension SVGRenderer {
             case ("x", "rect"), ("y", "rect"), ("width", "rect"), ("height", "rect"), ("rx", "rect"),
                 ("stroke-width", _):
                 return "\(value)px"
-            case ("opacity", _), ("fill", _), ("fill-opacity", _), ("stroke", _), ("stop-color", _),
+            case ("translate", _), ("rotate", _), ("scale", _), ("opacity", _), ("fill", _), ("fill-opacity", _),
+                ("stroke", _), ("stop-color", _),
                 ("stroke-dasharray", _),
                 ("stroke-dashoffset", _), ("visibility", _), ("display", _), ("mask", _), ("clip-path", _):
                 return value

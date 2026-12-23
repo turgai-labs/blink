@@ -5,9 +5,9 @@ import Testing
 
 @testable import BlinkWeb
 
-/// A chat's reply: it rises as it fades in, stays, and fades out.
-extension Element {
-    fileprivate func arrives() -> some Element {
+/// A chat's reply, wherever it is: it rises as it fades in, stays, and fades out.
+extension Movable {
+    fileprivate func arrives() -> Moved {
         offset(
             Track(Point(x: 0, y: 8)).hold(for: .milliseconds(2560)).linear(to: .zero, over: .milliseconds(480))
         )
@@ -17,24 +17,33 @@ extension Element {
     }
 }
 
-struct PageElementTests {
+struct PageAnimationTests {
     static func css(
-        playing: SVGRenderer.Playing = .loop, _ change: (PageElement) -> some Element
+        playing: SVGRenderer.Playing = .loop, _ motion: (PageElement) -> PageElement
     ) -> String {
-        PageAnimation(of: change(PageElement()), over: .seconds(8), playing: playing).css
+        PageAnimation(over: .seconds(8), playing: playing, motion).css
     }
 
-    @Test func anElementOfAPageMovesByAScenesModifiers() {
-        let page = p(.class("bubble")) { "Hello" }.animated(over: .seconds(8), playing: .loop) { $0.arrives() }.render()
-        #expect(page.hasPrefix("<p class=\"bubble blink-") && page.contains(">Hello</p><style>:where(.blink-"))
-        #expect(page.contains("{animation:8s linear infinite both;animation-name:blink-"))
+    /// Its styles once, and nothing beside the elements that have it.
+    @Test func aPageWritesAMotionOnceForAllItMoves() {
+        let arrives = PageAnimation(over: .seconds(8)) { $0.arrives() }
+        let page = div {
+            style { arrives }
+            p(.class("bubble"), .animated(arrives)) { "One" }
+            p(.class("bubble"), .animated(arrives)) { "Two" }
+        }.render()
         #expect(
-            page.contains(
-                "{0%{transform:translate(0px,8px)}32%{transform:translate(0px,8px)}38%{transform:translate(0px,0px)}"))
-        #expect(page.contains("{0%{opacity:0}32%{opacity:0}38%{opacity:1}92%{opacity:1}100%{opacity:0}}"))
+            page == "<div><style>\(arrives.css)</style><p class=\"bubble \(arrives.name)\">One</p>"
+                + "<p class=\"bubble \(arrives.name)\">Two</p></div>")
+        #expect(
+            arrives.css.hasPrefix(":where(.\(arrives.name)){animation:8s linear infinite both;animation-name:blink-"))
+        #expect(
+            arrives.css.contains(
+                "{0%{translate:0px 8px}32%{translate:0px 8px}38%{translate:0px 0px}100%{translate:0px 0px}}"))
+        #expect(arrives.css.contains("{0%{opacity:0}32%{opacity:0}38%{opacity:1}92%{opacity:1}100%{opacity:0}}"))
     }
 
-    /// The same modifiers do the same to something a scene draws.
+    /// The same motion does the same to something a scene draws.
     @Test func aSceneAndAPageMoveAlike() throws {
         let scene = Scene(size: Size(width: 200, height: 200), length: .seconds(8)) {
             Circle().size(Size(width: 20, height: 20)).fill(.white).arrives().at(Point(x: 10, y: 10))
@@ -47,25 +56,23 @@ struct PageElementTests {
                 && drawing.contains("32%{transform:translate(0px,8px)}38%{transform:translate(0px,0px)}"))
     }
 
-    @Test func modifiersApplyInOrder() {
-        #expect(Self.css { $0.scale(2).offset(x: 10) }.contains("transform:translate(10px,0px) scale(2)}"))
-        #expect(
-            Self.css { $0.rotation(.degrees(90)).scale(2).rotation(.degrees(5)) }.contains(
-                "rotate(5deg) scale(2) rotate(90deg)"))
+    @Test func motionsAddUp() {
+        #expect(Self.css { $0.offset(x: 10).scale(2).offset(y: 5) }.contains("translate:10px 5px"))
+        #expect(Self.css { $0.rotation(.degrees(90)).scale(2).rotation(.degrees(5)) }.contains("rotate:95deg"))
+        #expect(Self.css { $0.scale(2).scale(3) }.contains("scale:6}"))
         #expect(Self.css { $0.opacity(0.5).opacity(0.5) }.contains("opacity:0.25"))
+        #expect(Self.css { $0 }.contains("animation-name:none"))
     }
 
-    /// Moves that change together keep their curves; each in its own time, they're followed moment by moment.
-    @Test func movesTogetherStayExact() {
-        func css(_ turning: Length) -> String {
-            Self.css {
-                $0.scale(Track(1).slowInOut(to: 2, over: .seconds(8)))
-                    .rotation(Track(Angle.zero).slowInOut(to: .degrees(90), over: turning))
-            }
+    /// Each keeps its own moments and curves, however the others move.
+    @Test func eachMotionKeepsItsOwnCurve() {
+        let css = Self.css {
+            $0.scale(Track(1).slowInOut(to: 2, over: .seconds(8)))
+                .rotation(Track(Angle.zero).slowIn(to: .degrees(90), over: .seconds(4))).offset(x: 3).scale(2)
         }
-        #expect(css(.seconds(8)).ranges(of: "transform:").count == 2)
-        #expect(css(.seconds(4)).ranges(of: "transform:").count > 100)
-        #expect(css(.seconds(4)).contains("100%{transform:rotate(90deg) scale(2)}"))
+        #expect(css.contains("0%{scale:2;animation-timing-function:cubic-bezier("))
+        #expect(css.contains("0%{rotate:0deg;animation-timing-function:cubic-bezier("))
+        #expect(css.contains("50%{rotate:90deg}") && css.ranges(of: "%{").count < 10)
     }
 
     @Test func itPlaysAsADrawingDoes() {
@@ -74,17 +81,6 @@ struct PageElementTests {
             Self.css(playing: .scrolling(ScrollSection("intro"))) { $0.arrives() }
                 .contains("animation-timeline:--intro;animation-range:contain 0% contain 100%;animation-name:"))
     }
-
-    #if os(macOS) || os(Linux)
-        @Test func whatOnlyADrawingCanDoStopsThePage() async {
-            await #expect(processExitsWith: .failure) { _ = PageElementTests.css { $0.blur(radius: 4) } }
-            await #expect(processExitsWith: .failure) { _ = PageElementTests.css { $0.padding(4) } }
-            await #expect(processExitsWith: .failure) {
-                _ = PageElementTests.css { $0.background(Circle().fill(.white)) }
-            }
-            await #expect(processExitsWith: .failure) { _ = PageElementTests.css { $0.mask { Circle() } } }
-        }
-    #endif
 }
 
 struct OffsetTests {
@@ -108,5 +104,9 @@ struct OffsetTests {
         #expect(Self.center(dot.at(across).offset(x: 10), at: half) == Point(x: 160, y: 100))
         #expect(Self.center(dot.at(Point(x: 100, y: 100)).offset(down), at: half) == Point(x: 100, y: 120))
         #expect(Self.center(dot.at(across).offset(down), at: half) == Point(x: 150, y: 120))
+        // Scaled and turned around where it is by then, both its moves as they were.
+        #expect(
+            Self.center(dot.at(across).offset(down).scale(2).rotation(.degrees(90)), at: half)
+                == Point(x: 150, y: 120))
     }
 }

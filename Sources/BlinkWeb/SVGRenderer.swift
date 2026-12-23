@@ -67,8 +67,9 @@ public enum SVGRenderer {
         }
         let backdrops = Backdrop.all(in: composition, inputs: inputs)
         let drawing = Drawing(
-            length: scene.length, showing: showing, scrolling: showing.section.map(Scrolling.init), sampling: sampling,
-            inputs: inputs, imageIDs: imageIDs,
+            keying: Keying(length: scene.length, still: showing.still, sampling: sampling, inputs: inputs),
+            showing: showing, scrolling: showing.section.map(Scrolling.init),
+            imageIDs: imageIDs,
             backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
             scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass, layer: nil)
@@ -192,18 +193,20 @@ extension SVGRenderer {
 
             /// The section whose scrolling it follows, if it does.
             var section: ScrollSection? { if case .playing(.scrolling(let section)) = self { section } else { nil } }
+            /// The one moment it shows, if it's a still.
+            var still: Moment? { if case .still(let moment) = self { moment } else { nil } }
         }
 
-        let length: Length
+        /// How its values' courses are read.
+        let keying: Keying
         let showing: Showing
-        /// The one moment it shows, if it's a still.
-        var still: Moment? { if case .still(let moment) = showing { moment } else { nil } }
+        var length: Length { keying.length }
+        var still: Moment? { keying.still }
+        var end: Moment { keying.end }
+        var sampling: SamplesPerSecond { keying.sampling }
+        var inputs: Inputs { keying.inputs }
         /// What follows the page's scrolling, if it does.
         let scrolling: Scrolling?
-        /// The scene's last moment.
-        var end: Moment { .start + length }
-        let sampling: SamplesPerSecond
-        let inputs: Inputs
         /// The id each picture file is defined under, once for the scene.
         let imageIDs: [ImageAsset: String]
         /// What's behind each glass, by the glass's layer: what it copies, level by level.
@@ -218,8 +221,6 @@ extension SVGRenderer {
         let glassDrawing: GlassDrawing
         /// The layer being drawn.
         var layer: Identity?
-        /// A step too short to see, to put two values at one moment: a jump.
-        static var instant: Length { .microseconds(100) }
 
         /// A layer, whose own time is read through `timing`: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
@@ -986,7 +987,7 @@ extension SVGRenderer {
             guard still == nil else { return [] }
             guard let shift = holder.shift else {
                 // A window that closes as the scene ends stays open, for a drawing that holds there.
-                let last = end.advanced(by: .zero - Self.instant.duration)
+                let last = end.advanced(by: .zero - Keying.instant.duration)
                 return showing(
                     sampled {
                         window.moment(at: holder.own(min($0, last)), inputs) == nil ? 0 : 1
@@ -1074,7 +1075,7 @@ extension SVGRenderer {
 
         /// A course that never changes, as its one value.
         func collapsed(_ keys: Keys<String>) -> Keys<String> {
-            Set(keys.values).count == 1 ? .constant(keys.values[0]) : keys
+            keys.collapsed
         }
 
         // MARK: Courses
@@ -1088,80 +1089,10 @@ extension SVGRenderer {
             }
         }
 
-        /// A property's course over the scene, for a mark whose own time is read through `timing`. Where SVG can't draw
-        /// a move as one curve it's sampled, from `drawn` when the same course has a form that's cheaper to read.
         func keys<Value>(_ animated: Animated<Value>, sampling drawn: Animated<Value>? = nil, timing: Timing) -> Keys<
             Value
-        > {
-            if let still { return .constant(animated.value(at: timing.own(still), inputs)) }
-            switch animated {
-            case .constant(let value): return .constant(value)
-            case .input(let key): return .constant(inputs[key])
-            case .derived(let derived):
-                return sampled { derived.value(at: timing.own($0), inputs) }
-            case .track(let track):
-                // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
-                // moment through the timing.
-                guard let start = timing.shift else {
-                    return sampled { (drawn ?? animated).value(at: timing.own($0), inputs) }
-                }
-                var keys = Keys.constant(track.start)
-                if start > .start { keys.add(start, track.start, .linear) }
-                var (from, at) = (track.start, start)
-                for move in track.moves {
-                    if at < end { add(move, from: from, at: at, of: drawn ?? animated, start: start, to: &keys) }
-                    (from, at) = (move.to, at + move.length)
-                }
-                if keys.moments[keys.moments.count - 1] < end { keys.add(end, track.end, .linear) }
-                return keys
-            }
-        }
-
-        /// One move of a track added to its course: as one curve when SVG can draw it, in pieces when it can't.
-        private func add<Value>(
-            _ move: Track<Value>.Move, from: Value, at moment: Moment, of animated: Animated<Value>, start: Moment,
-            to keys: inout Keys<Value>
-        ) {
-            let finish = moment + move.length
-            let fits = !(end < finish)
-            let straight: Bool =
-                switch move.route {
-                case .straight: true
-                case .through, .smooth: false
-                }
-            switch move.curve {
-            case _ where move.length == .zero:
-                keys.add(moment + Self.instant, move.to, .linear)
-            case .hold where fits:
-                keys.add(moment + (move.length - Self.instant), from, .linear)
-                keys.add(finish, move.to, .linear)
-            case .bezier(let curve) where fits && straight:
-                keys.add(finish, move.to, curve)
-            default:
-                // A spring, a bent or smooth move, which go beyond what one SVG timing curve can say, or a move the
-                // scene ends in the middle of.
-                let stop = fits ? finish : end
-                for index in 1...pieces(from: moment, to: stop) {
-                    let at = sampledMoment(index, from: moment, to: stop)
-                    keys.add(at, animated.value(at: Moment(sinceStart: at.since(start)), inputs), .linear)
-                }
-            }
-        }
-
-        /// A value read moment by moment over the whole scene.
-        func sampled<Value>(_ value: (Moment) -> Value) -> Keys<Value> {
-            if let still { return .constant(value(still)) }
-            let moments = (0...pieces(from: .start, to: end)).map { sampledMoment($0, from: .start, to: end) }
-            return .even(moments, moments.map(value))
-        }
-
-        private func pieces(from: Moment, to: Moment) -> Int {
-            max(2, Int((Length(clamping: to.since(from)).seconds * Double(sampling.count)).rounded(.up)))
-        }
-
-        private func sampledMoment(_ index: Int, from: Moment, to: Moment) -> Moment {
-            from.advanced(by: max(.zero, to.since(from)) * index / pieces(from: from, to: to))
-        }
+        > { keying.keys(animated, sampling: drawn, timing: timing) }
+        func sampled<Value>(_ value: (Moment) -> Value) -> Keys<Value> { keying.sampled(value) }
     }
 
     /// How values are written in SVG: plain numbers, sRGB hex colours, escaped text. Standard library only, so it

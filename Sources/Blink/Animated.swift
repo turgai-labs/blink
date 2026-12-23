@@ -104,6 +104,18 @@ public enum Animated<Value: Interpolatable> {
                 read: { combined(a.value(at: $0, $1), b.value(at: $0, $1)) }))
     }
 
+    /// Two values made one by a function that keeps in-betweens of either in between, as adding and multiplying do: while
+    /// one of them holds still, the other's track stays a track.
+    @inlinable public static func combineLinearly<A, B>(
+        _ a: Animated<A>, _ b: Animated<B>, _ combined: @escaping (A, B) -> Value
+    ) -> Animated {
+        switch (a, b) {
+        case (.constant(let x), _): b.mapLinearly { combined(x, $0) }
+        case (_, .constant(let y)): a.mapLinearly { combined($0, y) }
+        default: combine(a, b, combined)
+        }
+    }
+
     /// Three values made one by a function of them all.
     @inlinable public static func combine<A, B, C>(
         _ a: Animated<A>, _ b: Animated<B>, _ c: Animated<C>, _ combined: @escaping (A, B, C) -> Value

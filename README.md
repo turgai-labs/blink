@@ -54,19 +54,22 @@ section(.follows(opening)) {                              // taller than the win
 }
 ```
 
-An element of the page itself, one the page lays out, is moved by the same modifiers a scene's elements are:
+An element of the page itself, one the page lays out, is `Movable` as a scene's elements are, so one motion is for both:
 
 ```swift
-extension Element {
-    func arrives() -> some Element { offset(rise).opacity(fade) }
+extension Movable {
+    func arrives() -> Moved { offset(rise).opacity(fade) }
 }
 
 Circle().arrives()                                                                  // in a scene
-p { "Hello" }.animated(over: .seconds(8), playing: .loop) { $0.arrives() }          // in a page
+
+let arrives = PageAnimation(over: .seconds(8), playing: .loop) { $0.arrives() }     // in a page
+style { arrives }                                                                   // once, in its head
+p(.animated(arrives)) { "Hello" }
 ```
 
-It can be moved, scaled, turned and faded; anything else stops the page with a message. Any rule of the page's own wins
-over it, as one for `prefers-reduced-motion`.
+It's moved, scaled, turned and faded, each with its own curves; what only a drawing can have, as a blur, doesn't compile.
+Any rule of the page's own wins over it, as one for `prefers-reduced-motion`.
 
 What not every browser can move with CSS (a line whose path changes, text sliding along a path, glass or blur that
 changes) stops the drawing with a message naming the element.

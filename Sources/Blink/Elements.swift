@@ -1,7 +1,8 @@
 /// Anything in a scene, as an element is in a shot: a text, a box, a stack, a run, or a part you make of elements. A part
 /// is a struct whose `body` says what it's made of, as a SwiftUI view's does; its inputs are its stored properties.
 /// Laid out, an element becomes a layer: what renderers read.
-public protocol Element {
+public protocol Element: Movable {
+    associatedtype Moved: Element = Elements
     associatedtype Body: Element
     @ElementBuilder var body: Body { get }
     /// The element as data, which layout reads: a part you make is one node holding its body's; Blink's own elements
@@ -178,29 +179,12 @@ public struct Node: Element {
         return group
     }
 
-    /// The node moved from where it is, everything given before with it: its placement and the shift are one while either
-    /// holds still, and a node that's shifted in one that's placed when both move, so each keeps its own moves.
+    /// The node moved from where it is, everything given before with it.
     func shifted(by offset: Animated<Point>) -> Node {
         guard !given.contains(where: { $0 > .placement }) else { return wrapped().shifted(by: offset) }
-        func shift(_ point: Point) -> Placement { .offset(x: point.x, y: point.y) }
-        switch (placement, offset) {
-        case (.constant(let place), _):
-            return changed {
-                $0.placement = offset.mapLinearly { place + shift($0) }
-                $0.given.insert(.placement)
-            }
-        case (_, .constant(let still)):
-            return changed { $0.placement = placement.mapLinearly { $0 + shift(still) } }
-        default:
-            var node = wrapped()
-            node.content = .group([
-                changed {
-                    ($0.placement, $0.anchor, $0.transition) = (
-                        offset.mapLinearly { .inLayout + shift($0) }, .center, nil
-                    )
-                }
-            ])
-            return node
+        return changed {
+            $0.placement = .combineLinearly(placement, offset) { $0 + .offset(x: $1.x, y: $1.y) }
+            $0.given.insert(.placement)
         }
     }
 
@@ -302,25 +286,16 @@ extension Element {
         at(point.animated.mapLinearly(Placement.init), anchor: anchor)
     }
     public func at(_ point: Point, anchor: Anchor = .center) -> some Element { at(Placement(point), anchor: anchor) }
-    /// Moved from where it is, to the right and down, as SwiftUI's `offset`: what's around it isn't moved.
-    public func offset(_ offset: some AnimatedConvertible<Point>) -> some Element {
-        eachNode { $0.shifted(by: offset.animated) }
-    }
-    public func offset(x: Double = 0, y: Double = 0) -> some Element { offset(Point(x: x, y: y)) }
-    /// Turned around its anchor, as SwiftUI's `rotationEffect`: what's around it isn't moved.
-    public func rotation(_ angle: Animated<Angle>) -> some Element {
-        eachNode { $0.modified(.rotation) { $0.rotation = angle } }
-    }
-    public func rotation(_ angle: some AnimatedConvertible<Angle>) -> some Element { rotation(angle.animated) }
-    public func rotation(_ angle: Angle) -> some Element { rotation(Animated.constant(angle)) }
-    public func scale(_ scale: Animated<Scale>) -> some Element {
+    public func offset(_ offset: Animated<Point>) -> Elements { eachNode { $0.shifted(by: offset) } }
+    public func scale(_ scale: Animated<Scale>) -> Elements {
         eachNode { $0.modified(.scale) { $0.scale = scale } }
     }
-    public func scale(_ scale: some AnimatedConvertible<Scale>) -> some Element { self.scale(scale.animated) }
-    public func opacity(_ opacity: Animated<Opacity>) -> some Element {
+    public func rotation(_ angle: Animated<Angle>) -> Elements {
+        eachNode { $0.modified(.rotation) { $0.rotation = angle } }
+    }
+    public func opacity(_ opacity: Animated<Opacity>) -> Elements {
         eachNode { $0.modified(.opacity) { $0.opacity = opacity } }
     }
-    public func opacity(_ opacity: some AnimatedConvertible<Opacity>) -> some Element { self.opacity(opacity.animated) }
     /// How it comes in as the run it's in starts and goes out once it's cut, when the run animates them: SwiftUI's
     /// `transition`.
     public func transition(_ transition: Transition) -> some Element {
