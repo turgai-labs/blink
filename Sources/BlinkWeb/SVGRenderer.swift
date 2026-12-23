@@ -1051,10 +1051,8 @@ extension SVGRenderer {
         /// A course layout worked out, over the scene: one on the layer's own time as any property's, one that follows
         /// other elements sampled at the scene's own moments.
         func keys<Value>(_ course: Course<Value>, timing: Timing) -> Keys<Value> {
-            switch course {
-            case .own(let animated): keys(animated, timing: timing)
-            case .following(let followed): keys(followed.onScene(inputs), timing: .scene)
-            }
+            let resolved = course.resolved(on: timing, inputs: inputs)
+            return keys(resolved.animation, timing: resolved.timing)
         }
 
         func keys<Value>(_ animated: Animated<Value>, sampling drawn: Animated<Value>? = nil, timing: Timing) -> Keys<

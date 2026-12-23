@@ -83,7 +83,7 @@ struct ChangesTests {
             dot.at(.place(of: "lead") + .offset(y: 40))
         }
         let follower = Composition(scene, measure: CompositionTests.measure).layers[1]
-        guard case .following(let followed) = follower.position else {
+        guard case .following(let followed) = follower.position.storage else {
             Issue.record("it doesn't follow")
             return
         }

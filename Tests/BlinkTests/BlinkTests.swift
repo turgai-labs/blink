@@ -198,7 +198,7 @@ struct CompositionTests {
 
         // Nothing between them moves, so the course stays a track, which the web draws exactly.
         let stack = Composition(scene, measure: Self.measure).layers[1]
-        guard case .group(let held) = stack.content, case .own(.track) = held[0].position else {
+        guard case .group(let held) = stack.content, case .own(.track) = held[0].position.storage else {
             Issue.record("the text's course isn't a track")
             return
         }

@@ -218,7 +218,8 @@ struct MatchedGeometryTests {
             Issue.record("holds nothing")
             return
         }
-        guard case .own(.track) = box.position, case .track = box.size else {
+        guard case .track = box.position.resolved(on: .scene, inputs: .none).animation, case .track = box.size
+        else {
             Issue.record("sampled")
             return
         }

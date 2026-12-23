@@ -140,7 +140,7 @@ struct SpaceTests {
             Self.dot.at(Track(Placement.place(of: "lead")).linear(to: .scene(x: 0, y: 0), over: .seconds(1)))
             Self.dot.named("lead").at(Point(x: 100, y: 100))
         }
-        guard case .own(.track(let track)) = scene.layers[0].position else {
+        guard case .own(.track(let track)) = scene.layers[0].position.storage else {
             Issue.record("its track is lost")
             return
         }
