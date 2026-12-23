@@ -58,7 +58,10 @@ let package = Package(
             swiftSettings: [.defaultIsolation(MainActor.self)]),
         .testTarget(
             name: "BlinkTests",
-            dependencies: ["Blink", "BlinkLayout", "BlinkAVFoundation", "BlinkVideo", "BlinkWeb", "BlinkGlassMap"]),
+            dependencies: [
+                "Blink", "BlinkLayout", "BlinkAVFoundation", "BlinkCoreText", "BlinkVideo", "BlinkWeb", "BlinkUI",
+                "BlinkGlassMap",
+            ]),
     ]
 )
 
