@@ -252,15 +252,19 @@ public struct Track<Value: Interpolatable> {
     func value(at moment: Moment, _ reshaped: (_ progress: Double, _ begins: Moment, _ ends: Moment) -> Double) -> Value
     {
         guard moment > .start else { return start }
-        let found = moves.reduce((from: start, begins: Moment.start, value: Value?.none)) { course, move in
-            guard course.value == nil else { return course }
-            let ends = course.begins + move.length
-            guard moment < ends else { return (move.to, ends, nil) }
-            let fraction = moment.since(course.begins) / move.length.duration
-            let progress = reshaped(move.curve.progress(fraction), course.begins, ends)
-            return (course.from, ends, move.value(from: course.from, at: progress))
+        // Only the move the moment is in is worked out: the ones before it are just their lengths.
+        var begins = Moment.start
+        for index in moves.indices {
+            let ends = begins + moves[index].length
+            guard moment < ends else {
+                begins = ends
+                continue
+            }
+            let fraction = moment.since(begins) / moves[index].length.duration
+            let progress = reshaped(moves[index].curve.progress(fraction), begins, ends)
+            return moves[index].value(from: index > 0 ? moves[index - 1].to : start, at: progress)
         }
-        return found.value ?? end
+        return end
     }
 }
 
