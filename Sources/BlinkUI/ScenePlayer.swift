@@ -16,6 +16,7 @@
         private let composition: Composition
         @State private var playback: Playback = .playing(since: .now)
         @State private var frames = DecodedFrames()
+        @State private var glass = GlassMaps()
         @State private var sound: SoundPlayer?
 
         /// Plays a composition made once.
@@ -30,7 +31,8 @@
                 let moment = moment(at: timeline.date)
                 VStack(spacing: 12) {
                     Canvas { context, size in
-                        composition.picture(at: moment).draw(in: &context, fitting: size, frames: frames.frame(for:))
+                        composition.picture(at: moment).draw(
+                            in: &context, fitting: size, frames: frames.frame(for:), glass: glass)
                     }
                     .aspectRatio(
                         CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)

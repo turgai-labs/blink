@@ -102,9 +102,10 @@
         }
     }
 
-    /// The maps the SwiftUI player's glass is drawn with, each made from its glass's own drawing and kept while that
-    /// holds still in itself: a glass that only moves keeps its map. On the main actor, as SwiftUI is.
-    enum GlassMaps {
+    /// The maps a view's glass is drawn with, each made from its glass's own drawing and kept while that holds still in
+    /// itself: a glass that only moves keeps its map. Each view has its own, as two can show glass known the same, and
+    /// they go when it does. On the main actor, as SwiftUI is.
+    final class GlassMaps {
         /// A glass's map, as images SwiftUI draws with, where it lies in the scene, and how big the glass is.
         struct Made {
             let key: GlassMap.Key
@@ -118,12 +119,13 @@
             }
         }
 
-        private static var made: [Identity: Made] = [:]
+        private var made: [Identity: Made] = [:]
         /// Pixels a point its maps are made at.
         private static let pixels = 2.0
 
-        /// Every glass's map in a picture: kept, moved with it, or made again where its drawing changed.
-        static func maps(
+        /// Every glass's map in a picture: kept, moved with it, or made again where its drawing changed. What isn't in
+        /// the picture isn't kept.
+        func maps(
             for picture: BlinkLayout.Picture, frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?
         ) -> [Identity: Made] {
             var maps: [Identity: Made] = [:]
@@ -135,11 +137,11 @@
                 let key = GlassMap.Key(filtered, look, in: area)
                 if let kept = made[filtered.identity], kept.key == key {
                     maps[filtered.identity] = kept.moved(to: rect)
-                } else if let new = make(filtered, look, in: rect, key: key, frames: frames) {
-                    made[filtered.identity] = new
+                } else if let new = Self.make(filtered, look, in: rect, key: key, frames: frames) {
                     maps[filtered.identity] = new
                 }
             }
+            made = maps
             return maps
         }
 

@@ -19,6 +19,7 @@
         private let showing: Showing
         private let inputs: Inputs
         @State private var frames: DecodedFrames
+        @State private var glass = GlassMaps()
         /// When it began to play once, and whether it's done.
         @State private var began: Date?
         @State private var isDone = false
@@ -63,7 +64,8 @@
         public var body: some View {
             TimelineView(.animation(paused: isHeld || isDone)) { timeline in
                 Canvas { context, size in
-                    picture(at: timeline.date).draw(in: &context, fitting: size, frames: frames.frame(for:))
+                    picture(at: timeline.date).draw(
+                        in: &context, fitting: size, frames: frames.frame(for:), glass: glass)
                 }
             }
             .aspectRatio(CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
@@ -109,7 +111,7 @@
         /// Draws the picture with SwiftUI, scaled to fit and centred. Text uses the very Core Text font the video draws with.
         func draw(
             in context: inout GraphicsContext, fitting space: CGSize,
-            frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?
+            frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?, glass: GlassMaps
         ) {
             let (width, height) = (size.width.points, size.height.points)
             let scale = min(space.width / max(width, 1), space.height / max(height, 1))
@@ -119,7 +121,7 @@
                 SwiftUI.Path(CGRect(x: 0, y: 0, width: width, height: height)), with: .color(Self.swiftUI(background)))
             Self.draw(
                 items, in: context, frames: frames,
-                glass: Glazed(all: items, background: background, maps: GlassMaps.maps(for: self, frames: frames)))
+                glass: Glazed(all: items, background: background, maps: glass.maps(for: self, frames: frames)))
         }
 
         static func draw(
