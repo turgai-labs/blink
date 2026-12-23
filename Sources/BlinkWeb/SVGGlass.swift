@@ -454,8 +454,7 @@ extension SVGRenderer.Drawing {
     private func firstShown(_ layer: Layer) -> (own: Moment, scene: Moment)? {
         let chain = backdrops[layer.identity]?.chain ?? [layer]
         let count = max(1, Int((length.seconds * Double(sampling.count)).rounded(.up)))
-        for index in 0...count {
-            let scene = Moment.seconds(Double(index) / Double(sampling.count))
+        for scene in still.map({ [$0] }) ?? (0...count).map({ .seconds(Double($0) / Double(sampling.count)) }) {
             if let own = chain.reduce(
                 Optional(scene), { holder, link in holder.flatMap { link.moment(at: $0, inputs) } })
             {
@@ -641,8 +640,8 @@ extension SVGRenderer.Drawing {
                 : SVGRenderer.Attribute(
                     fixed: "href=\"\(hrefs.values[0])\"",
                     animation: "<animate attributeName=\"href\" values=\"\(hrefs.values.joined(separator: ";"))\" "
-                        + "keyTimes=\"\(hrefs.moments.map(keyTime).joined(separator: ";"))\" calcMode=\"discrete\" "
-                        + "dur=\"\(SVGRenderer.Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
+                        + "keyTimes=\"\(hrefs.moments.map(keyTime).joined(separator: ";"))\" calcMode=\"discrete\""
+                        + duration + "/>")
             return SVGRenderer.element(
                 "feImage",
                 [

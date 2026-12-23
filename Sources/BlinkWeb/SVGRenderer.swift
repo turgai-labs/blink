@@ -36,10 +36,24 @@ public enum SVGRenderer {
         }
     }
 
-    /// A laid-out scene's drawing, as SVG markup.
+    /// A laid-out scene's drawing, as SVG markup, which plays from when it's loaded, looping or once.
     public static func drawing(
-        of composition: Composition, inputs: Inputs = .none, sampling: SamplesPerSecond = 30,
+        of composition: Composition, playing: Playing = .loop, inputs: Inputs = .none, sampling: SamplesPerSecond = 30,
         glass: GlassDrawing = .exact
+    ) -> String {
+        drawing(of: composition, showing: .playing(playing), inputs: inputs, sampling: sampling, glass: glass)
+    }
+
+    /// A laid-out scene's drawing at one moment, as SVG markup: a still, with nothing in it of any other moment.
+    public static func drawing(
+        of composition: Composition, at moment: Moment, inputs: Inputs = .none, glass: GlassDrawing = .exact
+    ) -> String {
+        drawing(of: composition, showing: .still(moment), inputs: inputs, sampling: 30, glass: glass)
+    }
+
+    private static func drawing(
+        of composition: Composition, showing: Drawing.Showing, inputs: Inputs, sampling: SamplesPerSecond,
+        glass: GlassDrawing
     ) -> String {
         let scene = composition.scene
         precondition(
@@ -54,7 +68,8 @@ public enum SVGRenderer {
         }
         let backdrops = Backdrop.all(in: composition, inputs: inputs)
         let drawing = Drawing(
-            length: scene.length, sampling: sampling, inputs: inputs, imageIDs: imageIDs, backdrops: backdrops,
+            length: scene.length, showing: showing, sampling: sampling, inputs: inputs, imageIDs: imageIDs,
+            backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
             scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass)
         let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
@@ -72,11 +87,18 @@ public struct SceneSVG: HTML {
     public let composition: Composition
     public let inputs: Inputs
     public let glass: SVGRenderer.GlassDrawing
+    public let playing: Playing
 
-    public init(_ composition: Composition, inputs: Inputs = .none, glass: SVGRenderer.GlassDrawing = .exact) {
+    public init(
+        _ composition: Composition, playing: Playing = .loop, inputs: Inputs = .none,
+        glass: SVGRenderer.GlassDrawing = .exact
+    ) {
+        self.playing = playing
         (self.composition, self.inputs, self.glass) = (composition, inputs, glass)
     }
-    public var body: some HTML { HTMLRaw(SVGRenderer.drawing(of: composition, inputs: inputs, glass: glass)) }
+    public var body: some HTML {
+        HTMLRaw(SVGRenderer.drawing(of: composition, playing: playing, inputs: inputs, glass: glass))
+    }
 }
 
 extension SVGRenderer {
@@ -111,7 +133,15 @@ extension SVGRenderer {
 
     /// Writes layers as SVG for one scene: how long it lasts, how finely to sample, and the inputs.
     struct Drawing {
+        enum Showing {
+            case playing(Playing)
+            case still(Moment)
+        }
+
         let length: Length
+        let showing: Showing
+        /// The one moment it shows, if it's a still.
+        var still: Moment? { if case .still(let moment) = showing { moment } else { nil } }
         /// The scene's last moment.
         var end: Moment { .start + length }
         let sampling: SamplesPerSecond
@@ -137,6 +167,8 @@ extension SVGRenderer {
             // Its own time, read through each of its windows from the outermost, and when each shows.
             var (timing, shows) = (holder, [[Attribute]]())
             for window in layer.windows.reversed() {
+                // What a still doesn't show isn't in it.
+                if let still, window.moment(at: timing.own(still), inputs) == nil { return "" }
                 shows.append(visibility(of: window, in: timing))
                 timing = timing.inside(window)
             }
@@ -780,10 +812,13 @@ extension SVGRenderer {
         /// When a window shows, for what's held by something with a timing. While that's only shifted, it shows from
         /// one moment of the scene to another; held or eased, when it shows is found moment by moment.
         private func visibility(of window: Run.Window, in holder: Timing) -> [Attribute] {
+            guard still == nil else { return [] }
             guard let shift = holder.shift else {
+                // A window that closes as the scene ends stays open, for a drawing that holds there.
+                let last = end.advanced(by: .zero - Self.instant.duration)
                 return showing(
                     sampled(from: .start, to: end) {
-                        window.moment(at: holder.own($0), inputs) == nil ? 0 : 1
+                        window.moment(at: holder.own(min($0, last)), inputs) == nil ? 0 : 1
                     })
             }
             let start = shift.advanced(by: window.start.sinceStart)
@@ -811,8 +846,8 @@ extension SVGRenderer {
                 animation: steps.count == 1
                     ? nil
                     : "<animate attributeName=\"\(name)\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
-                        + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\" "
-                        + "dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\"/>")
+                        + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\""
+                        + duration + "/>")
         }
 
         /// A line's stroke shown only while some of it shows: at each key, if some shows there or in the stretch
@@ -830,7 +865,17 @@ extension SVGRenderer {
         func timing(_ keys: Keys<String>) -> String {
             " values=\"\(keys.values.joined(separator: ";"))\" keyTimes=\"\(keys.moments.map(keyTime).joined(separator: ";"))\""
                 + " keySplines=\"\(keys.curves.map(Format.spline).joined(separator: ";"))\" calcMode=\"spline\""
-                + " dur=\"\(Format.number(length.seconds))s\" repeatCount=\"indefinite\""
+                + duration
+        }
+
+        /// How long an animation lasts, the scene's length, and what it does then.
+        var duration: String {
+            let ends =
+                switch showing {
+                case .playing(.once): "fill=\"freeze\""
+                case .playing(.loop), .still: "repeatCount=\"indefinite\""
+                }
+            return " dur=\"\(Format.number(length.seconds))s\" \(ends)"
         }
 
         func keyTime(_ moment: Moment) -> String {
@@ -855,6 +900,7 @@ extension SVGRenderer {
 
         /// A property's course over the scene, for a mark whose own time is read through `timing`.
         func keys<Value>(_ animated: Animated<Value>, timing: Timing) -> Keys<Value> {
+            if let still { return .constant(animated.value(at: timing.own(still), inputs)) }
             switch animated {
             case .constant(let value): return .constant(value)
             case .input(let key): return .constant(inputs[key])
@@ -916,6 +962,7 @@ extension SVGRenderer {
         }
 
         func sampled<Value>(from: Moment, to: Moment, _ value: (Moment) -> Value) -> Keys<Value> {
+            if let still { return .constant(value(still)) }
             let count = pieces(from: from, to: to)
             return (1...count).reduce(Keys(moments: [from], values: [value(from)], curves: [])) { keys, index in
                 let at = sampledMoment(index, from: from, to: to)

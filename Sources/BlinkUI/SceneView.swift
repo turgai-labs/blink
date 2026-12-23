@@ -11,7 +11,7 @@
     /// a view, made again whenever what holds it is, shouldn't do each time.
     public struct SceneView: View {
         private enum Showing {
-            case playing
+            case playing(Playing)
             case held(Frame)
         }
 
@@ -19,10 +19,13 @@
         private let showing: Showing
         private let inputs: Inputs
         @State private var frames: DecodedFrames
+        /// When it began to play once, and whether it's done.
+        @State private var began: Date?
+        @State private var isDone = false
 
-        /// Plays a composition, looping.
-        public init(_ composition: Composition, inputs: Inputs = .none) {
-            (self.composition, showing, self.inputs) = (composition, .playing, inputs)
+        /// Plays a composition, looping, or once from when it appears.
+        public init(_ composition: Composition, playing: Playing = .loop, inputs: Inputs = .none) {
+            (self.composition, showing, self.inputs) = (composition, .playing(playing), inputs)
             _frames = State(initialValue: DecodedFrames())
         }
         /// Holds a composition at a frame.
@@ -45,9 +48,10 @@
             }
             return SceneView(composition, at: frame, inputs: inputs, frames: frames)
         }
-        /// Plays a scene, looping, laid out with Core Text each time the view is made: for previews and one-off use.
-        public init(_ scene: Blink.Scene, inputs: Inputs = .none) {
-            self.init(Composition(scene, measure: .coreText), inputs: inputs)
+        /// Plays a scene, looping, or once from when it appears, laid out with Core Text each time the view is made: for
+        /// previews and one-off use.
+        public init(_ scene: Blink.Scene, playing: Playing = .loop, inputs: Inputs = .none) {
+            self.init(Composition(scene, measure: .coreText), playing: playing, inputs: inputs)
         }
         /// Holds a scene at a frame, laid out with Core Text each time the view is made: for previews and one-off use.
         public init(_ scene: Blink.Scene, at frame: Frame, inputs: Inputs = .none) {
@@ -57,12 +61,26 @@
         private var scene: Blink.Scene { composition.scene }
 
         public var body: some View {
-            TimelineView(.animation(paused: isHeld)) { timeline in
+            TimelineView(.animation(paused: isHeld || isDone)) { timeline in
                 Canvas { context, size in
                     picture(at: timeline.date).draw(in: &context, fitting: size, frames: frames.frame(for:))
                 }
             }
             .aspectRatio(CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
+            .task { await playOnce() }
+        }
+
+        /// Starts it the first time it appears, and stops asking for pictures once it's over.
+        private func playOnce() async {
+            guard case .playing(.once) = showing else { return }
+            let start = began ?? .now
+            began = start
+            do {
+                try await Task.sleep(for: .seconds(scene.length.seconds + start.timeIntervalSinceNow))
+                isDone = true
+            } catch {
+                // It went away while it played: it's over when it's back, or plays on.
+            }
         }
 
         private var isHeld: Bool {
@@ -75,7 +93,11 @@
         private func picture(at date: Date) -> BlinkLayout.Picture {
             switch showing {
             case .held(let frame): return composition.picture(at: frame, inputs)
-            case .playing:
+            case .playing(.once):
+                let played = max(0, date.timeIntervalSince(began ?? date))
+                let last = scene.rate.moment(of: scene.frames[scene.frames.count - 1])
+                return composition.picture(at: isDone ? last : min(.seconds(played), last), inputs)
+            case .playing(.loop):
                 let loop = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
                 return composition.picture(
                     at: .seconds(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: loop)), inputs)

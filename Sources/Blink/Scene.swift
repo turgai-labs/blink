@@ -30,6 +30,14 @@ public struct Scene {
     }
 }
 
+/// What an output does when a scene it plays ends. The scene says how things move, and whoever shows it when.
+public enum Playing: Hashable {
+    /// Starts again.
+    case loop
+    /// Stops, holding the last of it.
+    case once
+}
+
 /// Which element an element is: the path to it through the scene, each step its kind and place among its siblings, or
 /// the name it was given.
 public struct Identity: Hashable, CustomStringConvertible {

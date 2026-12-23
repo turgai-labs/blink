@@ -11,6 +11,8 @@ public final class CanvasPlayer {
     private enum Clock { case page, sound }
 
     public let composition: Composition
+    /// What it does when the scene ends: played once, it pauses on the scene's last frame.
+    public let playing: Playing
     private let renderer: CanvasRenderer
     /// The scene's sound; none when it has none.
     private var sound: SoundOutput?
@@ -24,13 +26,13 @@ public final class CanvasPlayer {
     private var last = Moment.start
 
     /// A player for a composition, on the page's canvas of this id, paused at its start.
-    public init(_ composition: Composition, canvas: String) throws(JSException) {
-        (self.composition, renderer) = (composition, try CanvasRenderer(canvas: canvas))
+    public init(_ composition: Composition, playing: Playing = .loop, canvas: String) throws(JSException) {
+        (self.composition, self.playing, renderer) = (composition, playing, try CanvasRenderer(canvas: canvas))
     }
 
     /// A player for a composition on a canvas, paused at its start.
-    init(_ composition: Composition, on canvas: CanvasElement) throws(JSException) {
-        (self.composition, renderer) = (composition, try CanvasRenderer(canvas))
+    init(_ composition: Composition, playing: Playing = .loop, on canvas: CanvasElement) throws(JSException) {
+        (self.composition, self.playing, renderer) = (composition, playing, try CanvasRenderer(canvas))
     }
 
     /// Stops for good: its sound ends, and it draws no more.
@@ -72,14 +74,23 @@ public final class CanvasPlayer {
             if let paused { return paused }
             let length = max(composition.scene.length.seconds, 1 / Double(composition.scene.rate.perSecond))
             let played = anchor.moment.seconds + (try now(anchor.clock) - anchor.time)
-            return .seconds(played.truncatingRemainder(dividingBy: length))
+            return switch playing {
+            case .loop: .seconds(played.truncatingRemainder(dividingBy: length))
+            case .once: min(.seconds(played), end)
+            }
         }
     }
 
+    /// The moment of the scene's last frame.
+    private var end: Moment {
+        composition.scene.rate.moment(of: composition.scene.frames[composition.scene.frames.count - 1])
+    }
+
+    /// Plays from where it's paused; a scene played once, and over, from its start.
     public func play() throws(JSException) {
         guard let from = paused else { return }
         paused = nil
-        try start(from: from)
+        try start(from: playing == .once && !(from < end) ? .start : from)
     }
 
     public func pause() throws(JSException) {
@@ -132,6 +143,7 @@ public final class CanvasPlayer {
         }
         last = try moment
         try renderer.draw(composition.picture(at: last))
+        if playing == .once, !(last < end) { try pause() }
     }
 
     private func draw() throws(JSException) { try renderer.draw(composition.picture(at: try moment)) }

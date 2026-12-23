@@ -3,9 +3,9 @@ internal import JavaScriptEventLoop
 public import JavaScriptKit
 
 /// A tag a page plays scenes with, as a custom element: `<blink-scene scene="intro">`. The element makes a canvas of
-/// its own, as big as the scene and as wide as the element, loads the scene named and plays it in a loop, with its
-/// sound once the viewer has done something in the page. Taken out of the page, it stops. Scenes are Swift an app
-/// is built with, so the app says which scene a name means.
+/// its own, as big as the scene and as wide as the element, loads the scene named and plays it in a loop, or once and
+/// holds its end with `playing="once"`, with its sound once the viewer has done something in the page. Taken out of the
+/// page, it stops. Scenes are Swift an app is built with, so the app says which scene a name means.
 @JS public final class SceneElements {
     private let scene: (String) -> Composition?
     /// The players of the elements in the page, by the number the page gives each.
@@ -36,7 +36,8 @@ public import JavaScriptKit
             root = try element.attachShadow(ShadowOptions(mode: "open"))
         }
         try root.replaceChildren(canvas)
-        let player = try CanvasPlayer(composition, on: canvas)
+        let playing: Playing = try element.getAttribute("playing") == "once" ? .once : .loop
+        let player = try CanvasPlayer(composition, playing: playing, on: canvas)
         players[id] = player
         try await player.load()
         // Still the element's: it wasn't taken out, or given another scene, while this one loaded.

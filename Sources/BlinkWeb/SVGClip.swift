@@ -78,8 +78,8 @@ extension SVGRenderer.Drawing {
         let shown = sampled(from: .start, to: isStill ? .start : end) { moment in
             cut.opacities.map { $0.value(at: timing.own(moment), inputs) }
         }
-        return shown.moments.indices.dropLast().reduce(into: []) { maskings, index in
-            let opacities = shown.values[index] + shown.values[index + 1]
+        return shown.moments.indices.dropLast(shown.moments.count > 1 ? 1 : 0).reduce(into: []) { maskings, index in
+            let opacities = shown.values[index] + shown.values[min(index + 1, shown.values.count - 1)]
             let masking: Masking =
                 opacities.allSatisfy { $0 == .solid } ? .clipped : opacities.allSatisfy { $0 == 0 } ? .hidden : .blended
             if maskings.last?.1 != masking { maskings.append((shown.moments[index], masking)) }
