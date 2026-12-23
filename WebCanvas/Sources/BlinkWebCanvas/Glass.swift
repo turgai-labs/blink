@@ -37,11 +37,11 @@ final class CanvasGlass {
         (self.gl, self.framebuffer) = (gl, framebuffer)
     }
 
-    /// Draws glass in the shape of what's drawn on `shape`, over what's drawn on `behind`, the canvas `context` draws
+    /// Draws glass in the shape of what's drawn on `shape`, whose corner is at `corner` of the scene, over what's drawn on `behind`, the canvas `context` draws
     /// on: its shape's textures kept while its key holds, every pass in the glass's area alone.
     func draw(
-        _ look: Picture.Glass, key: GlassMap.Key, of identity: Identity, shape: CanvasElement, behind: CanvasContext,
-        in glassArea: Rect
+        _ look: Picture.Glass, key: GlassMap.Key, of identity: Identity, shape: CanvasElement,
+        at corner: (x: Int, y: Int), behind: CanvasContext, in glassArea: Rect
     ) throws(JSException) {
         let optics = GlassOptics(look.variant)
         let point = look.scale
@@ -56,7 +56,7 @@ final class CanvasGlass {
         if let kept = shapes[identity], kept.key == key, kept.size == (area.width, area.height) {
             made = kept
         } else {
-            guard let inner = try makeShape(look, optics: optics, from: shape, names: names) else { return }
+            guard let inner = try makeShape(look, optics: optics, from: shape, at: corner, names: names) else { return }
             made = (key, (area.width, area.height), phase, inner)
             shapes[identity] = made
         }
@@ -108,9 +108,9 @@ final class CanvasGlass {
     /// into its map in Swift. The radius in points of the biggest circle inside it; none when it covers nothing.
     private func makeShape(
         _ look: Picture.Glass, optics: GlassOptics, from shape: CanvasElement,
-        names: (map: String, outline: String, shadow: String)
+        at corner: (x: Int, y: Int), names: (map: String, outline: String, shadow: String)
     ) throws(JSException) -> Double? {
-        try upload(shape.jsObject, into: "shape")
+        try upload(shape.jsObject, at: corner, into: "shape")
         guard let shapeTexture = textures["shape"]?.texture else { return nil }
         _ = gl.bindFramebuffer!(GL.framebuffer, framebuffer)
         _ = gl.framebufferTexture2D!(GL.framebuffer, GL.colorAttachment0, GL.texture2D, shapeTexture, 0)
@@ -149,12 +149,13 @@ final class CanvasGlass {
 
     /// The glass's area of a canvas into the same place of a texture as big as this one, top row first: the rest is
     /// never read, and for a small glass is most of the canvas.
-    private func upload(_ source: JSObject, into name: String) throws(JSException) {
+    private func upload(_ source: JSObject, at corner: (x: Int, y: Int) = (0, 0), into name: String) throws(JSException)
+    {
         let texture = try self.texture(name, format: GL.rgba8, size: (width, height))
         _ = gl.bindTexture!(GL.texture2D, texture)
         let (x, y) = (Double(area.x), Double(area.y))
-        _ = gl.pixelStorei!(GL.unpackSkipPixels, x)
-        _ = gl.pixelStorei!(GL.unpackSkipRows, y)
+        _ = gl.pixelStorei!(GL.unpackSkipPixels, x - Double(corner.x))
+        _ = gl.pixelStorei!(GL.unpackSkipRows, y - Double(corner.y))
         _ = gl.texSubImage2D.function?(
             this: gl,
             arguments: [

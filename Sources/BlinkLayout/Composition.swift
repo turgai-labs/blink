@@ -95,6 +95,34 @@ public struct Rect: Hashable {
     }
 }
 
+extension Rect {
+    private init(left: Double, top: Double, right: Double, bottom: Double) {
+        self.init(
+            origin: Point(x: left, y: top),
+            size: Size(width: Distance(clamping: right - left), height: Distance(clamping: bottom - top)))
+    }
+    private var right: Double { origin.x + size.width.points }
+    private var bottom: Double { origin.y + size.height.points }
+
+    /// The same, so much bigger on every side.
+    public func grown(by edge: Double) -> Rect {
+        Rect(left: origin.x - edge, top: origin.y - edge, right: right + edge, bottom: bottom + edge)
+    }
+    func moved(x: Double, y: Double) -> Rect { Rect(origin: Point(x: origin.x + x, y: origin.y + y), size: size) }
+    /// The smallest that holds both.
+    func joined(_ other: Rect) -> Rect {
+        Rect(
+            left: min(origin.x, other.origin.x), top: min(origin.y, other.origin.y), right: max(right, other.right),
+            bottom: max(bottom, other.bottom))
+    }
+    /// What's in both; none when they don't meet.
+    func shared(_ other: Rect) -> Rect? {
+        let (left, top) = (max(origin.x, other.origin.x), max(origin.y, other.origin.y))
+        let (right, bottom) = (min(right, other.right), min(bottom, other.bottom))
+        return left < right && top < bottom ? Rect(left: left, top: top, right: right, bottom: bottom) : nil
+    }
+}
+
 /// A scene laid out, a composition as Lottie and After Effects have them: its elements as layers, where they are and how
 /// big they are in points, each value still a track.
 /// Laid out once, before time, as Core Animation lays out once and then animates: how big an element naturally is and
@@ -827,6 +855,35 @@ public struct Picture {
         return Rect(
             origin: Point(x: left, y: top),
             size: Size(width: Distance(clamping: right - left), height: Distance(clamping: bottom - top)))
+    }
+
+    /// A rectangle, in the scene's points, that nothing the items draw is outside of: their blurs and shadows, their
+    /// strokes' corners, and letters that reach out of their line too. Never too small, though it can be bigger than
+    /// what shows; none when nothing does.
+    public static func reach(of items: [Item]) -> Rect? {
+        var all: Rect?
+        for item in items {
+            let own: Rect? =
+                switch item {
+                case .box(let box): bounds(of: [item])?.grown(by: box.stroke?.width.points ?? 0)
+                case .path(let painted): bounds(of: [item])?.grown(by: painted.stroke?.width.points ?? 0)
+                case .text(let text): bounds(of: [item])?.grown(by: text.size.height.points / 2)
+                case .masked(let masked):
+                    reach(of: masked.items).flatMap { items in reach(of: masked.mask).flatMap(items.shared) }
+                case .filtered(let filtered):
+                    switch filtered.filter {
+                    case .blur(let radius): reach(of: filtered.items)?.grown(by: 3 * radius.points)
+                    case .shadow(_, let radius, let offset):
+                        reach(of: filtered.items).map {
+                            $0.joined($0.grown(by: 3 * radius.points).moved(x: offset.x, y: offset.y))
+                        }
+                    case .glass(let look): area(of: filtered, look)
+                    }
+                }
+            guard let own else { continue }
+            all = all?.joined(own) ?? own
+        }
+        return all
     }
 
     /// Items and every item they hold, those behind first.

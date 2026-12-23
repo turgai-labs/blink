@@ -10,8 +10,8 @@ public import JavaScriptKit
 /// items on.
 public final class CanvasRenderer {
     private let context: CanvasContext
-    /// Canvases to draw layers on before they're shown, two for each depth of masking, made when first needed.
-    private var layers: [(canvas: CanvasElement, context: CanvasContext)] = []
+    /// Canvases to draw layers on before they're shown, made when first needed.
+    private var layers: [LayerKind: (canvas: CanvasElement, context: CanvasContext)] = [:]
     private var size = Size.zero
     /// The scene's pictures as the page loads them, by their names.
     private var images: [String: CanvasImage] = [:]
@@ -119,25 +119,25 @@ public final class CanvasRenderer {
     public func draw(_ picture: Picture) throws(JSException) {
         if picture.size != size {
             // Layers made for another size are made again.
-            (size, layers) = (picture.size, [])
+            (size, layers) = (picture.size, [:])
         }
         try context.setTransform(1, 0, 0, 1, 0, 0)
         try context.setGlobalAlpha(1)
         try context.setFillStyle(Self.css(picture.background))
         try context.fillRect(0, 0, size.width.points, size.height.points)
         drewEveryFrame = true
-        try draw(picture.items, on: context, depth: 0)
+        try draw(picture.items, on: Surface(context: context, x: 0, y: 0), depth: 0)
     }
 
     /// Items in order, those behind first.
-    private func draw(_ items: [Picture.Item], on context: CanvasContext, depth: Int) throws(JSException) {
+    private func draw(_ items: [Picture.Item], on surface: Surface, depth: Int) throws(JSException) {
         for item in items {
             switch item {
-            case .box(let box): try draw(box, on: context)
-            case .text(let text): try draw(text, on: context)
-            case .path(let painted): try draw(painted, on: context)
-            case .masked(let masked): try draw(masked, on: context, depth: depth)
-            case .filtered(let filtered): try draw(filtered, on: context, depth: depth)
+            case .box(let box): try draw(box, on: surface)
+            case .text(let text): try draw(text, on: surface)
+            case .path(let painted): try draw(painted, on: surface)
+            case .masked(let masked): try draw(masked, on: surface, depth: depth)
+            case .filtered(let filtered): try draw(filtered, on: surface, depth: depth)
             }
         }
     }
@@ -146,13 +146,12 @@ public final class CanvasRenderer {
     /// the canvas's own, of all the layer shows. A blur is the canvas's filter where it has one; where it doesn't,
     /// as Safari's doesn't, the layer is drawn small and enlarged again, which softens it about as much but isn't
     /// the same blur.
-    private func draw(_ filtered: Picture.Filtered, on context: CanvasContext, depth: Int) throws(JSException) {
-        let held = try layer(depth * 2)
-        try held.context.setTransform(1, 0, 0, 1, 0, 0)
-        try held.context.setGlobalCompositeOperation("source-over")
-        try held.context.clearRect(0, 0, size.width.points, size.height.points)
-        try draw(filtered.items, on: held.context, depth: depth + 1)
-        try context.setTransform(1, 0, 0, 1, 0, 0)
+    private func draw(_ filtered: Picture.Filtered, on surface: Surface, depth: Int) throws(JSException) {
+        let context = surface.context
+        guard let (area, part) = try part(for: filtered) else { return }
+        let held = try layer(for: part, depth: depth)
+        try draw(filtered.items, on: held.surface, depth: depth + 1)
+        try surface.place()
         try context.setGlobalAlpha(1)
         switch filtered.filter {
         case .shadow(let color, let radius, let offset):
@@ -160,7 +159,7 @@ public final class CanvasRenderer {
             try context.setShadowBlur(radius.points * 2)
             try context.setShadowOffsetX(offset.x)
             try context.setShadowOffsetY(offset.y)
-            try context.drawCanvas(held.canvas, 0, 0)
+            try draw(part, of: held.canvas, on: context)
             try context.setShadowColor("transparent")
         case .glass(let look):
             if glass == nil { glass = try CanvasGlass(width: Int(size.width.points), height: Int(size.height.points)) }
@@ -168,22 +167,24 @@ public final class CanvasRenderer {
                 try pageConsole.error("Blink: this page has no WebGL 2 to draw glass with")
                 return
             }
-            guard let area = Picture.area(of: filtered, look) else { return }
             try glass.draw(
                 look, key: GlassMap.Key(filtered, look, in: area), of: filtered.identity, shape: held.canvas,
-                behind: context, in: area)
+                at: (Int(part.x), Int(part.y)), behind: context, in: area)
         case .blur(let radius) where radius.points < 0.01:
-            try context.drawCanvas(held.canvas, 0, 0)
+            try draw(part, of: held.canvas, on: context)
         case .blur(let radius) where try hasFilter():
             try context.setFilter("blur(\(Self.number(radius.points))px)")
-            try context.drawCanvas(held.canvas, 0, 0)
+            try draw(part, of: held.canvas, on: context)
             try context.setFilter("none")
         case .blur(let radius):
             // Drawn half as big, and half again, until each pixel is so many of the layer's, then enlarged back by
             // doubles: each step spreads every point over its neighbours.
             var (current, left, step) = (held.canvas, radius.points * Self.shrinkPerDeviation, 0)
+            guard left > 1.0001 else {
+                return try draw(part, of: held.canvas, on: context)
+            }
             var sizes: [(width: Double, height: Double)] = []
-            var (width, height) = (size.width.points, size.height.points)
+            var (width, height) = (part.width, part.height)
             while left > 1.0001 {
                 let by = min(2, left)
                 left /= by
@@ -192,7 +193,12 @@ public final class CanvasRenderer {
                 // Setting its size empties it.
                 try small.canvas.setWidth(width)
                 try small.canvas.setHeight(height)
-                try small.context.drawCanvasScaled(current, 0, 0, width, height)
+                if step == 0 {
+                    try small.context.drawCanvasPart(
+                        current, 0, 0, part.width, part.height, 0, 0, width, height)
+                } else {
+                    try small.context.drawCanvasScaled(current, 0, 0, width, height)
+                }
                 sizes.append((width, height))
                 (current, step) = (small.canvas, step + 1)
             }
@@ -203,7 +209,7 @@ public final class CanvasRenderer {
                 try onto.context.drawCanvasScaled(current, 0, 0, sizes[larger].width, sizes[larger].height)
                 current = onto.canvas
             }
-            try context.drawCanvasScaled(current, 0, 0, size.width.points, size.height.points)
+            try context.drawCanvasScaled(current, part.x, part.y, part.width, part.height)
         }
     }
 
@@ -231,44 +237,134 @@ public final class CanvasRenderer {
         return smalls[step]
     }
 
+    /// A canvas and where in the scene its corner is: everything's drawn at its own place in the scene, on the scene's
+    /// canvas as on a layer that's only as big as what it holds.
+    private struct Surface {
+        let context: CanvasContext
+        let x, y: Double
+
+        /// The canvas's space moved to a point of the scene.
+        func place(at point: Point = .zero) throws(JSException) {
+            try context.setTransform(1, 0, 0, 1, point.x - x, point.y - y)
+        }
+    }
+
+    /// What a layer's canvas is kept by: how deep in others it is, whether it's a mask's, and its size.
+    private struct LayerKind: Hashable {
+        let depth: Int
+        let isMask: Bool
+        let width, height: Double
+    }
+
+    /// A part of the scene in whole points, which are the canvas's pixels.
+    private struct Part {
+        let x, y, width, height: Double
+    }
+
+    /// The part a rectangle is in, its edges on every so many pixels; none when it's outside the canvas.
+    private func part(of area: Rect, on grid: Double = 1) -> Part? {
+        func span(_ from: Double, _ length: Distance, in whole: Distance) -> (from: Double, length: Double)? {
+            let low = max(0, (from / grid).rounded(.down) * grid)
+            let high = min(whole.points, ((from + length.points) / grid).rounded(.up) * grid)
+            return low < high ? (low, high - low) : nil
+        }
+        guard let across = span(area.origin.x, area.size.width, in: size.width),
+            let down = span(area.origin.y, area.size.height, in: size.height)
+        else { return nil }
+        return Part(x: across.from, y: down.from, width: across.length, height: down.length)
+    }
+
+    /// Where filtered items are drawn, and the part of the scene their layer has to hold to filter them: glass's own
+    /// area, or what they reach. A blur made by drawing small needs what it spreads over too, its edges on the halved
+    /// pixels, so those are the same wherever the items are.
+    private func part(for filtered: Picture.Filtered) throws(JSException) -> (area: Rect, part: Part)? {
+        let area: Rect?
+        var (edge, grid) = (0.0, 1.0)
+        switch filtered.filter {
+        case .glass(let look): (area, edge) = (Picture.area(of: filtered, look), 1)
+        // With the shadow itself, which Safari draws only within the part.
+        case .shadow: area = Picture.reach(of: [.filtered(filtered)])
+        case .blur(let radius):
+            area = Picture.reach(of: filtered.items)
+            if try !hasFilter() {
+                edge = 3 * radius.points
+                while grid * 2 <= radius.points * Self.shrinkPerDeviation { grid *= 2 }
+            }
+        }
+        guard let area, let part = part(of: area.grown(by: edge), on: grid) else { return nil }
+        return (area, Self.hasGlass(filtered.items) ? whole : part)
+    }
+
+    /// A layer's part drawn where it is.
+    private func draw(_ part: Part, of layer: CanvasElement, on context: CanvasContext) throws(JSException) {
+        try context.drawCanvasPart(
+            layer, 0, 0, part.width, part.height, part.x, part.y, part.width, part.height)
+    }
+
     /// Masked items: drawn on a layer of their own, kept only where the mask's items, drawn on another, are opaque,
     /// then drawn where they belong.
-    private func draw(_ masked: Picture.Masked, on context: CanvasContext, depth: Int) throws(JSException) {
-        let (held, mask) = (try layer(depth * 2), try layer(depth * 2 + 1))
-        for layer in [held, mask] {
-            try layer.context.setTransform(1, 0, 0, 1, 0, 0)
-            try layer.context.setGlobalCompositeOperation("source-over")
-            try layer.context.clearRect(0, 0, size.width.points, size.height.points)
-        }
-        try draw(masked.items, on: held.context, depth: depth + 1)
-        try draw(masked.mask, on: mask.context, depth: depth + 1)
-        try held.context.setTransform(1, 0, 0, 1, 0, 0)
-        try held.context.setGlobalAlpha(1)
-        try held.context.setGlobalCompositeOperation("destination-in")
-        try held.context.drawCanvas(mask.canvas, 0, 0)
-        try context.setTransform(1, 0, 0, 1, 0, 0)
-        try context.setGlobalAlpha(1)
-        try context.drawCanvas(held.canvas, 0, 0)
+    private func draw(_ masked: Picture.Masked, on surface: Surface, depth: Int) throws(JSException) {
+        guard let reach = Picture.reach(of: [.masked(masked)]), var part = part(of: reach) else { return }
+        if Self.hasGlass(masked.items + masked.mask) { part = whole }
+        let (held, mask) = (try layer(for: part, depth: depth), try layer(for: part, depth: depth, isMask: true))
+        try draw(masked.items, on: held.surface, depth: depth + 1)
+        try draw(masked.mask, on: mask.surface, depth: depth + 1)
+        try held.surface.place()
+        try held.surface.context.setGlobalAlpha(1)
+        try held.surface.context.setGlobalCompositeOperation("destination-in")
+        try draw(part, of: mask.canvas, on: held.surface.context)
+        try surface.place()
+        try surface.context.setGlobalAlpha(1)
+        try draw(part, of: held.canvas, on: surface.context)
     }
 
-    private func layer(_ index: Int) throws(JSException) -> (canvas: CanvasElement, context: CanvasContext) {
-        while layers.count <= index {
+    private var whole: Part { Part(x: 0, y: 0, width: size.width.points, height: size.height.points) }
+
+    /// Whether there's glass among items: it's drawn from all that's behind it, on a canvas as big as the scene.
+    private static func hasGlass(_ items: [Picture.Item]) -> Bool {
+        Picture.everyItem(of: items).contains {
+            if case .filtered(let filtered) = $0, case .glass = filtered.filter { true } else { false }
+        }
+    }
+
+    /// An empty layer for a part of the scene. Its canvas is about as big, as a browser copies all of one each time
+    /// it's drawn and then drawn on again, and is kept for every layer of about that size.
+    private func layer(for part: Part, depth: Int, isMask: Bool = false) throws(JSException) -> (
+        canvas: CanvasElement, surface: Surface
+    ) {
+        func room(for length: Double, in whole: Distance) -> Double {
+            var room = 64.0
+            while room < length { room *= 2 }
+            return min(room, whole.points)
+        }
+        let kind = LayerKind(
+            depth: depth, isMask: isMask, width: room(for: part.width, in: size.width),
+            height: room(for: part.height, in: size.height))
+        let layer: (canvas: CanvasElement, context: CanvasContext)
+        if let made = layers[kind] {
+            layer = made
+        } else {
             let canvas = try pageDocument.createElement("canvas")
-            try canvas.setWidth(size.width.points)
-            try canvas.setHeight(size.height.points)
-            layers.append((canvas, try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))))
+            try canvas.setWidth(kind.width)
+            try canvas.setHeight(kind.height)
+            layer = (canvas, try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3")))
+            layers[kind] = layer
         }
-        return layers[index]
+        try layer.context.setTransform(1, 0, 0, 1, 0, 0)
+        try layer.context.setGlobalCompositeOperation("source-over")
+        try layer.context.clearRect(0, 0, kind.width, kind.height)
+        return (layer.canvas, Surface(context: layer.context, x: part.x, y: part.y))
     }
 
-    private func draw(_ box: Picture.Box, on context: CanvasContext) throws(JSException) {
-        if let whole = box.whole { return try draw(whole, opacity: box.opacity, on: context) }
-        try around(box.center, turned: box.rotation, opacity: box.opacity, on: context)
+    private func draw(_ box: Picture.Box, on surface: Surface) throws(JSException) {
+        let context = surface.context
+        if let whole = box.whole { return try draw(whole, opacity: box.opacity, on: surface) }
+        try around(box.center, turned: box.rotation, opacity: box.opacity, on: surface)
         let (width, height) = (box.size.width.points, box.size.height.points)
         try context.beginPath()
         try context.roundRect(-width / 2, -height / 2, width, height, box.radius.points)
         // The box is traced turned already; its gradient's ends are points of the scene.
-        try context.setTransform(1, 0, 0, 1, 0, 0)
+        try surface.place()
         guard let stroke = box.stroke else { return try fill(box.paint, on: context) }
         guard try setStroke(box.paint, width: stroke.width, cap: stroke.cap, on: context) else { return }
         try context.setLineDash([])
@@ -340,8 +436,9 @@ public final class CanvasRenderer {
         return made
     }
 
-    private func draw(_ text: Picture.Text, on context: CanvasContext) throws(JSException) {
-        try around(text.center, turned: text.rotation, opacity: text.opacity, on: context)
+    private func draw(_ text: Picture.Text, on surface: Surface) throws(JSException) {
+        let context = surface.context
+        try around(text.center, turned: text.rotation, opacity: text.opacity, on: surface)
         let family =
             switch text.font.face {
             case .system: "system-ui"
@@ -370,8 +467,9 @@ public final class CanvasRenderer {
     }
 
     /// A picture as it is, turned around its middle.
-    private func draw(_ image: Picture.Image, opacity: Opacity, on context: CanvasContext) throws(JSException) {
-        try around(image.center, turned: image.rotation, opacity: opacity, on: context)
+    private func draw(_ image: Picture.Image, opacity: Opacity, on surface: Surface) throws(JSException) {
+        let context = surface.context
+        try around(image.center, turned: image.rotation, opacity: opacity, on: surface)
         let (width, height) = (image.size.width.points, image.size.height.points)
         switch image.content {
         case .image(let asset):
@@ -393,8 +491,9 @@ public final class CanvasRenderer {
         return shown.frame
     }
 
-    private func draw(_ shape: Picture.PaintedPath, on context: CanvasContext) throws(JSException) {
-        try context.setTransform(1, 0, 0, 1, 0, 0)
+    private func draw(_ shape: Picture.PaintedPath, on surface: Surface) throws(JSException) {
+        let context = surface.context
+        try surface.place()
         try context.setGlobalAlpha(shape.opacity.value)
         guard let stroke = shape.stroke else {
             try trace(shape.path, on: context)
@@ -444,12 +543,12 @@ public final class CanvasRenderer {
     }
 
     /// The canvas's space moved to a point and turned around it, drawing this opaque.
-    private func around(_ center: Point, turned rotation: Angle, opacity: Opacity, on context: CanvasContext)
+    private func around(_ center: Point, turned rotation: Angle, opacity: Opacity, on surface: Surface)
         throws(JSException)
     {
-        try context.setTransform(1, 0, 0, 1, center.x, center.y)
-        try context.rotate(rotation.radians)
-        try context.setGlobalAlpha(opacity.value)
+        try surface.place(at: center)
+        try surface.context.rotate(rotation.radians)
+        try surface.context.setGlobalAlpha(opacity.value)
     }
 
     /// A colour as CSS writes Display P3, which Blink's colours are in.

@@ -1362,6 +1362,22 @@ struct LineTests {
         #expect(SVGRenderer.drawing(of: composition).contains("stroke=\"url(#blink-picture"))
     }
 
+    /// A canvas only as big as this would cut off what's outside it.
+    @Test func whatItemsReachHoldsTheirShadowsAndEndsAtTheirMasks() throws {
+        func reach(@ElementBuilder _ content: () -> Elements) throws -> Rect {
+            let scene = Scene(size: Size(width: 400, height: 400), length: .seconds(1)) { content() }
+            let picture = Composition(scene, measure: CompositionTests.measure).picture(at: .start)
+            return try #require(Picture.reach(of: picture.items))
+        }
+        let box = Rectangle().size(Size(width: 100, height: 100)).fill(.white)
+        let shadowed = try reach { box.shadow(color: .black, radius: 10, x: 0, y: 50).at(Point(x: 200, y: 200)) }
+        #expect(shadowed == Rect(origin: Point(x: 120, y: 150), size: Size(width: 160, height: 180)))
+        let masked = try reach {
+            box.mask { Rectangle().size(Size(width: 40, height: 40)).fill(.white) }.at(Point(x: 200, y: 200))
+        }
+        #expect(masked == Rect(origin: Point(x: 180, y: 180), size: Size(width: 40, height: 40)))
+    }
+
     @Test func aPlaceGivenByAFunctionIsFollowed() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             Rectangle().size(Size(width: 10, height: 10)).at(
