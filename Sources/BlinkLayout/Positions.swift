@@ -6,41 +6,45 @@ public struct Timing {
     /// When its time starts in the scene's, while every run it's in only shifts it; none once one does more.
     public let shift: Moment?
     /// Its own moment at a moment of the scene's; before its time starts, its first.
-    public let own: (_ scene: Moment) -> Moment
+    public let own: (_ scene: Moment, Inputs) -> Moment
     /// Its own moment at a moment of the scene's, while every run it's in shows; none while one doesn't.
     public let shown: (_ scene: Moment, Inputs) -> Moment?
     /// Where changes on its own time are on the scene's, up to a moment of the scene's.
-    private let onScene: (_ own: Changes, _ end: Moment) -> Changes
+    private let onScene: (_ own: Changes, _ end: Moment, Inputs) -> Changes
     /// The latest its own time gets to by a moment of the scene's.
-    private let latest: (_ end: Moment) -> Moment
+    private let latest: (_ end: Moment, Inputs) -> Moment
 
     /// The scene's own time, read as it is.
     public static var scene: Timing {
         Timing(
-            shift: .start, own: { $0 }, shown: { scene, _ in scene }, onScene: { own, _ in own }, latest: { $0 })
+            shift: .start, own: { scene, _ in scene }, shown: { scene, _ in scene }, onScene: { own, _, _ in own },
+            latest: { end, _ in end })
     }
 
     /// Where a course on its own time changes on the scene's, until a moment: each time its own time gets there, and
     /// where that starts again.
-    public func onScene(_ own: Changes, until end: Moment) -> Changes { onScene(own, end) }
+    public func onScene(_ own: Changes, until end: Moment, _ inputs: Inputs) -> Changes { onScene(own, end, inputs) }
 
     /// The timing of what's in a run held by what has this timing.
     public func inside(_ window: Run.Window) -> Timing {
         let shown: (Moment, Inputs) -> Moment? = { [shown] scene, inputs in
             shown(scene, inputs).flatMap { window.moment(at: $0, inputs) }
         }
-        let onScene: (Changes, Moment) -> Changes = { [onScene, latest] own, end in
-            onScene(window.held(own, until: latest(end)), end)
+        let onScene: (Changes, Moment, Inputs) -> Changes = { [onScene, latest] own, end, inputs in
+            onScene(window.held(own, until: latest(end, inputs), inputs), end, inputs)
         }
-        let latest: (Moment) -> Moment = { [latest] end in window.latest(by: latest(end)) }
+        let latest: (Moment, Inputs) -> Moment = { [latest] end, inputs in
+            window.latest(by: latest(end, inputs), inputs)
+        }
         if let shift, window.isShift {
             let start = shift.advanced(by: window.start.sinceStart)
             return Timing(
-                shift: start, own: { Moment(sinceStart: $0.since(start)) }, shown: shown, onScene: onScene,
+                shift: start, own: { scene, _ in Moment(sinceStart: scene.since(start)) }, shown: shown,
+                onScene: onScene,
                 latest: latest)
         }
         return Timing(
-            shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) }, shown: shown, onScene: onScene,
+            shift: nil, own: { [own] in window.heldMoment(at: own($0, $1), $1) }, shown: shown, onScene: onScene,
             latest: latest)
     }
 
@@ -60,8 +64,8 @@ extension Run.Window {
     private static var past: Duration { .microseconds(1) }
 
     /// The latest its own time gets to by a moment of its holder's.
-    fileprivate func latest(by end: Moment) -> Moment {
-        let latest = paced(until: end).map { $0.own }.max() ?? .start
+    fileprivate func latest(by end: Moment, _ inputs: Inputs) -> Moment {
+        let latest = paced(until: end, inputs).map { $0.own }.max() ?? .start
         guard let loop, loop > .zero else { return latest }
         return min(latest, .start + loop)
     }
@@ -69,7 +73,7 @@ extension Run.Window {
     /// Its time before it starts again, at moments since it started, so that it goes one way between two: at each turn
     /// of a rate or a track of Blink's own curves, exactly; of a function of one's own, which could turn anywhere, at
     /// steps, so one that turns twice inside a step is taken to go one way through it.
-    private func paced(until end: Moment) -> [(since: Moment, own: Moment)] {
+    private func paced(until end: Moment, _ inputs: Inputs) -> [(since: Moment, own: Moment)] {
         let last = max(.start, Moment(sinceStart: end.since(start)))
         switch pace {
         case .rate(let rate): return [(.start, .start), (last, Moment(sinceStart: last.sinceStart.scaled(by: rate)))]
@@ -90,7 +94,7 @@ extension Run.Window {
                 turns = zip(changes, changes.dropFirst()).flatMap { [$0] + Self.steps(from: $0, to: $1) }
             }
             turns = turns.filter { $0 < last } + [last]
-            return turns.map { ($0, course.value(at: $0, .none)) }
+            return turns.map { ($0, course.value(at: $0, inputs)) }
         }
     }
 
@@ -101,10 +105,10 @@ extension Run.Window {
 
     /// Where changes on its own time are on its holder's, up to a moment of the holder's: each time its time gets
     /// there, whichever way it runs, and where its pace changes or it starts again.
-    fileprivate func held(_ own: Changes, until end: Moment) -> Changes {
+    fileprivate func held(_ own: Changes, until end: Moment, _ inputs: Inputs) -> Changes {
         func onHolder(_ since: Changes) -> Changes { since.advanced(by: start.sinceStart) }
         guard !isShift else { return onHolder(own) }
-        let paced = paced(until: end)
+        let paced = paced(until: end, inputs)
         let (first, last) = (paced.map { $0.own }.min() ?? .start, paced.map { $0.own }.max() ?? .start)
         var goals = own
         if let loop, loop > .zero {
@@ -125,7 +129,11 @@ extension Run.Window {
                     var (low, high) = (from.since, to.since)
                     while high.since(low) > .nanoseconds(1) {
                         let middle = low.advanced(by: high.since(low) / 2)
-                        if (course.value(at: middle, .none) < goal) == isForward { low = middle } else { high = middle }
+                        if (course.value(at: middle, inputs) < goal) == isForward {
+                            low = middle
+                        } else {
+                            high = middle
+                        }
                     }
                     return high
                 }
@@ -153,7 +161,7 @@ struct Loudness {
     func given(_ volumes: [Animated<Volume>], muted: Bool, on timing: Timing) -> Loudness {
         guard muted || !volumes.isEmpty else { return self }
         return Loudness(isMuted: isMuted || muted) { [volume] scene, inputs in
-            let own = timing.own(scene)
+            let own = timing.own(scene, inputs)
             return Volume(
                 clamping: volumes.reduce(volume(scene, inputs).value) { $0 * $1.value(at: own, inputs).value })
         }

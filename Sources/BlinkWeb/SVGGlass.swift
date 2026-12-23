@@ -117,7 +117,8 @@ extension SVGRenderer.Drawing {
             let rects = rectangles(shape.outline, size: layer.size, timing: timing),
             rects.moments.indices.allSatisfy({ index in
                 rects.values[index].origin == .zero
-                    && rects.values[index].size == layer.size.value(at: timing.own(rects.moments[index]), inputs)
+                    && rects.values[index].size
+                        == layer.size.value(at: timing.own(rects.moments[index], inputs), inputs)
             })
         else { return nil }
         let radii = rects.map(\.radius)
@@ -166,8 +167,8 @@ extension SVGRenderer.Drawing {
                     ? .constant(Measures(size: sizes.values[0], radius: box.values[0]))
                     : sampled(at: [layer.size.changes, outline(of: layer)], on: timing) { moment in
                         Measures(
-                            size: layer.size.value(at: timing.own(moment), inputs),
-                            radius: radius(of: layer, at: timing.own(moment)))
+                            size: layer.size.value(at: timing.own(moment, inputs), inputs),
+                            radius: radius(of: layer, at: timing.own(moment, inputs)))
                     }
             } ?? .constant(Measures(size: sizes.values[0], radius: .zero))
         let softness = measures.map { optics.softness(inner: $0.inner) }
@@ -367,7 +368,7 @@ extension SVGRenderer.Drawing {
         /// A point of the scene's in the glass's own space.
         func own(_ point: Point, at moment: Moment) -> Point {
             zip(chain, timings).reduce(point) { point, link in
-                let (layer, own) = (link.0, link.1.own(moment))
+                let (layer, own) = (link.0, link.1.own(moment, inputs))
                 let position = layer.position.value(own: own, scene: moment, inputs)
                 let anchor = layer.anchor.value(own: own, scene: moment, inputs)
                 let (x, y) = (point.x - position.x, point.y - position.y)
@@ -382,11 +383,13 @@ extension SVGRenderer.Drawing {
         let changes = zip(chain, timings).reduce(Changes.none) { all, link in
             let (layer, timing) = link
             let own = layer.rotation.changes.union(layer.scale.changes).union(layer.size.changes)
-            return all.union(timing.onScene(own, until: end)).union(layer.position.changes(timing, until: end))
-                .union(layer.anchor.changes(timing, until: end))
+            return .union([
+                all, timing.onScene(own, until: end, inputs), layer.position.changes(timing, until: end, inputs),
+                layer.anchor.changes(timing, until: end, inputs),
+            ])
         }
         let sides = keying.sampled(at: changes) { moment -> Sides in
-            let size = glass.size.value(at: timings[timings.count - 1].own(moment), inputs)
+            let size = glass.size.value(at: timings[timings.count - 1].own(moment, inputs), inputs)
             let (width, height) = (scene.size.width.points, scene.size.height.points)
             let corners = [(0, 0), (width, 0), (0, height), (width, height)].map {
                 own(Point(x: $0, y: $1), at: moment)
@@ -477,7 +480,7 @@ extension SVGRenderer.Drawing {
         var holder = Timing.scene
         var starts = Changes.none
         for window in chain.flatMap({ $0.windows.reversed() }) {
-            starts = starts.union(holder.onScene(window.showing, until: end))
+            starts = starts.union(holder.onScene(window.showing, until: end, inputs))
             holder = holder.inside(window)
         }
         for scene in still.map({ [$0] }) ?? Changes(moments: evenly).union(starts).moments {

@@ -109,7 +109,7 @@ struct Space {
     /// Otherwise it's looked up at the scene's moment, the one every element shares.
     private func course(of placing: Placing, _ read: @escaping (inout Evaluation, Moment) -> Point) -> Course<Point> {
         guard refersToStill(placing) else {
-            return .following(Followed(in: self, changes: { changes(of: placing) }, read))
+            return .following(Followed(in: self, changes: { changes(of: placing, $0) }, read))
         }
         // Nothing it refers to moves, so where those are at one moment is where they always are.
         return .own(
@@ -124,7 +124,7 @@ struct Space {
     /// Whether all a placement refers to is known ahead, and none of that ever moves.
     private func refersToStill(_ placing: Placing) -> Bool {
         switch placing.placement {
-        case .constant, .track: parts(of: placing).allSatisfy { isStill($0) }
+        case .constant, .track: parts(of: placing, .none).allSatisfy { isStill($0) }
         case .input, .derived: false
         }
     }
@@ -134,7 +134,7 @@ struct Space {
         // One that isn't known yet is being found, for something it's placed by itself: constants placed by each
         // other, which stop as they're worked out.
         case .position, .anchor: still[part] ?? true
-        case .size, .scale, .rotation, .start: read(part).isConstant
+        case .size, .scale, .rotation, .start: read(part, .none).isConstant
         }
     }
 
@@ -154,7 +154,7 @@ struct Space {
         guard still[part] == nil else { return }
         still[part] = placing.placement.isConstant
         guard placing.placement.isConstant else { return }
-        for other in parts(of: placing) {
+        for other in parts(of: placing, .none) {
             findStill(other)
             guard isStill(other) else {
                 still[part] = false
@@ -164,11 +164,11 @@ struct Space {
     }
 
     /// Where a placement worked out from others changes in the scene.
-    private func changes(of placing: Placing) -> Changes {
+    private func changes(of placing: Placing, _ inputs: Inputs) -> Changes {
         .union(
-            [layers[placing.layer.index].timing.onScene(placing.placement.changes, until: end)]
-                + reads(of: placing).filter { !$0.changes.moments.isEmpty }.map {
-                    layers[$0.layer.index].timing.onScene($0.changes, until: end)
+            [layers[placing.layer.index].timing.onScene(placing.placement.changes, until: end, inputs)]
+                + reads(of: placing, inputs).filter { !$0.changes.moments.isEmpty }.map {
+                    layers[$0.layer.index].timing.onScene($0.changes, until: end, inputs)
                 })
     }
 
@@ -198,16 +198,16 @@ struct Space {
         }
     }
 
-    private func read(_ part: Part) -> Read {
+    private func read(_ part: Part, _ inputs: Inputs) -> Read {
         switch part {
         case .position(let place):
             let placing = positioning(of: place)
-            return Read(placing.placement, of: place, from: parts(of: placing))
+            return Read(placing.placement, of: place, from: parts(of: placing, inputs))
         case .anchor(let place):
             guard case .on(let placement) = layers[place.index].anchoring else {
                 return Read(layers[place.index].size, of: place)
             }
-            return Read(placement, of: place, from: parts(of: anchoring(of: place, on: placement)))
+            return Read(placement, of: place, from: parts(of: anchoring(of: place, on: placement), inputs))
         case .size(let place): return Read(layers[place.index].size, of: place)
         case .scale(let place): return Read(layers[place.index].scale, of: place)
         case .rotation(let place): return Read(layers[place.index].rotation, of: place)
@@ -218,13 +218,13 @@ struct Space {
     /// Everything a placement is worked out from, each once, however it's come to: all a constant or a track refers
     /// to, and of a function what's seen of it. That's only for where its course changes, for an output to sample it
     /// there too: where it is never goes by it.
-    private func reads(of placing: Placing) -> [Read] {
-        var waiting = parts(of: placing)
+    private func reads(of placing: Placing, _ inputs: Inputs) -> [Read] {
+        var waiting = parts(of: placing, inputs)
         guard !waiting.isEmpty else { return [] }
         var (seen, reads) = (Set<Part>(), [Read]())
         while let part = waiting.popLast() {
             guard seen.insert(part).inserted else { continue }
-            let read = read(part)
+            let read = read(part, inputs)
             reads.append(read)
             waiting += read.from
         }
@@ -232,11 +232,11 @@ struct Space {
     }
 
     /// What a placement's values are worked out from directly.
-    private func parts(of placing: Placing) -> [Part] {
+    private func parts(of placing: Placing, _ inputs: Inputs) -> [Part] {
         let values: [Placement]
         switch placing.placement {
         case .constant(let placement): values = [placement]
-        case .input(let key): values = [key.fallback]
+        case .input(let key): values = [inputs[key]]
         case .track(let track):
             values = track.moves.reduce(into: [track.start]) { all, move in
                 all.append(move.to)
@@ -251,7 +251,7 @@ struct Space {
             let between = zip(moments, moments.dropFirst()).flatMap { from, to in
                 (1...3).map { from.advanced(by: to.since(from) * $0 / 4) }
             }
-            values = (moments + between).map { derived.value(at: $0, .none) }
+            values = (moments + between).map { derived.value(at: $0, inputs) }
         }
         // A name nothing has is only wrong of an input or a function if it's what's read, which these may never be.
         let isSeen =
@@ -342,7 +342,7 @@ struct Space {
     func frame(of identity: Identity, at moment: Moment) -> MatchedMove.Frame {
         let place = place(of: identity)
         let laid = layers[place.index]
-        let own = laid.timing.own(moment)
+        let own = laid.timing.own(moment, .none)
         let size = laid.size.value(at: own, .none)
         var evaluation = Evaluation(in: self, .none)
         func corner(_ x: Double, _ y: Double) -> Point {
@@ -351,7 +351,8 @@ struct Space {
         return MatchedMove.Frame(
             origin: corner(0, 0), across: corner(1, 0), down: corner(0, 1), size: size,
             scale: layers.ancestors(of: place).reduce(1.0) { scale, holder in
-                scale * layers[holder.index].scale.value(at: layers[holder.index].timing.own(moment), .none).factor
+                scale
+                    * layers[holder.index].scale.value(at: layers[holder.index].timing.own(moment, .none), .none).factor
             },
             outline: laid.content?.outline?.value(at: own, .none), color: laid.content?.color?.value(at: own, .none))
     }
@@ -404,7 +405,7 @@ struct Evaluation {
     mutating func point(of placing: Space.Placing, at scene: Moment) -> Point {
         let timing = space.layers[placing.layer.index].timing
         return point(
-            placing.placement.value(at: timing.own(scene), inputs), of: placing, at: timing.following(scene))
+            placing.placement.value(at: timing.own(scene, inputs), inputs), of: placing, at: timing.following(scene))
     }
 
     /// The point a placement's value says, everything it refers to being where it is at a moment of the scene's.
@@ -512,7 +513,7 @@ struct Evaluation {
     }
 
     private func own(_ place: Space.Place, at scene: Moment) -> Moment {
-        space.layers[place.index].timing.own(scene)
+        space.layers[place.index].timing.own(scene, inputs)
     }
 }
 

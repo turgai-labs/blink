@@ -531,7 +531,7 @@ public struct Run: Element {
 
         /// The run's own moment at a moment of what holds it, shown or not: before it starts, a moment before its
         /// first.
-        public func heldMoment(at holderMoment: Moment, _ inputs: Inputs = .none) -> Moment {
+        public func heldMoment(at holderMoment: Moment, _ inputs: Inputs) -> Moment {
             own(holderMoment.since(start), inputs)
         }
 

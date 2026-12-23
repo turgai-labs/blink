@@ -36,10 +36,10 @@ extension Layer {
         func resolved(_ points: [Course<Point>]) -> Line { Line(self, points: points) }
 
         /// Where anything that makes its drawing changes in the scene, until a moment, for a layer with a timing.
-        public func changes(_ timing: Timing, until end: Moment) -> Changes {
+        public func changes(_ timing: Timing, until end: Moment, _ inputs: Inputs) -> Changes {
             let own = [trim.from.changes, trim.to.changes, coat.stroke?.width.changes, arrows?.size.changes]
-            return points.map { $0.changes(timing, until: end) }.reduce(
-                timing.onScene(own.reduce(.none) { $0.union($1 ?? .none) }, until: end)
+            return points.map { $0.changes(timing, until: end, inputs) }.reduce(
+                timing.onScene(own.reduce(.none) { $0.union($1 ?? .none) }, until: end, inputs)
             ) { $0.union($1) }
         }
 

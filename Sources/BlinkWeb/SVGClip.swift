@@ -89,7 +89,7 @@ extension SVGRenderer.Drawing {
         guard let cut else { return [(.start, .blended)] }
         let isStill = cut.opacities.allSatisfy(\.isConstant)
         func opacities(at moment: Moment) -> [Opacity] {
-            cut.opacities.map { $0.value(at: timing.own(moment), inputs) }
+            cut.opacities.map { $0.value(at: timing.own(moment, inputs), inputs) }
         }
         let shown =
             isStill

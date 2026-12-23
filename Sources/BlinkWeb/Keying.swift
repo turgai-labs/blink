@@ -61,20 +61,20 @@ struct Keying {
     func keys<Value>(_ animated: Animated<Value>, sampling drawn: Animated<Value>? = nil, timing: Timing) -> Keys<
         Value
     > {
-        if let still { return .constant(animated.value(at: timing.own(still), inputs)) }
+        if let still { return .constant(animated.value(at: timing.own(still, inputs), inputs)) }
         switch animated {
         case .constant(let value): return .constant(value)
         case .input(let key): return .constant(inputs[key])
         case .derived(let derived):
-            return sampled(at: timing.onScene(derived.changes, until: end)) {
-                derived.value(at: timing.own($0), inputs)
+            return sampled(at: timing.onScene(derived.changes, until: end, inputs)) {
+                derived.value(at: timing.own($0, inputs), inputs)
             }
         case .track(let track):
             // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
             // moment through the timing.
             guard let start = timing.shift else {
-                return sampled(at: timing.onScene(animated.changes, until: end)) {
-                    (drawn ?? animated).value(at: timing.own($0), inputs)
+                return sampled(at: timing.onScene(animated.changes, until: end, inputs)) {
+                    (drawn ?? animated).value(at: timing.own($0, inputs), inputs)
                 }
             }
             var keys = Keys.constant(track.start)

@@ -414,8 +414,8 @@ extension Composition {
         case (.constant(let extent), _): frame.mapLinearly { extent.size(filling: $0) }
         case (_, .constant(let frame)): extent.mapLinearly { $0.size(filling: frame) }
         default:
-            .function(changing: extent.changes.union(frame.changes)) { moment, _ in
-                extent.value(at: moment, .none).size(filling: frame.value(at: moment, .none))
+            .function(changing: extent.changes.union(frame.changes)) { moment, inputs in
+                extent.value(at: moment, inputs).size(filling: frame.value(at: moment, inputs))
             }
         }
     }

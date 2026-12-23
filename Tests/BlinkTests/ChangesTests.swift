@@ -87,12 +87,12 @@ struct ChangesTests {
             Issue.record("it doesn't follow")
             return
         }
-        let across = Self.keying.keys(followed.map(\.x).onScene, timing: .scene)
+        let across = Self.keying.keys(followed.map(\.x).onScene(.none), timing: .scene)
         // The run is a layer 20 wide in the middle of the scene, and the points are in its space.
         #expect(Set(across.values) == [290, 490])
         #expect(
-            followed.onScene.changes.jumps.contains(Self.ms(1510))
-                && followed.onScene.changes.jumps.contains(Self.ms(1520)))
+            followed.onScene(.none).changes.jumps.contains(Self.ms(1510))
+                && followed.onScene(.none).changes.jumps.contains(Self.ms(1520)))
     }
 
     /// However long the scene, an event's keys are written at times of their own.
@@ -202,7 +202,7 @@ struct ChangesTests {
         var crossings = 0
         var isPast = false
         for tick in 0...40_000 {
-            let past = !(timing.own(.start + .microseconds(Int64(tick) * 100)) < jump)
+            let past = !(timing.own(.start + .microseconds(Int64(tick) * 100), .none) < jump)
             if past != isPast { (crossings, isPast) = (crossings + 1, past) }
         }
         #expect(crossings > 10)

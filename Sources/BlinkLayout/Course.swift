@@ -49,10 +49,10 @@ public enum Course<Value: Interpolatable> {
     }
 
     /// Where it changes in the scene, until a moment, for a layer with a timing.
-    public func changes(_ timing: Timing, until end: Moment) -> Changes {
+    public func changes(_ timing: Timing, until end: Moment, _ inputs: Inputs) -> Changes {
         switch self {
-        case .own(let animated): timing.onScene(animated.changes, until: end)
-        case .following(let followed): followed.onScene.changes
+        case .own(let animated): timing.onScene(animated.changes, until: end, inputs)
+        case .following(let followed): followed.onScene(inputs).changes
         }
     }
 }
@@ -63,10 +63,10 @@ public struct Followed<Value: Interpolatable> {
     private let space: Space
     private let read: (inout Evaluation, _ scene: Moment) -> Value
     /// Where it changes in the scene: worked out when it's asked for, as only an output that samples needs it.
-    private let changes: () -> Changes
+    private let changes: (Inputs) -> Changes
 
     init(
-        in space: Space, changes: @escaping () -> Changes, _ read: @escaping (inout Evaluation, Moment) -> Value
+        in space: Space, changes: @escaping (Inputs) -> Changes, _ read: @escaping (inout Evaluation, Moment) -> Value
     ) {
         (self.space, self.changes, self.read) = (space, changes, read)
     }
@@ -78,8 +78,11 @@ public struct Followed<Value: Interpolatable> {
         return read(&evaluation, scene)
     }
 
-    /// Its course over the scene's time, for an output that writes one.
-    public var onScene: Animated<Value> { .function(changing: changes()) { value(at: $0, $1) } }
+    /// Its course over the scene's time, for an output that writes one for these inputs: what it follows, and so where it
+    /// changes, can be theirs to say.
+    public func onScene(_ inputs: Inputs) -> Animated<Value> {
+        .function(changing: changes(inputs)) { value(at: $0, $1) }
+    }
 
     public func map<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Followed<Other> {
         Followed<Other>(in: space, changes: changes) { [read] in transform(read(&$0, $1)) }
