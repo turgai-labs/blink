@@ -14,13 +14,8 @@
             // Examples/Sources/DemoScenes/Gallery.swift, three folders down from the examples' package.
             let examples = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
             let file = examples.appending(path: "Assets/horizon.png")
-            guard let asset = ImageAsset(name: "horizon", bytes: [UInt8](try Data(contentsOf: file))) else {
-                throw Failure.notAPicture(file)
-            }
-            return asset
+            return try ImageAsset(name: "horizon", bytes: [UInt8](try Data(contentsOf: file)))
         }
-
-        enum Failure: Error { case notAPicture(URL) }
 
         /// A clock face, drawn here: a circle in two arcs, and its hands.
         static var clock: String { "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 7v5l3 2" }
@@ -126,7 +121,8 @@
             }
             Cell(title: "Images") {
                 RoundedRectangle(
-                    cornerRadius: Track<Distance>(24).hold(for: .seconds(1)).slowInOut(to: 150, over: .milliseconds(1500))
+                    cornerRadius: Track<Distance>(24).hold(for: .seconds(1)).slowInOut(
+                        to: 150, over: .milliseconds(1500))
                 )
                 .size(Size(width: 300, height: 300)).fill(horizon)
             }

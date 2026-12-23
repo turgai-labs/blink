@@ -15,13 +15,8 @@
             // Examples/Sources/DemoScenes/Playback.swift, three folders down from the examples' package.
             let examples = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
             let file = examples.appending(path: "Assets/Clips/demo.mp4")
-            guard let asset = VideoAsset(name: "demo", bytes: [UInt8](try Data(contentsOf: file))) else {
-                throw Failure.notAVideo(file)
-            }
-            return asset
+            return try VideoAsset(name: "demo", bytes: [UInt8](try Data(contentsOf: file)))
         }
-
-        enum Failure: Error { case notAVideo(URL) }
 
         static var ground: Color { Color(sRGB: 0x09151e) }
         static var muted: Color { Color(sRGB: 0xa0b7bf) }

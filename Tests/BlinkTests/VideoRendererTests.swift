@@ -24,10 +24,9 @@
             let old = Data("the video already here".utf8)
             try old.write(to: url)
             // A clip whose file isn't there: decoding it fails as the frame showing it is drawn.
-            let missing = try #require(
-                VideoAsset(
-                    name: "missing", url: folder.appending(path: "nowhere.mp4"), container: .mp4,
-                    pixels: (width: 64, height: 36), length: .seconds(1), hasSound: false))
+            let missing = try VideoAsset(
+                name: "missing", url: folder.appending(path: "nowhere.mp4"), container: .mp4,
+                pixels: (width: 64, height: 36), length: .seconds(1), hasSound: false)
             let scene = Scene(size: Size(width: 64, height: 36), rate: .fps30, length: .seconds(1)) {
                 Video(missing).at(Point(x: 32, y: 18))
             }

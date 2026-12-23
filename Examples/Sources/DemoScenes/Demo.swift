@@ -31,13 +31,8 @@
             // Examples/Sources/DemoScenes/Demo.swift, four folders down from Blink's package.
             let blink = (0..<4).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
             let file = blink.appending(path: "Fonts/Geist/Geist[wght].ttf")
-            guard let typeface = Typeface(name: "Geist", bytes: [UInt8](try Data(contentsOf: file))) else {
-                throw Failure.notAFont(file)
-            }
-            return typeface
+            return try Typeface(name: "Geist", bytes: [UInt8](try Data(contentsOf: file)))
         }
-
-        enum Failure: Error { case notAFont(URL) }
 
         /// A word in a chip: it shows, then flies off as its chip shrinks to a dot.
         struct Chip: Element {

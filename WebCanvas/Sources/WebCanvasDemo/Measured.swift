@@ -4,22 +4,20 @@ import BlinkLayout
 
 enum Measured {
     /// The clip at a URL, with what its file says.
-    static func clip(at url: URL) -> VideoAsset? {
-        Length(
-            Duration(
-                secondsComponent: 6,
-                attosecondsComponent: 0)
-        ).flatMap {
-            VideoAsset(
-                name: "demo", url: url, container: .mp4,
-                pixels: (width: 960, height: 540), length: $0,
-                hasSound: true)
-        }
+    static func clip(at url: URL) throws(AssetFailure) -> VideoAsset {
+        let duration = Duration(
+            secondsComponent: 6,
+            attosecondsComponent: 0)
+        guard let length = Length(duration) else { preconditionFailure("the clip has no length") }
+        return try VideoAsset(
+            name: "demo", url: url, container: .mp4,
+            pixels: (width: 960, height: 540), length: length,
+            hasSound: true)
     }
 
     /// The horizon picture at a URL, with what its file says.
-    static func horizon(at url: URL) -> ImageAsset? {
-        ImageAsset(
+    static func horizon(at url: URL) throws(AssetFailure) -> ImageAsset {
+        try ImageAsset(
             name: "horizon", url: url, format: .png,
             pixels: (width: 600, height: 400))
     }

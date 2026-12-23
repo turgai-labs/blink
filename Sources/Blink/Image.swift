@@ -15,19 +15,21 @@ public struct ImageAsset: Hashable {
 
     /// An image from its file, if the bytes are a picture in one of the formats whose size its header gives, and
     /// the name is letters, digits, `-` and `_`.
-    public init?(name: String, bytes: [UInt8]) {
-        guard namesAFile(name), let (format, pixels) = Format.read(bytes), pixels.width > 0, pixels.height > 0 else {
-            return nil
+    public init(name: String, bytes: [UInt8]) throws(AssetFailure) {
+        self.name = try fileName(name)
+        guard let (format, pixels) = Format.read(bytes), pixels.width > 0, pixels.height > 0 else {
+            throw .file(name, isNot: "a PNG, JPEG, WebP or AVIF picture")
         }
-        (self.name, self.format, self.pixels, source) = (name, format, pixels, .file(bytes: bytes))
+        (self.format, self.pixels, source) = (format, pixels, .file(bytes: bytes))
     }
 
     /// An image a page loads from an address, with what its file's header says written down, as Lottie's assets
     /// carry their width and height: layout doesn't wait for the file. The format and size are the file's own,
     /// read from it where the page is built.
-    public init?(name: String, url: URL, format: Format, pixels: (width: Int, height: Int)) {
-        guard namesAFile(name), pixels.width > 0, pixels.height > 0 else { return nil }
-        (self.name, self.format, self.pixels, source) = (name, format, pixels, .url(url))
+    public init(name: String, url: URL, format: Format, pixels: (width: Int, height: Int)) throws(AssetFailure) {
+        self.name = try fileName(name)
+        guard pixels.width > 0, pixels.height > 0 else { throw .noPixels(name) }
+        (self.format, self.pixels, source) = (format, pixels, .url(url))
     }
 
     public static func == (a: ImageAsset, b: ImageAsset) -> Bool { a.name == b.name && a.source == b.source }

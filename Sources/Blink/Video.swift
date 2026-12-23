@@ -19,23 +19,24 @@ public struct VideoAsset: Hashable {
 
     /// A video from its file, if the bytes are an MP4 or QuickTime file with a picture whose size and length its
     /// header gives, and the name is letters, digits, `-` and `_`.
-    public init?(name: String, bytes: [UInt8]) {
-        guard namesAFile(name), let header = Self.read(bytes), header.pixels.width > 0, header.pixels.height > 0
-        else { return nil }
-        (self.name, container, pixels, length, hasSound, source, preferred) = (
-            name, header.container, header.pixels, header.length, header.hasSound, .file(bytes: bytes), []
+    public init(name: String, bytes: [UInt8]) throws(AssetFailure) {
+        self.name = try fileName(name)
+        guard let header = Self.read(bytes) else { throw .file(name, isNot: "an MP4 or QuickTime video") }
+        (container, pixels, length, hasSound, source, preferred) = (
+            header.container, header.pixels, header.length, header.hasSound, .file(bytes: bytes), []
         )
     }
 
     /// A video a page loads from an address, with what its file's header says written down: layout doesn't wait
     /// for the file. The size, length and sound are the file's own, read from it where the page is built.
-    public init?(
+    public init(
         name: String, url: URL, container: Container, pixels: (width: Int, height: Int), length: Length,
         hasSound: Bool
-    ) {
-        guard namesAFile(name), pixels.width > 0, pixels.height > 0 else { return nil }
-        (self.name, self.container, self.pixels, self.length, self.hasSound, source, preferred) = (
-            name, container, pixels, length, hasSound, .url(url), []
+    ) throws(AssetFailure) {
+        self.name = try fileName(name)
+        guard pixels.width > 0, pixels.height > 0 else { throw .noPixels(name) }
+        (self.container, self.pixels, self.length, self.hasSound, source, preferred) = (
+            container, pixels, length, hasSound, .url(url), []
         )
     }
 
@@ -69,7 +70,7 @@ public struct VideoAsset: Hashable {
             let (w, h) = (width >> 16, height >> 16)
             pixels = a == 0 ? (h, w) : (w, h)
         }
-        guard let pixels else { return nil }
+        guard let pixels, pixels.width > 0, pixels.height > 0 else { return nil }
         let hasSound = movie.tracks.contains { $0.handler == "soun" }
         return (brand == "qt  " ? .quickTime : .mp4, pixels, movie.length, hasSound)
     }

@@ -16,22 +16,21 @@ import WebCanvasScenes
     ) throws(JSException) {
         let composition: Composition
         if scene == "clip" || scene == "sound" {
-            let clip =
-                clipBytes.isEmpty
-                ? URL(string: clipURL).flatMap { Measured.clip(at: $0) } : VideoAsset(name: "demo", bytes: clipBytes)
-            guard let clip else { preconditionFailure("the clip couldn't be read") }
+            let clip = loaded { () throws(AssetFailure) in
+                try clipBytes.isEmpty
+                    ? Measured.clip(at: address(clipURL)) : VideoAsset(name: "demo", bytes: clipBytes)
+            }
             composition = Composition(
                 (scene == "clip" ? Clip(clip: clip).scene : Sounding(clip: clip).scene), measure: .replaying([]))
         } else if scene == "showcase" || scene == "soft" || scene == "glass" || scene == "letters" {
-            let font =
-                fontBytes.isEmpty
-                ? URL(string: fontURL).flatMap { Typeface(name: "Geist", url: $0) }
-                : Typeface(name: "Geist", bytes: fontBytes)
-            let picture =
-                horizonBytes.isEmpty
-                ? URL(string: horizonURL).flatMap { Measured.horizon(at: $0) }
-                : ImageAsset(name: "horizon", bytes: horizonBytes)
-            guard let font, let picture else { preconditionFailure("the showcase's font or picture couldn't be read") }
+            let font = loaded { () throws(AssetFailure) in
+                try fontBytes.isEmpty
+                    ? Typeface(name: "Geist", url: address(fontURL)) : Typeface(name: "Geist", bytes: fontBytes)
+            }
+            let picture = loaded { () throws(AssetFailure) in
+                try horizonBytes.isEmpty
+                    ? Measured.horizon(at: address(horizonURL)) : ImageAsset(name: "horizon", bytes: horizonBytes)
+            }
             composition =
                 scene == "soft"
                 ? Composition(Soft(typeface: font, horizon: picture).scene, measure: .replaying(Measured.soft))
@@ -44,11 +43,10 @@ import WebCanvasScenes
                         : Composition(
                             Showcase(typeface: font, horizon: picture).scene, measure: .replaying(Measured.showcase))
         } else if scene == "pictures" || scene == "lines" {
-            let picture =
-                horizonBytes.isEmpty
-                ? URL(string: horizonURL).flatMap { Measured.horizon(at: $0) }
-                : ImageAsset(name: "horizon", bytes: horizonBytes)
-            guard let picture else { preconditionFailure("the picture couldn't be read") }
+            let picture = loaded { () throws(AssetFailure) in
+                try horizonBytes.isEmpty
+                    ? Measured.horizon(at: address(horizonURL)) : ImageAsset(name: "horizon", bytes: horizonBytes)
+            }
             composition = Composition(
                 scene == "lines" ? Lines(horizon: picture).scene : Pictures(horizon: picture).scene,
                 measure: .replaying([]))

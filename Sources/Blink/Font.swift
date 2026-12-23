@@ -78,25 +78,31 @@ public struct Typeface: Hashable {
 
     /// A typeface from its file, if the bytes begin as a TrueType or OpenType font does and the name can name a font
     /// family.
-    public init?(name: String, bytes: [UInt8]) {
-        guard Self.names(name), bytes.count > 4 else { return nil }
+    public init(name: String, bytes: [UInt8]) throws(AssetFailure) {
+        self.name = try Self.family(name)
+        let notAFont = AssetFailure.file(name, isNot: "a TrueType or OpenType font")
+        guard bytes.count > 4 else { throw notAFont }
         let format: Format
         switch Array(bytes.prefix(4)) {
         case [0x00, 0x01, 0x00, 0x00], [0x74, 0x72, 0x75, 0x65]: format = .trueType  // 1.0, or Apple's "true"
         case [0x4F, 0x54, 0x54, 0x4F]: format = .openType  // "OTTO"
-        default: return nil
+        default: throw notAFont
         }
-        (self.name, source) = (name, .file(format, bytes: bytes))
+        source = .file(format, bytes: bytes)
     }
 
     /// A typeface a page loads from an address, if the name can name a font family.
-    public init?(name: String, url: URL) {
-        guard Self.names(name) else { return nil }
-        (self.name, source) = (name, .url(url))
+    public init(name: String, url: URL) throws(AssetFailure) {
+        self.name = try Self.family(name)
+        source = .url(url)
     }
 
-    private static func names(_ name: String) -> Bool {
-        !name.isEmpty && !name.contains(where: { "\"'\\;{}<>&".contains($0) })
+    /// A name that can name a font family.
+    private static func family(_ name: String) throws(AssetFailure) -> String {
+        guard !name.isEmpty, !name.contains(where: { "\"'\\;{}<>&".contains($0) }) else {
+            throw .name(name, allowed: "anything but quotes, \\, ;, {, }, <, > and &")
+        }
+        return name
     }
 
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }

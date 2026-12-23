@@ -42,10 +42,8 @@
             .enabled("needs a GPU, and the macOS the stills were drawn on") { try StillTests.canCompare() },
             arguments: StillScene.allCases, Output.allCases)
         func drawsAsKept(_ still: StillScene, _ output: Output) async throws {
-            let typeface = try #require(
-                Typeface(name: "Geist", bytes: Self.bytes(of: "Fonts/Geist/Geist[wght].ttf")))
-            let picture = try #require(
-                ImageAsset(name: "horizon", bytes: Self.bytes(of: "Examples/Assets/horizon.png")))
+            let typeface = try Typeface(name: "Geist", bytes: Self.bytes(of: "Fonts/Geist/Geist[wght].ttf"))
+            let picture = try ImageAsset(name: "horizon", bytes: Self.bytes(of: "Examples/Assets/horizon.png"))
             let scene = still.scene(typeface: typeface, picture: picture)
             let drawn = try await Self.draw(scene, at: still.moment, by: output)
             let name = "\(still.rawValue)-\(output.rawValue).png"

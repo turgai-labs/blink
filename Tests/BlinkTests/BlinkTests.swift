@@ -362,13 +362,13 @@ struct ImageTests {
         }.first
     }
 
-    @Test func anAssetKnowsItsSizeFromItsHeader() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
-        #expect(asset?.format == .png)
-        #expect(asset?.pixels.width == 400 && asset?.pixels.height == 200)
+    @Test func anAssetKnowsItsSizeFromItsHeader() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
+        #expect(asset.format == .png)
+        #expect(asset.pixels.width == 400 && asset.pixels.height == 200)
     }
 
-    @Test func webPsKnowTheirSizeInEachOfTheirKinds() {
+    @Test func webPsKnowTheirSizeInEachOfTheirKinds() throws {
         func riff(_ chunk: String, _ data: [UInt8]) -> [UInt8] {
             Array("RIFF".utf8) + [0, 0, 0, 0] + Array("WEBP".utf8) + Array(chunk.utf8) + [0, 0, 0, 0] + data
         }
@@ -380,13 +380,13 @@ struct ImageTests {
         // Extended: flags, then the canvas less one, 24 bits each.
         let extended = riff("VP8X", [0, 0, 0, 0, 0x7F, 0x02, 0x00, 0x67, 0x01, 0x00])
         for bytes in [lossy, lossless, extended] {
-            let asset = ImageAsset(name: "steppe", bytes: bytes)
-            #expect(asset?.format == .webP)
-            #expect(asset?.pixels.width == 640 && asset?.pixels.height == 360)
+            let asset = try ImageAsset(name: "steppe", bytes: bytes)
+            #expect(asset.format == .webP)
+            #expect(asset.pixels.width == 640 && asset.pixels.height == 360)
         }
     }
 
-    @Test func anAVIFKnowsItsSizeFromItsPrimaryItemsExtent() {
+    @Test func anAVIFKnowsItsSizeFromItsPrimaryItemsExtent() throws {
         func box(_ type: String, _ content: [UInt8]) -> [UInt8] {
             let size = 8 + content.count
             return [24, 16, 8, 0].map { UInt8((size >> $0) & 0xFF) } + Array(type.utf8) + content
@@ -398,9 +398,9 @@ struct ImageTests {
         let ipma = box("ipma", full + word(2) + [0, 1, 1, 0x81] + [0, 2, 1, 0x82])
         let meta = box("meta", full + box("pitm", full + [0, 2]) + box("iprp", ipco + ipma))
         let bytes = box("ftyp", Array("avif".utf8) + [0, 0, 0, 0] + Array("mif1avif".utf8)) + meta
-        let asset = ImageAsset(name: "steppe", bytes: bytes)
-        #expect(asset?.format == .avif)
-        #expect(asset?.pixels.width == 640 && asset?.pixels.height == 360)
+        let asset = try ImageAsset(name: "steppe", bytes: bytes)
+        #expect(asset.format == .avif)
+        #expect(asset.pixels.width == 640 && asset.pixels.height == 360)
     }
 
     @Test func realAVIFsReadTheirSize() throws {
@@ -411,23 +411,27 @@ struct ImageTests {
             .filter { $0.pathExtension == "avif" }
         #expect(files.count == 16)
         for file in files {
-            let asset = ImageAsset(name: "steppe", bytes: [UInt8](try Data(contentsOf: file)))
-            #expect(asset?.format == .avif && asset?.pixels.width == 1280 && asset?.pixels.height == 720)
+            let asset = try ImageAsset(name: "steppe", bytes: [UInt8](try Data(contentsOf: file)))
+            #expect(asset.format == .avif && asset.pixels.width == 1280 && asset.pixels.height == 720)
         }
     }
 
     @Test func bytesThatArentAPictureOrANameAPageCantUseMakeNoAsset() {
-        #expect(ImageAsset(name: "photo", bytes: [1, 2, 3]) == nil)
-        #expect(ImageAsset(name: "a photo", bytes: Self.png(width: 1, height: 1)) == nil)
+        let notAPicture = AssetFailure.file("photo", isNot: "a PNG, JPEG, WebP or AVIF picture")
+        #expect(throws: notAPicture) { try ImageAsset(name: "photo", bytes: [1, 2, 3]) }
+        #expect(notAPicture.description == "photo isn't a PNG, JPEG, WebP or AVIF picture")
+        #expect(throws: AssetFailure.name("a photo", allowed: "letters, digits, - and _")) {
+            try ImageAsset(name: "a photo", bytes: Self.png(width: 1, height: 1))
+        }
     }
 
-    @Test func anImageIsDrawnAPointAPixel() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+    @Test func anImageIsDrawnAPointAPixel() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         #expect(image(Image(asset))?.size == Size(width: 400, height: 200))
     }
 
-    @Test func anImageFitsOrFillsItsSizeInTheMiddle() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+    @Test func anImageFitsOrFillsItsSizeInTheMiddle() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         #expect(image(Image(asset).size(Size(width: 100, height: 100)))?.size == Size(width: 100, height: 50))
         #expect(
             image(Image(asset).size(Size(width: 100, height: 100), contentMode: .fill))?.size
@@ -443,14 +447,14 @@ struct ImageTests {
     }
 
     /// As a path does: a picture in a frame fills it, fitted inside.
-    @Test func anImageFillsItsFrame() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+    @Test func anImageFillsItsFrame() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         #expect(image(Image(asset).frame(width: 100, height: 100))?.size == Size(width: 100, height: 50))
     }
 
     /// Any shape is painted with a picture, which covers it unless it's to fit; round, it's cut, and whole, it isn't.
-    @Test func anyShapeIsPaintedWithAPicture() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+    @Test func anyShapeIsPaintedWithAPicture() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         let side = Size(width: 100, height: 100)
         #expect(image(Circle().fill(asset).size(side))?.size == Size(width: 200, height: 100))
         #expect(image(Circle().fill(asset, contentMode: .fit).size(side))?.size == Size(width: 100, height: 50))
@@ -465,8 +469,8 @@ struct ImageTests {
     }
 
     /// A stroke goes over what a shape's painted with, and trims alone; on a shape not painted yet, it's all there is.
-    @Test func aStrokeGoesOverAFill() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+    @Test func aStrokeGoesOverAFill() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         let bordered = Self.items(Image(asset).stroke(.white, width: 4).trim(to: 0.5))
         #expect(bordered.count == 2 && Set(bordered.map(\.identity)).count == 2)
         guard case .box(let photo) = bordered.first, case .path(let edge) = bordered.last else {
@@ -479,8 +483,8 @@ struct ImageTests {
     }
 
     /// In SVG a picture that's whole is drawn as it is, one filling a shape is cut to it, and an edge's is a pattern.
-    @Test func svgPaintsWithAPicture() {
-        let asset = ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))!
+    @Test func svgPaintsWithAPicture() throws {
+        let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         func svg(_ element: some Element) -> String {
             SVGRenderer.drawing(
                 of: Composition(
@@ -496,7 +500,7 @@ struct ImageTests {
 }
 
 struct VideoTests {
-    static func clip() throws -> VideoAsset? { VideoAsset(name: "demo", bytes: try file()) }
+    static func clip() throws -> VideoAsset { try VideoAsset(name: "demo", bytes: file()) }
     static func file() throws -> [UInt8] {
         let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Examples/Assets/Clips/demo.mp4")
@@ -505,7 +509,7 @@ struct VideoTests {
 
     /// A video keeps its sound whatever's drawn over it; as a paint it's only a picture.
     @Test func aBorderedVideoStillSounds() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         func sounds(_ element: some Element) -> Int {
             let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { element }
             return Composition(scene, measure: CompositionTests.measure).sounds.count
@@ -515,7 +519,7 @@ struct VideoTests {
     }
 
     @Test func aClipKnowsItsSizeLengthAndSoundFromItsHeader() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         #expect(clip.container == .mp4)
         #expect(clip.pixels.width == 960 && clip.pixels.height == 540)
         #expect(abs(clip.length.seconds - 6) < 0.05)
@@ -525,11 +529,14 @@ struct VideoTests {
     @Test func picturesInTheSameBoxesArentVideos() throws {
         let folder = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appending(path: "Examples/Assets/Steppe/01.avif")
-        #expect(VideoAsset(name: "steppe", bytes: [UInt8](try Data(contentsOf: folder))) == nil)
+        let bytes = [UInt8](try Data(contentsOf: folder))
+        #expect(throws: AssetFailure.file("steppe", isNot: "an MP4 or QuickTime video")) {
+            try VideoAsset(name: "steppe", bytes: bytes)
+        }
     }
 
     @Test func aClipPlaysFromItsStartAtItsOwnSpeedAndHoldsItsLastFrame() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         #expect(try Self.showing(at: .seconds(2)) { Video(clip) } == .seconds(2))
         #expect(try Self.showing(at: .seconds(9)) { Video(clip) } == .start + clip.length)
         // Before its time starts, in a time that runs back to before it, its first frame.
@@ -546,7 +553,7 @@ struct VideoTests {
     }
 
     @Test func aClipCanPlayFasterAndRoundAndRound() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         // Starting again each time it ends, then twice as fast: 4 s in is 8 s of a 6 s clip, 2 s into it the
         // second time round.
         let shows = try Self.showing(at: .seconds(4)) { Video(clip).loop(every: clip.length).playbackRate(2) }
@@ -554,13 +561,13 @@ struct VideoTests {
     }
 
     @Test func aTrackCanFreezeAClip() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         let course = Track(Moment.start).linear(to: .seconds(2), over: .seconds(2)).hold(for: .seconds(1))
         #expect(try Self.showing(at: .milliseconds(2500)) { Video(clip).currentTime(course) } == .seconds(2))
     }
 
     @Test func aVideosSoundFollowsTheRunItsIn() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(10)) {
             Run(from: .seconds(3), end: .after(.seconds(4))) { Video(clip).volume(0.5) }
         }
@@ -572,7 +579,7 @@ struct VideoTests {
     }
 
     @Test func aMutedVideoHasNoSound() throws {
-        let clip = try #require(try Self.clip())
+        let clip = try Self.clip()
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { Video(clip).muted() }
         #expect(Composition(scene, measure: CompositionTests.measure).sounds.isEmpty)
     }
@@ -667,7 +674,7 @@ struct TimingTests {
     }
 
     @Test func aClipInARetimedElementPlaysAtItsTimeAndSoDoesItsSound() throws {
-        let clip = try #require(try VideoTests.clip())
+        let clip = try VideoTests.clip()
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) { Video(clip).playbackRate(0.5) }
         let composition = Composition(scene, measure: CompositionTests.measure)
         let video = composition.picture(at: .seconds(2)).videos.first
@@ -726,7 +733,7 @@ struct FilterTests {
         #expect(Self.filtered(composition.picture(at: .seconds(1)).items).map(\.filter) == [.blur(radius: 10)])
     }
 
-    @Test func aFilterGivenAfterAPlacementIsOnTheElementWhereItIs() {
+    @Test func aFilterGivenAfterAPlacementIsOnTheElementWhereItIs() throws {
         // A filter is on the element's finished picture: given after a placement, it doesn't move the element.
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Rectangle().size(Size(width: 40, height: 40)).at(Point(x: 100, y: 50)).blur(radius: 4)
@@ -739,7 +746,7 @@ struct FilterTests {
 
 struct StretchesTests {
     @Test func aSoundIsHeardWhereItsClipMovesForward() throws {
-        let clip = try #require(try VideoTests.clip())
+        let clip = try VideoTests.clip()
         // Plays, holds a second, runs back, plays on at twice the speed.
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(6)) {
             // Its volume is given after its time, so it's on the scene's: it fades over the scene's last second.
@@ -766,7 +773,7 @@ struct StretchesTests {
 struct VideoSamplesTests {
     /// The example clip: H.264 with frames stored out of the order they show in, as ffprobe reads it.
     static func picture() throws -> VideoAsset.Samples {
-        let clip = try #require(try VideoTests.clip())
+        let clip = try VideoTests.clip()
         guard case .file(let bytes) = clip.source else { throw CancellationError() }
         return try #require(VideoAsset.Samples(bytes))
     }
@@ -804,29 +811,33 @@ struct VideoSamplesTests {
 
 struct TypefaceTests {
     @Test func aTypefaceIsItsFileOrItsAddress() throws {
-        let file = Typeface(name: "Mine", bytes: [0x00, 0x01, 0x00, 0x00, 0x00])
-        #expect(file?.source == .file(.trueType, bytes: [0x00, 0x01, 0x00, 0x00, 0x00]))
+        let file = try Typeface(name: "Mine", bytes: [0x00, 0x01, 0x00, 0x00, 0x00])
+        #expect(file.source == .file(.trueType, bytes: [0x00, 0x01, 0x00, 0x00, 0x00]))
         let url = try #require(URL(string: "/fonts/mine.woff2?v=2"))
-        #expect(Typeface(name: "Mine", url: url)?.source == .url(url))
+        #expect(try Typeface(name: "Mine", url: url).source == .url(url))
+        #expect(throws: AssetFailure.file("Mine", isNot: "a TrueType or OpenType font")) {
+            try Typeface(name: "Mine", bytes: [1, 2, 3, 4, 5])
+        }
     }
 
     @Test func anAssetByAddressCarriesWhatItsFileSays() throws {
-        let file = try #require(try VideoTests.clip())
+        let file = try VideoTests.clip()
         let (clips, sky) = (try #require(URL(string: "/clips/demo.mp4")), try #require(URL(string: "sky.avif")))
-        let clip = try #require(
-            VideoAsset(
-                name: "demo", url: clips, container: file.container, pixels: file.pixels, length: file.length,
-                hasSound: file.hasSound))
+        let clip = try VideoAsset(
+            name: "demo", url: clips, container: file.container, pixels: file.pixels, length: file.length,
+            hasSound: file.hasSound)
         #expect(clip.pixels == file.pixels && clip.length == file.length && clip.source == .url(clips))
-        let picture = try #require(ImageAsset(name: "sky", url: sky, format: .avif, pixels: (1280, 720)))
+        let picture = try ImageAsset(name: "sky", url: sky, format: .avif, pixels: (1280, 720))
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) { Image(picture) }
         #expect(Composition(scene, measure: CompositionTests.measure).images == [picture])
-        #expect(ImageAsset(name: "sky", url: sky, format: .avif, pixels: (0, 720)) == nil)
+        #expect(throws: AssetFailure.noPixels("sky")) {
+            try ImageAsset(name: "sky", url: sky, format: .avif, pixels: (0, 720))
+        }
     }
 
     @Test func aCompositionKnowsItsTypefaces() throws {
         let url = try #require(URL(string: "/fonts/mine.woff2"))
-        let mine = try #require(Typeface(name: "Mine", url: url))
+        let mine = try Typeface(name: "Mine", url: url)
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Stack(.vertical) {
                 Text("a").font(.custom(mine, size: 20))
@@ -1328,7 +1339,7 @@ struct LineTests {
 
     /// A line takes any paint an edge does, across all of it as it's drawn, its width too, however much of it shows: a
     /// level line 40 wide has room for a gradient from top to bottom. Its arrowhead is painted with the same.
-    @Test func aLinesPaintIsAcrossAllOfItAsItsDrawn() {
+    @Test func aLinesPaintIsAcrossAllOfItAsItsDrawn() throws {
         let down = LinearGradient.linearGradient([.white, .black], from: .top, to: .bottom)
         let level = Line(from: .point(x: 100, y: 200), to: .point(x: 300, y: 200))
         for trim in [1, 0.5] {
@@ -1345,7 +1356,7 @@ struct LineTests {
             let svg = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
             #expect(svg.contains("stroke=\"url(#blink-gradient") && svg.contains("fill=\"url(#blink-gradient"))
         }
-        let photo = ImageAsset(name: "photo", bytes: ImageTests.png(width: 480, height: 80))!
+        let photo = try ImageAsset(name: "photo", bytes: ImageTests.png(width: 480, height: 80))
         let painted = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             level.stroke(photo, width: 40)
         }
@@ -1591,7 +1602,7 @@ struct SeedTests {
         #expect(own(0.5, at: short).map { $0 < .seconds(2) } == true)
     }
 
-    @Test func beforeTheStartIsAMoment() {
+    @Test func beforeTheStartIsAMoment() throws {
         let before = Moment.start - .seconds(1)
         #expect(before < .start && before.sinceStart == .seconds(-1))
         // A track holds what it starts with there, and a moment's frame is the first.
@@ -1613,7 +1624,7 @@ struct SeedTests {
             + Array("data".utf8) + little(data, 4) + [UInt8](repeating: 0, count: data)
     }
     static func asset(seconds: Int = 2) throws -> AudioAsset {
-        try #require(AudioAsset(name: "tone", bytes: wav(seconds: seconds)))
+        try AudioAsset(name: "tone", bytes: wav(seconds: seconds))
     }
     static func stretches(_ scene: Scene) -> [Composition.Sound.Stretch] {
         Composition(scene, measure: CompositionTests.measure).sounds.flatMap { $0.stretches(in: scene) }
@@ -1622,9 +1633,16 @@ struct SeedTests {
     @Test func aWavFilesLengthIsReadFromItsHeader() throws {
         let asset = try Self.asset(seconds: 3)
         #expect(asset.format == .wav && asset.length == .seconds(3))
-        #expect(AudioAsset(name: "tone", bytes: Array(Self.wav(seconds: 1).prefix(20))) == nil)
-        #expect(AudioAsset(name: "not a name", bytes: Self.wav(seconds: 1)) == nil)
-        #expect(AudioAsset(name: "noise", bytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) == nil)
+        let cut = Array(Self.wav(seconds: 1).prefix(20))
+        #expect(throws: AssetFailure.file("tone", isNot: "an M4A or a WAV sound")) {
+            try AudioAsset(name: "tone", bytes: cut)
+        }
+        #expect(throws: AssetFailure.name("not a name", allowed: "letters, digits, - and _")) {
+            try AudioAsset(name: "not a name", bytes: Self.wav(seconds: 1))
+        }
+        #expect(throws: AssetFailure.file("noise", isNot: "an M4A or a WAV sound")) {
+            try AudioAsset(name: "noise", bytes: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
+        }
     }
 
     @Test func aSoundPlaysItsFileFromWhereItsTimeStarts() throws {
@@ -1737,7 +1755,7 @@ struct NTSCClipTests {
     static func clip() throws -> VideoAsset {
         let file = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Clips/ntsc.mp4")
-        return try #require(VideoAsset(name: "ntsc", bytes: [UInt8](try Data(contentsOf: file))))
+        return try VideoAsset(name: "ntsc", bytes: [UInt8](try Data(contentsOf: file)))
     }
     /// When a frame of it shows: exactly.
     static func moment(ofFrame index: Int) -> Moment { Moment(sinceStart: .seconds(index * 1001) / 30000) }

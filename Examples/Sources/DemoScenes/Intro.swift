@@ -22,14 +22,9 @@
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
                 .map { file in
                     let name = "steppe-" + file.deletingPathExtension().lastPathComponent
-                    guard let asset = ImageAsset(name: name, bytes: [UInt8](try Data(contentsOf: file))) else {
-                        throw Failure.notAPicture(file)
-                    }
-                    return asset
+                    return try ImageAsset(name: name, bytes: [UInt8](try Data(contentsOf: file)))
                 }
         }
-
-        enum Failure: Error { case notAPicture(URL) }
 
         static var ground: Color { Color(sRGB: 0x09151e) }
         static var ink: Color { Color(sRGB: 0xeef4f3) }

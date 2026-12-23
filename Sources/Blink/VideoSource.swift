@@ -17,13 +17,13 @@ extension VideoAsset {
         let hasSound: Bool
 
         /// A file that's in what's drawn.
-        public init(bytes: [UInt8]) throws(Failure) { try self.init(bytes, at: nil) }
+        public init(bytes: [UInt8]) throws(AssetFailure) { try self.init(bytes, at: nil) }
         /// A file a page loads from an address, read where the page is built: the page only links to it.
-        public init(bytes: [UInt8], url: URL) throws(Failure) { try self.init(bytes, at: url) }
+        public init(bytes: [UInt8], url: URL) throws(AssetFailure) { try self.init(bytes, at: url) }
 
-        private init(_ bytes: [UInt8], at url: URL?) throws(Failure) {
-            guard let header = VideoAsset.read(bytes), header.pixels.width > 0, header.pixels.height > 0 else {
-                throw .notAVideo(Self.name(url))
+        private init(_ bytes: [UInt8], at url: URL?) throws(AssetFailure) {
+            guard let header = VideoAsset.read(bytes) else {
+                throw .file(Self.name(url), isNot: "an MP4 or QuickTime video")
             }
             file = url.map { .url($0) } ?? .file(bytes: bytes)
             (container, length, hasSound) = (header.container, header.length, header.hasSound)
@@ -83,34 +83,11 @@ extension VideoAsset {
         }
     }
 
-    /// Why files don't make a video, each file by its address.
-    public enum Failure: Error, Hashable, CustomStringConvertible {
-        /// It isn't an MP4 or QuickTime file with a picture.
-        case notAVideo(String)
-        case noSources
-        /// A name with anything but letters, digits, `-` and `_`.
-        case name(String)
-        /// A file whose picture isn't the size of the last one's.
-        case size(String, last: String)
-        /// A file longer or shorter than the last one, by more than a tenth of a second.
-        case length(String, last: String)
-
-        public var description: String {
-            switch self {
-            case .notAVideo(let file): "\(file) isn't an MP4 or QuickTime video"
-            case .noSources: "a video has at least one source"
-            case .name(let name): "a video's name is letters, digits, - and _, not \"\(name)\""
-            case .size(let file, let last): "\(file) and \(last) aren't one video: their pictures aren't the same size"
-            case .length(let file, let last): "\(file) and \(last) aren't one video: one is longer"
-            }
-        }
-    }
-
     /// A video from its files, all of the same picture, the one a page should rather load first: a browser plays the
     /// first it can. The last is the one everything plays: what a browser that can't play the others falls back on, and
     /// what every other output draws.
-    public init(name: String, sources: [Source]) throws(Failure) {
-        guard namesAFile(name) else { throw .name(name) }
+    public init(name: String, sources: [Source]) throws(AssetFailure) {
+        self.name = try fileName(name)
         guard let last = sources.last else { throw .noSources }
         for other in sources.dropLast() {
             guard other.width == last.width, other.height == last.height else {
@@ -120,8 +97,8 @@ extension VideoAsset {
                 throw .length(other.name, last: last.name)
             }
         }
-        (self.name, container, pixels, length, hasSound, source) = (
-            name, last.container, (last.width, last.height), last.length, last.hasSound, last.file
+        (container, pixels, length, hasSound, source) = (
+            last.container, (last.width, last.height), last.length, last.hasSound, last.file
         )
         preferred = Array(sources.dropLast())
     }

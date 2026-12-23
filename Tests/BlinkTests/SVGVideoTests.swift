@@ -7,9 +7,9 @@ import Testing
 
 struct SVGVideoTests {
     static var sky: VideoAsset {
-        VideoAsset(
+        try! VideoAsset(
             name: "sky", url: URL(string: "https://example.com/sky.mp4")!, container: .mp4, pixels: (400, 200),
-            length: .seconds(2), hasSound: false)!
+            length: .seconds(2), hasSound: false)
     }
 
     static func drawing(
@@ -99,12 +99,14 @@ struct SVGVideoTests {
 
     @Test func sourcesThatArentOneVideoSayWhy() throws {
         let (clip, small) = (try VideoAsset.Source(bytes: VideoTests.file()), try Self.source("av1"))
-        #expect(throws: VideoAsset.Failure.noSources) { try VideoAsset(name: "clip", sources: []) }
-        #expect(throws: VideoAsset.Failure.name("a clip")) { try VideoAsset(name: "a clip", sources: [small]) }
-        #expect(throws: VideoAsset.Failure.size("av1.mp4?a&b", last: "a file given as bytes")) {
+        #expect(throws: AssetFailure.noSources) { try VideoAsset(name: "clip", sources: []) }
+        #expect(throws: AssetFailure.name("a clip", allowed: "letters, digits, - and _")) {
+            try VideoAsset(name: "a clip", sources: [small])
+        }
+        #expect(throws: AssetFailure.size("av1.mp4?a&b", last: "a file given as bytes")) {
             try VideoAsset(name: "clip", sources: [small, clip])
         }
-        #expect(throws: VideoAsset.Failure.notAVideo("a file given as bytes")) {
+        #expect(throws: AssetFailure.file("a file given as bytes", isNot: "an MP4 or QuickTime video")) {
             try VideoAsset.Source(bytes: [1, 2, 3])
         }
     }

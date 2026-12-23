@@ -27,11 +27,3 @@ public enum FileSource: Hashable {
     /// picture, down to a plain colour, would be as slow to copy.
     indirect case url(URL)
 }
-
-/// Whether a name is one a page can name a file by: letters, digits, `-` and `_`.
-func namesAFile(_ name: String) -> Bool {
-    !name.isEmpty
-        && name.unicodeScalars.allSatisfy {
-            $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || $0 == "-" || $0 == "_")
-        }
-}

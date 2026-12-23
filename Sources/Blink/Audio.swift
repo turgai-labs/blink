@@ -17,16 +17,17 @@ public struct AudioAsset: Hashable {
 
     /// A sound from its file, if the bytes are an M4A or a WAV file whose header gives its length, and the name is
     /// letters, digits, `-` and `_`. An MP3's length isn't in a header: it's given by its URL.
-    public init?(name: String, bytes: [UInt8]) {
-        guard namesAFile(name), let header = Self.m4a(bytes) ?? Self.wav(bytes) else { return nil }
-        (self.name, format, length, source) = (name, header.format, header.length, .file(bytes: bytes))
+    public init(name: String, bytes: [UInt8]) throws(AssetFailure) {
+        self.name = try fileName(name)
+        guard let header = Self.m4a(bytes) ?? Self.wav(bytes) else { throw .file(name, isNot: "an M4A or a WAV sound") }
+        (format, length, source) = (header.format, header.length, .file(bytes: bytes))
     }
 
     /// A sound read from an address, with its length written down: layout doesn't wait for the file. The length is
     /// the file's own, read from it where the page is built.
-    public init?(name: String, url: URL, format: Format, length: Length) {
-        guard namesAFile(name) else { return nil }
-        (self.name, self.format, self.length, source) = (name, format, length, .url(url))
+    public init(name: String, url: URL, format: Format, length: Length) throws(AssetFailure) {
+        self.name = try fileName(name)
+        (self.format, self.length, source) = (format, length, .url(url))
     }
 
     /// An MPEG-4 file with sound and no picture: its movie's length.

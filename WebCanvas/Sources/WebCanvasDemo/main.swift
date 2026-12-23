@@ -8,10 +8,15 @@ import WebCanvasScenes
 /// own are, relative to the page.
 @JS func defineSceneElements() throws(JSException) {
     try SceneElements.define("blink-scene") { name in
-        let font = URL(string: "../../Fonts/Geist/Geist%5Bwght%5D.ttf").flatMap { Typeface(name: "Geist", url: $0) }
-        let horizon = URL(string: "../../Examples/Assets/horizon.png").flatMap { Measured.horizon(at: $0) }
-        let clip = URL(string: "../../Examples/Assets/Clips/demo.mp4").flatMap { Measured.clip(at: $0) }
-        guard let font, let horizon, let clip else { return nil }
+        let font = loaded { () throws(AssetFailure) in
+            try Typeface(name: "Geist", url: address("../../Fonts/Geist/Geist%5Bwght%5D.ttf"))
+        }
+        let horizon = loaded { () throws(AssetFailure) in
+            try Measured.horizon(at: address("../../Examples/Assets/horizon.png"))
+        }
+        let clip = loaded { () throws(AssetFailure) in
+            try Measured.clip(at: address("../../Examples/Assets/Clips/demo.mp4"))
+        }
         switch name {
         case "line-following": return Composition(LineFollowing().scene, measure: .replaying(Measured.lineFollowing))
         case "showcase":

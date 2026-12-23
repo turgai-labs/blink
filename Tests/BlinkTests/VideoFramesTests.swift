@@ -20,7 +20,7 @@
         /// A clip asked for moment after moment is read in order; each frame it gives is the one found on its own,
         /// which is exact: on frames and between them, faster than the clip, held, and stepping back.
         @Test func framesReadInOrderAreTheFramesFoundOnTheirOwn() async throws {
-            let clip = try #require(try VideoTests.clip())
+            let clip = try VideoTests.clip()
             // Sixtieths added up, which leaves some a hair short of the frame they're meant for.
             let playing = stride(from: 0.0, to: 0.4, by: 1.0 / 60).map { $0 }
             let between = stride(from: 1.0, to: 1.3, by: 1.0 / 60).map { $0 + 0.4 / 60 }
