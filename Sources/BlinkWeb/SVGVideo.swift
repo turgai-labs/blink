@@ -15,7 +15,7 @@ extension SVGRenderer.Drawing {
 
     /// Stops the drawing when a video is somewhere a page can't show it.
     func checkVideos() {
-        guard section != nil else {
+        guard scrolling != nil else {
             preconditionFailure(
                 "BlinkWeb draws a video in a scene that follows a page's scrolling, not in one by itself")
         }
@@ -152,13 +152,12 @@ extension SVGRenderer.Drawing {
         }
     }
     private func box(_ course: SVGRenderer.ScrolledCourse, holding content: String) -> String {
-        guard let section, course.steps.count > 1 else {
+        guard let scrolling, course.steps.count > 1 else {
             return
                 "<div style=\"\(Self.boxed);\(course.name):\(course.value(course.steps[0].value, on: "div"))\">\(content)</div>"
         }
-        let keyframes = course.keyframes(on: "div")
-        return "<div class=\"\(Self.className(section))\" style=\"\(Self.boxed);animation-name:\(keyframes.name)\">"
-            + "<style>\(keyframes.rule)</style>\(content)</div>"
+        return "<div class=\"\(scrolling.className)\" "
+            + "style=\"\(Self.boxed);animation-name:\(scrolling.name(of: course, on: "div"))\">\(content)</div>"
     }
     private func course(
         _ name: String, as transform: String? = nil, _ keys: SVGRenderer.Keys<String>

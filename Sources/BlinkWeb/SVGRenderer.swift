@@ -67,25 +67,32 @@ public enum SVGRenderer {
         }
         let backdrops = Backdrop.all(in: composition, inputs: inputs)
         let drawing = Drawing(
-            length: scene.length, showing: showing, sampling: sampling, inputs: inputs, imageIDs: imageIDs,
+            length: scene.length, showing: showing, scrolling: showing.section.map(Scrolling.init), sampling: sampling,
+            inputs: inputs, imageIDs: imageIDs,
             backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
             scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass, layer: nil)
         let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
-        let rules = faces + (drawing.section.map { [Drawing.style(following: $0)] } ?? [])
-        let style = rules.isEmpty ? "" : "<style>\(rules.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
-        let behind =
-            "<defs>\(style)\(pictures.joined())</defs>"
-            + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
+        /// What's defined, and the background: once everything's drawn, as that's when its keyframes are known. One
+        /// that's clear is there too, as Chrome works more on a drawing whose only marks move.
+        func behind() -> String {
+            let rules = faces + (drawing.scrolling?.rules ?? [])
+            let definitions = (rules.isEmpty ? "" : "<style>\(rules.joined())</style>") + pictures.joined()
+            let background =
+                "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
+            return (definitions.isEmpty ? "" : "<defs>\(definitions)</defs>")
+                + background
+        }
         let markup: String
         if composition.videos.isEmpty {
+            let drawn = composition.layers.map { drawing.layer($0, timing: .scene) }.joined()
             markup =
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">" + behind
-                + composition.layers.map { drawing.layer($0, timing: .scene) }.joined() + "</svg>"
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(behind())\(drawn)</svg>"
         } else {
             drawing.checkVideos()
-            markup = drawing.page(drawing.pieces(of: composition.layers, timing: .scene), definitions: behind)
+            let pieces = drawing.pieces(of: composition.layers, timing: .scene)
+            markup = drawing.page(pieces, definitions: behind())
         }
         return markup.replacing(Format.drawingName, with: Format.hash(markup))
     }
@@ -152,7 +159,7 @@ extension SVGRenderer {
             /// SVG's own, an element inside the one it moves.
             case element(String)
             /// CSS that follows a page's scrolling.
-            case scrolled(ScrolledCourse, in: ScrollSection)
+            case scrolled(ScrolledCourse, with: Scrolling)
         }
 
         static func plain(_ fixed: String) -> Attribute { Attribute(fixed: fixed, animation: nil) }
@@ -160,23 +167,21 @@ extension SVGRenderer {
 
     /// An element with its attributes, the animations they carry, then what it holds.
     static func element(_ tag: String, _ attributes: [Attribute], holding content: String = "") -> String {
-        var (names, rules, animations) = ([String](), "", "")
-        var section: ScrollSection?
+        var (names, animations) = ([String](), "")
+        var scrolling: Scrolling?
         for attribute in attributes {
             switch attribute.animation {
             case .element(let animation): animations += animation
             case .scrolled(let course, let followed):
-                let keyframes = course.keyframes(on: tag)
-                names.append(keyframes.name)
-                rules += keyframes.rule
-                section = followed
+                names.append(followed.name(of: course, on: tag))
+                scrolling = followed
             case nil: break
             }
         }
         let fixed = attributes.map { $0.fixed.isEmpty ? "" : " " + $0.fixed }.joined()
-        guard let section else { return "<\(tag)\(fixed)>\(animations)\(content)</\(tag)>" }
-        return "<\(tag)\(fixed) class=\"\(Drawing.className(section))\" "
-            + "style=\"animation-name:\(names.joined(separator: ","))\"><style>\(rules)</style>\(content)</\(tag)>"
+        guard let scrolling else { return "<\(tag)\(fixed)>\(animations)\(content)</\(tag)>" }
+        return "<\(tag)\(fixed) class=\"\(scrolling.className)\" "
+            + "style=\"animation-name:\(names.joined(separator: ","))\">\(content)</\(tag)>"
     }
 
     /// Writes layers as SVG for one scene: how long it lasts, how finely to sample, and the inputs.
@@ -184,12 +189,17 @@ extension SVGRenderer {
         enum Showing {
             case playing(Playing)
             case still(Moment)
+
+            /// The section whose scrolling it follows, if it does.
+            var section: ScrollSection? { if case .playing(.scrolling(let section)) = self { section } else { nil } }
         }
 
         let length: Length
         let showing: Showing
         /// The one moment it shows, if it's a still.
         var still: Moment? { if case .still(let moment) = showing { moment } else { nil } }
+        /// What follows the page's scrolling, if it does.
+        let scrolling: Scrolling?
         /// The scene's last moment.
         var end: Moment { .start + length }
         let sampling: SamplesPerSecond
@@ -222,11 +232,20 @@ extension SVGRenderer {
         private func drawn(_ layer: Layer, in holder: Timing) -> String {
             let (timing, shows, isShown) = shown(layer, in: holder)
             guard isShown else { return "" }
-            // What it holds shows only while every window does, the nearest innermost.
-            let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
             let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
-            let drawn = placed(
-                filtered(held, by: layer, timing: timing), by: moves(of: layer, timing: timing), opacity: opacity)
+            let moves = moves(of: layer, timing: timing)
+            let drawn: String
+            if let (shape, coat) = lone(layer), let shown = shows.count > 1 ? nil : shows.first ?? [],
+                let carried = carried(moves, opacity: opacity)
+            {
+                drawn = self.shape(
+                    shape, coat, identity: Layer.Shape.identity(layer.identity, coat: 0), size: layer.size,
+                    timing: timing, moved: carried + shown)
+            } else {
+                // What it holds shows only while every window does, the nearest innermost.
+                let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
+                drawn = placed(filtered(held, by: layer, timing: timing), by: moves, opacity: opacity)
+            }
             // A layer glass copies, under an id to copy it by.
             return copied.contains(layer.identity)
                 ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
@@ -244,18 +263,42 @@ extension SVGRenderer {
             return (timing, shows, true)
         }
 
+        /// The one filled shape a layer is, drawn as one element that can carry all that's done to the layer.
+        private func lone(_ layer: Layer) -> (Layer.Shape, Drawn.Coat)? {
+            guard case .shape(let shape) = layer.content, shape.coats.count == 1, shape.coats[0].stroke == nil,
+                layer.filters.isEmpty, layer.says == nil
+            else { return nil }
+            if case .picture = shape.coats[0].paint { return nil }
+            return (shape, shape.coats[0])
+        }
+
+        /// A layer's moves and its opacity as one element carries them; none when it takes more than one. CSS moves an
+        /// element by all of its moves at once while only one of them changes; SVG's own animation takes the place of
+        /// all of them, so one that changes has to be the only one.
+        private func carried(_ moves: [Move], opacity: Keys<String>) -> [Attribute]? {
+            let faded = opacity.values == ["1"] ? [] : [attribute("opacity", opacity)]
+            guard !moves.isEmpty else { return faded }
+            let changing = moves.filter { $0.keys.values.count > 1 }
+            let fixed = moves.map { "\($0.type)(\($0.keys.values[0]))" }.joined(separator: " ")
+            guard let move = changing.first else { return faded + [.plain("transform=\"\(fixed)\"")] }
+            guard changing.count == 1 else { return nil }
+            guard let scrolling else { return moves.count == 1 ? faded + [transform(move.type, move.keys)] : nil }
+            let course = ScrolledCourse(
+                "transform",
+                move.keys.map { value in
+                    moves.map { ScrolledCourse.function($0.type, $0.keys.values.count > 1 ? value : $0.keys.values[0]) }
+                        .joined(separator: " ")
+                }, length: length, layer: layer)
+            return faded + [Attribute(fixed: "transform=\"\(fixed)\"", animation: .scrolled(course, with: scrolling))]
+        }
+
         /// What a layer draws, moved and faded as the layer is.
         func placed(_ inner: String, by parts: [Move], opacity: Keys<String>) -> String {
-            let placed: String
-            if parts.allSatisfy({ $0.keys.values.count == 1 }) {
-                let fixed = parts.map { "\($0.type)(\($0.keys.values[0]))" }
-                placed =
-                    fixed.isEmpty
-                    ? inner : element("g", [.plain("transform=\"\(fixed.joined(separator: " "))\"")], holding: inner)
-            } else {
-                placed = parts.reversed().reduce(inner) { inner, part in
-                    element("g", [transform(part.type, part.keys)], holding: inner)
-                }
+            if let carried = carried(parts, opacity: opacity) {
+                return carried.isEmpty ? inner : element("g", carried, holding: inner)
+            }
+            let placed = parts.reversed().reduce(inner) { inner, part in
+                element("g", [transform(part.type, part.keys)], holding: inner)
             }
             return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
         }
@@ -268,19 +311,24 @@ extension SVGRenderer {
             let scale = keys(layer.scale, timing: timing)
             // What it's anchored on is written as finely as it's magnified, or it would shake.
             let decimals = scale.values.contains { $0.factor > 10 } ? 4 : 2
+            let turned = collapsed(
+                keys(layer.rotation, timing: timing).map { Format.number($0.degrees, decimals: 3) })
+            let scaled = collapsed(scale.map { Format.number($0.factor) })
+            let place = keys(layer.position, timing: timing)
+            let corner = keys(layer.anchor.mapLinearly { Point(x: -$0.x, y: -$0.y) }, timing: timing)
+            // With nothing between them, two moves are one.
+            if turned.values == ["0"], scaled.values == ["1"], corner.values.count == 1 {
+                let still = corner.values[0]
+                let moved = collapsed(place.map { Format.point(Point(x: $0.x + still.x, y: $0.y + still.y)) })
+                return moved.values == ["0,0"] ? [] : [("translate", moved)]
+            }
             let all: [(type: String, keys: Keys<String>, none: String)] = [
-                ("translate", keys(layer.position, timing: timing).map(Format.point), "0,0"),
-                ("rotate", keys(layer.rotation, timing: timing).map { Format.number($0.degrees, decimals: 3) }, "0"),
-                ("scale", scale.map { Format.number($0.factor) }, "1"),
-                (
-                    "translate",
-                    keys(layer.anchor.mapLinearly { Point(x: -$0.x, y: -$0.y) }, timing: timing)
-                        .map { Format.point($0, decimals: decimals) },
-                    "0,0"
-                ),
+                ("translate", collapsed(place.map { Format.point($0) }), "0,0"),
+                ("rotate", turned, "0"),
+                ("scale", scaled, "1"),
+                ("translate", collapsed(corner.map { Format.point($0, decimals: decimals) }), "0,0"),
             ]
-            return all.map { ($0.type, collapsed($0.keys), $0.none) }.filter { $0.1.values != [$0.2] }
-                .map { ($0.0, $0.1) }
+            return all.filter { $0.keys.values != [$0.none] }.map { ($0.type, $0.keys) }
         }
 
         /// A layer's drawing with its filters on it, the first innermost: each a group drawn through an SVG filter,
@@ -779,7 +827,7 @@ extension SVGRenderer {
             let paths = paths(shape, size: size, timing: timing)
             let (definition, look) = painted(
                 coat, identity: identity, area: area(of: coat, in: size, timing: timing), timing: timing)
-            if section != nil, coat.stroke == nil, collapsed(paths.map(Format.path)).values.count > 1 {
+            if scrolling != nil, coat.stroke == nil, collapsed(paths.map(Format.path)).values.count > 1 {
                 return definition + clipped(to: paths, look + moved)
             }
             let d = attribute("d", collapsed(paths.map(Format.path)))
@@ -927,9 +975,9 @@ extension SVGRenderer {
         private func moving(
             _ name: String, as transform: String? = nil, _ keys: Keys<String>, element: () -> String
         ) -> Attribute.Animation {
-            guard let section else { return .element(element()) }
+            guard let scrolling else { return .element(element()) }
             return .scrolled(
-                ScrolledCourse(name, transform: transform, keys, length: length, layer: layer), in: section)
+                ScrolledCourse(name, transform: transform, keys, length: length, layer: layer), with: scrolling)
         }
 
         /// When a window shows, for what's held by something with a timing. While that's only shifted, it shows from
@@ -964,13 +1012,13 @@ extension SVGRenderer {
 
         /// An attribute that has each value from its moment on.
         func stepping(_ name: String, _ steps: [(Moment, String)]) -> Attribute {
-            if let section, steps.count > 1 {
+            if let scrolling, steps.count > 1 {
                 // Browsers don't run the animation of an element that says itself it isn't displayed, so it would never
                 // show: only its keyframes, which hold from the start, say so.
                 return Attribute(
                     fixed: name == "display" ? "" : "\(name)=\"\(steps[0].1)\"",
                     animation: .scrolled(
-                        ScrolledCourse(stepping: name, steps, length: length, layer: layer), in: section))
+                        ScrolledCourse(stepping: name, steps, length: length, layer: layer), with: scrolling))
             }
             return Attribute(
                 fixed: "\(name)=\"\(steps[0].1)\"",

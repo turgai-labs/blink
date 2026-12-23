@@ -20,7 +20,25 @@ struct SVGScrollingTests {
         let drawing = SVGRenderer.drawing(of: SVGPlayingTests.moving, playing: .scrolling(Self.section))
         #expect(!drawing.contains("<animate") && !drawing.contains("<script"))
         #expect(drawing.contains("animation-timeline:--opening;"))
-        #expect(drawing.contains("0%{transform:translate(0px,100px)}100%{transform:translate(200px,100px)}"))
+        #expect(drawing.contains("0%{transform:translate(-10px,90px)}100%{transform:translate(190px,90px)}"))
+    }
+
+    /// A shape carries its layer's moves itself, and a drawing has one style, with the same keyframes once for all that
+    /// move alike.
+    @Test func aMovingShapeIsOneElement() {
+        let scene = Scene(size: Size(width: 200, height: 200), length: .seconds(1)) {
+            for color in [Color.white, .black] {
+                Circle().size(Size(width: 20, height: 20)).fill(color)
+                    .at(Track(Point(x: 0, y: 0)).linear(to: Point(x: 40, y: 0), over: .seconds(1)))
+            }
+        }
+        let composition = Composition(scene, measure: CompositionTests.measure)
+        let scrolled = SVGRenderer.drawing(of: composition, playing: .scrolling(Self.section))
+        func count(_ text: String, in drawing: String) -> Int { drawing.ranges(of: text).count }
+        #expect(count("<rect", in: scrolled) == 3 && count("<g", in: scrolled) == 0)
+        #expect(count("<style", in: scrolled) == 1 && count("@keyframes", in: scrolled) == 1)
+        let still = SVGRenderer.drawing(of: composition, at: .milliseconds(500))
+        #expect(count("<rect", in: still) == 3 && count("<g", in: still) == 0 && !still.contains("<defs"))
     }
 
     /// An element that says itself it isn't displayed never gets to run the animation that would show it.
@@ -40,7 +58,7 @@ struct SVGScrollingTests {
                         .move(to: Point(x: 150, y: 0), over: .seconds(250), .hold)
                         .linear(to: Point(x: 200, y: 0), over: .seconds(250)))
         }
-        #expect(drawing.contains("74.999%{transform:translate(50px,0px)}75%{transform:translate(150px,0px)}"))
+        #expect(drawing.contains("74.999%{transform:translate(40px,-10px)}75%{transform:translate(140px,-10px)}"))
     }
 
     /// Safari moves a clip's path with CSS, but not a path's own.

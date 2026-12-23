@@ -54,7 +54,7 @@ struct SVGPlayingTests {
     @Test(arguments: [0, 250, 500, 1000]) func aStillHasNothingMoving(at milliseconds: Int) {
         let still = SVGRenderer.drawing(of: Self.composition, at: .start + .milliseconds(milliseconds))
         #expect(!still.contains("<animate"))
-        #expect(still.contains("translate(\(milliseconds / 5),100)"))
+        #expect(still.contains("translate(\(milliseconds / 5 - 10),90)"))
     }
 
     /// What doesn't show at its moment isn't in a still.

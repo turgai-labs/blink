@@ -32,7 +32,7 @@ struct SVGVideoTests {
         #expect(parts[0].contains("width=\"20\"") && !parts[0].contains("width=\"30\""))
         #expect(parts[1].hasPrefix("src=\"https://example.com/sky.mp4\" muted autoplay loop playsinline"))
         #expect(parts[1].contains("width=\"30\"") && !parts[1].contains("width=\"20\""))
-        #expect(parts[0].contains("0%{transform:translate(100px,50px)}100%{transform:translate(200px,50px)}"))
+        #expect(parts[0].contains("0%{transform:translate(0px,0px)}100%{transform:translate(100px,0px)}"))
         #expect(!page.contains("<script"))
     }
 

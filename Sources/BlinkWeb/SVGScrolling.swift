@@ -49,7 +49,7 @@ extension SVGRenderer {
             let easing: String?
         }
         let name: String
-        /// Which transform its values are of.
+        /// Which transform its values are of; none when they're written as CSS takes them already.
         let transform: String?
         let steps: [Step]
         /// The layer it's drawn for, to name when CSS can't move it.
@@ -119,15 +119,20 @@ extension SVGRenderer {
             return (name, "@keyframes \(name){\(body)}")
         }
 
+        /// One of SVG's transforms as CSS writes it.
+        static func function(_ transform: String, _ value: String) -> String {
+            switch transform {
+            case "translate":
+                "translate(\(value.split(separator: ",").map { "\($0)px" }.joined(separator: ",")))"
+            case "rotate": "rotate(\(value)deg)"
+            default: "scale(\(value))"
+            }
+        }
+
         func value(_ value: String, on tag: String) -> String {
             switch (name, tag) {
             case ("transform", _):
-                let numbers = value.split(separator: ",")
-                switch transform {
-                case "translate": return "translate(\(numbers.map { "\($0)px" }.joined(separator: ",")))"
-                case "rotate": return "rotate(\(value)deg)"
-                default: return "scale(\(value))"
-                }
+                return transform.map { Self.function($0, value) } ?? value
             case ("x", "rect"), ("y", "rect"), ("width", "rect"), ("height", "rect"), ("rx", "rect"),
                 ("stroke-width", _):
                 return "\(value)px"
@@ -153,17 +158,37 @@ extension SVGRenderer {
     }
 }
 
-extension SVGRenderer.Drawing {
-    /// The section whose scrolling it follows, if it does.
-    var section: ScrollSection? { if case .playing(.scrolling(let section)) = showing { section } else { nil } }
+extension SVGRenderer {
+    /// What a drawing moves with a page's section: the section, and the keyframes of everything that follows it, each
+    /// once, gathered as it's drawn.
+    final class Scrolling {
+        private let section: ScrollSection
+        private var keyframes: [String] = []
+        private var names: Set<String> = []
 
-    /// The style every element that moves with the section has, by a class of the section's.
-    static func style(following section: ScrollSection) -> String {
-        ".\(className(section)){animation:linear both;animation-timeline:\(section.timeline);"
-            + "animation-range:contain 0% contain 100%}"
+        init(_ section: ScrollSection) { self.section = section }
+
+        /// The class of every element that moves with the section.
+        var className: String { "blink-follows-\(section.name)" }
+
+        /// A course's keyframes on an element, by name.
+        func name(of course: ScrolledCourse, on tag: String) -> String {
+            let (name, rule) = course.keyframes(on: tag)
+            if names.insert(name).inserted { keyframes.append(rule) }
+            return name
+        }
+
+        /// The style of what it moves, then all the keyframes.
+        var rules: [String] {
+            [
+                ".\(className){animation:linear both;animation-timeline:\(section.timeline);"
+                    + "animation-range:contain 0% contain 100%}"
+            ] + keyframes
+        }
     }
-    static func className(_ section: ScrollSection) -> String { "blink-follows-\(section.name)" }
+}
 
+extension SVGRenderer.Drawing {
     /// A filled outline that changes: Safari moves a clip's path with CSS, not a path's own. A rectangle over all it ever
     /// covers, clipped to it.
     func clipped(to paths: SVGRenderer.Keys<Layer.Path>, _ look: [SVGRenderer.Attribute]) -> String {

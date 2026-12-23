@@ -58,7 +58,7 @@ extension SVGRenderer.Drawing {
     /// doesn't move what's in a clip with CSS.
     private func cut(_ mask: [Layer], timing: Timing) -> Cut? {
         guard let cut = cut(mask) else { return nil }
-        guard section != nil else { return cut }
+        guard scrolling != nil else { return cut }
         let isStill = cut.layers.allSatisfy { layer in
             layer.size.isConstant && moves(of: layer, timing: timing).allSatisfy { $0.keys.values.count == 1 }
         }
