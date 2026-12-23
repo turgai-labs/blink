@@ -1235,9 +1235,15 @@ extension SVGRenderer {
             return reference(asset.source, kind: kind)
         }
         static func reference(_ asset: VideoAsset) -> String {
-            reference(asset.source, kind: asset.container == .mp4 ? "video/mp4" : "video/quicktime")
+            reference(asset.source, kind: kind(of: asset.container))
         }
-        private static func reference(_ source: FileSource, kind: String) -> String {
+        static func kind(of container: VideoAsset.Container) -> String {
+            switch container {
+            case .mp4: "video/mp4"
+            case .quickTime: "video/quicktime"
+            }
+        }
+        static func reference(_ source: FileSource, kind: String) -> String {
             switch source {
             case .file(let bytes): "data:\(kind);base64,\(base64(bytes))"
             case .url(let url): escaped(url.absoluteString)

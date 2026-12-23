@@ -16,6 +16,11 @@ enum Bytes {
         return String(decoding: bytes[index..<(index + 4)], as: UTF8.self)
     }
 
+    static func hexadecimal(_ byte: UInt8) -> String {
+        let digits = Array("0123456789abcdef")
+        return String([digits[Int(byte >> 4)], digits[Int(byte & 15)]])
+    }
+
     /// The boxes one after another in a stretch of an ISO media file, as AVIF, HEIF and MP4 keep everything: each its
     /// size, its type, then what it holds.
     static func boxes(_ bytes: [UInt8], in range: Range<Int>) -> [(type: String, content: Range<Int>)] {

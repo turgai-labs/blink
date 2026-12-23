@@ -14,7 +14,7 @@ extension VideoAsset {
             public var name: String {
                 switch self {
                 case .h264(let configuration):
-                    "avc1." + configuration[1...3].map(Self.hexadecimal).joined()
+                    "avc1." + configuration[1...3].map(Bytes.hexadecimal).joined()
                 }
             }
 
@@ -23,11 +23,6 @@ extension VideoAsset {
                 switch self {
                 case .h264(let configuration): configuration
                 }
-            }
-
-            private static func hexadecimal(_ byte: UInt8) -> String {
-                let digits = Array("0123456789abcdef")
-                return String([digits[Int(byte >> 4)], digits[Int(byte & 15)]])
             }
         }
 

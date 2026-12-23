@@ -14,6 +14,8 @@ public struct VideoAsset: Hashable {
     public let length: Length
     public let hasSound: Bool
     public let source: FileSource
+    /// Other files of the same video, for a page: the one it should rather load first.
+    public internal(set) var alternatives: [Alternative] = []
 
     /// A video from its file, if the bytes are an MP4 or QuickTime file with a picture whose size and length its
     /// header gives, and the name is letters, digits, `-` and `_`.
@@ -37,12 +39,14 @@ public struct VideoAsset: Hashable {
         )
     }
 
-    public static func == (a: VideoAsset, b: VideoAsset) -> Bool { a.name == b.name && a.source == b.source }
+    public static func == (a: VideoAsset, b: VideoAsset) -> Bool {
+        a.name == b.name && a.source == b.source && a.alternatives == b.alternatives
+    }
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 
     /// What an MP4's or QuickTime's boxes say: its movie's length, and of its tracks, the picture's size, turned by
     /// its matrix, and whether one is sound. Still pictures in the same boxes, AVIF and HEIF, aren't videos.
-    private static func read(_ bytes: [UInt8])
+    static func read(_ bytes: [UInt8])
         -> (container: Container, pixels: (width: Int, height: Int), length: Length, hasSound: Bool)?
     {
         let top = Bytes.boxes(bytes, in: 0..<bytes.count)
