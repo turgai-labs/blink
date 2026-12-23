@@ -200,13 +200,17 @@ extension SVGRenderer {
 
         /// What puts a layer in its holder, the outermost first; nothing for one that never does anything.
         func moves(of layer: Layer, timing: Timing) -> [Move] {
+            let scale = keys(layer.scale, timing: timing)
+            // What it's anchored on is written as finely as it's magnified, or it would shake.
+            let decimals = scale.values.contains { $0.factor > 10 } ? 4 : 2
             let all: [(type: String, keys: Keys<String>, none: String)] = [
                 ("translate", keys(layer.position, timing: timing).map(Format.point), "0,0"),
                 ("rotate", keys(layer.rotation, timing: timing).map { Format.number($0.degrees, decimals: 3) }, "0"),
-                ("scale", keys(layer.scale, timing: timing).map { Format.number($0.factor) }, "1"),
+                ("scale", scale.map { Format.number($0.factor) }, "1"),
                 (
                     "translate",
-                    keys(layer.anchor.mapLinearly { Point(x: -$0.x, y: -$0.y) }, timing: timing).map(Format.point),
+                    keys(layer.anchor.mapLinearly { Point(x: -$0.x, y: -$0.y) }, timing: timing)
+                        .map { Format.point($0, decimals: decimals) },
                     "0,0"
                 ),
             ]
@@ -997,7 +1001,10 @@ extension SVGRenderer {
             return sign + String(integer) + "." + padded.reversed().drop { $0 == "0" }.reversed()
         }
 
-        static func point(_ point: Point) -> String { number(point.x) + "," + number(point.y) }
+        static func point(_ point: Point) -> String { Self.point(point, decimals: 2) }
+        static func point(_ point: Point, decimals: Int) -> String {
+            number(point.x, decimals: decimals) + "," + number(point.y, decimals: decimals)
+        }
 
         /// A path as SVG's path data, every point absolute.
         static func path(_ path: Layer.Path) -> String {

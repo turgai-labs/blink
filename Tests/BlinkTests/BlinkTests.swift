@@ -920,6 +920,32 @@ struct CameraTests {
         // Halfway, it's on the point between them: 200, 100 comes to the middle.
         #expect(boxes(picture(scene, at: .seconds(1))).first?.center == Point(x: 400, y: 250))
     }
+
+    /// Zooming in on a place, or out from one, the place crosses the picture straight between where it's seen and the
+    /// middle, never swinging out on the way.
+    @Test func aCameraZoomingToAPlaceBringsItStraightToTheMiddle() {
+        func seen(from zoom: Scale, to end: Scale, _ from: Placement, _ to: Placement, at seconds: Double) -> Point? {
+            let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
+                Camera(
+                    zoom: Track(zoom).slowIn(to: end, over: .seconds(1)),
+                    on: Track(from).slowIn(to: to, over: .seconds(1))
+                ) {
+                    Rectangle().size(Size(width: 10, height: 10)).at(Point(x: 100, y: 150)).named("place")
+                }
+            }
+            return boxes(picture(scene, at: .seconds(seconds))).first?.center
+        }
+        for step in 0...20 {
+            let share = Double(step) / 20
+            let progress = Curve.slowIn.progress(share)
+            let zooming = seen(from: 1, to: 40, .inLayout, .place(of: "place"), at: share)
+            let leaving = seen(from: 40, to: 1, .place(of: "place"), .inLayout, at: share)
+            for (point, left) in [(zooming, 1 - progress), (leaving, progress)] {
+                #expect(abs((point?.x ?? 0) - (500 - 400 * left)) < 1e-6)
+                #expect(abs((point?.y ?? 0) - (250 - 100 * left)) < 1e-6)
+            }
+        }
+    }
 }
 
 struct MaskTests {

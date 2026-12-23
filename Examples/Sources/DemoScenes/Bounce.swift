@@ -90,7 +90,7 @@
                 Camera(
                     zoom: Track<Scale>(1).hold(until: flies).slowIn(to: 40, over: .milliseconds(1300)),
                     on: Track(Placement.inLayout).hold(until: flies)
-                        .slowOut(
+                        .slowIn(
                             to: .place(of: "look", character: 5, at: Anchor(x: 0.5, y: 0.65)), over: .milliseconds(1300)
                         )
                 ) {

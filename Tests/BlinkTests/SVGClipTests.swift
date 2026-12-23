@@ -56,7 +56,7 @@ struct SVGClipTests {
     }
 
     /// What fades in isn't drawn before it, is blended while it fades, and is clipped to once it's opaque.
-    @Test func aFadingMaskIsBlendedOnlyWhileItFades() {
+    @Test func aFadingMaskIsBlendedOnlyWhileItFades() throws {
         let drawings = [
             Self.drawing { Self.dot.opacity(Self.fading) },
             Self.drawing { Text("Blink").reveal(by: .characters, Self.fading.map(\.value)) },
@@ -69,6 +69,11 @@ struct SVGClipTests {
             #expect(drawing.contains("attributeName=\"display\" values=\"none;inline\" keyTimes=\"0;0.4\""))
             #expect(drawing.contains("attributeName=\"mask\" values=\"none;url(#"))
             #expect(drawing.contains("attributeName=\"clip-path\" values=\"none;url(#"))
+        }
+        // Letters fade in as the outlines they're clipped to, not as text the browser would set a little apart.
+        for drawing in drawings.dropFirst() {
+            let mask = try #require(drawing.split(separator: "<mask").last?.split(separator: "</mask>").first)
+            #expect(mask.contains("<path") && !mask.contains("<text"))
         }
     }
 

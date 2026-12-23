@@ -246,14 +246,19 @@ public struct Track<Value: Interpolatable> {
 
     /// The value at a moment measured from the track's start: before it, what it starts with. Which move a moment
     /// is in is found exactly; only how far through that move it is is a share.
-    public func value(at moment: Moment) -> Value {
+    public func value(at moment: Moment) -> Value { value(at: moment) { progress, _, _ in progress } }
+
+    /// The same, how far through each move is reshaped: from its curve's progress and the moments the move is between.
+    func value(at moment: Moment, _ reshaped: (_ progress: Double, _ begins: Moment, _ ends: Moment) -> Double) -> Value
+    {
         guard moment > .start else { return start }
         let found = moves.reduce((from: start, begins: Moment.start, value: Value?.none)) { course, move in
             guard course.value == nil else { return course }
             let ends = course.begins + move.length
             guard moment < ends else { return (move.to, ends, nil) }
             let fraction = moment.since(course.begins) / move.length.duration
-            return (course.from, ends, move.value(from: course.from, at: move.curve.progress(fraction)))
+            let progress = reshaped(move.curve.progress(fraction), course.begins, ends)
+            return (course.from, ends, move.value(from: course.from, at: progress))
         }
         return found.value ?? end
     }

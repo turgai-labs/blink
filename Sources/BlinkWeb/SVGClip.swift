@@ -115,7 +115,7 @@ extension SVGRenderer.Drawing {
                 .plain(
                     "id=\"\(Self.id("mask", identity))\" mask-type=\"alpha\" maskUnits=\"userSpaceOnUse\" "
                         + "x=\"-100000\" y=\"-100000\" width=\"200000\" height=\"200000\"")
-            ], holding: mask.map { layer($0, timing: timing) }.joined())
+            ], holding: faded(cut, timing: timing) ?? mask.map { layer($0, timing: timing) }.joined())
         let clipped = cut.map { cut in
             SVGRenderer.element(
                 "clipPath", [.plain("id=\"\(Self.id("clip", identity))\"")], holding: outline(of: cut, timing: timing))
@@ -125,6 +125,25 @@ extension SVGRenderer.Drawing {
 
     private static func id(_ kind: String, _ identity: Identity) -> String {
         SVGRenderer.Format.id("blink-\(kind)", identity)
+    }
+
+    /// A text's letters while they fade, by the outlines they're clipped to once they've come: a browser sets text a
+    /// little apart from its outlines, so they would jump as one turns into the other. None for what isn't letters.
+    private func faded(_ cut: Cut?, timing: Timing) -> String? {
+        guard let cut, case .letters(let letters) = cut.outline, letters.count == cut.opacities.count else {
+            return nil
+        }
+        let moves = cut.layers.flatMap { self.moves(of: $0, timing: timing) }
+        let pieces = zip(letters, cut.opacities).map { letter, opacity in
+            SVGRenderer.element(
+                "path",
+                [
+                    .plain("d=\"\(SVGRenderer.Format.path(letter))\""),
+                    attribute(
+                        "opacity", keys(opacity, timing: timing).map { SVGRenderer.Format.number($0.value) }),
+                ])
+        }
+        return SVGRenderer.element("g", moves.isEmpty ? [] : [transform(moves)], holding: pieces.joined())
     }
 
     /// What cuts as one shape. A clip holds no groups, so the shape carries the moves of every layer it's in.
