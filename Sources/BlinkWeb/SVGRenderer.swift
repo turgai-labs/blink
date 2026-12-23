@@ -508,17 +508,44 @@ extension SVGRenderer {
                             }, timing: timing
                         ).map { Format.number($0.value) })
                 }
-                // As wide as layout measured it: a browser spaces a font a little apart from the engine layout measures
-                // with, so the room between its characters is evened out to end where layout's line ends.
+                let runs = self.runs(of: piece, from: left, on: baseline)
+                if runs.count == 1 {
+                    return element("tspan", [.plain(runs[0].place)] + (shown.map { [$0] } ?? []), holding: runs[0].text)
+                }
+                let inside = runs.map { element("tspan", [.plain($0.place)], holding: $0.text) }.joined()
+                return shown.map { element("tspan", [$0], holding: inside) } ?? inside
+            }
+            // Every space counts: each character has its own place.
+            return element("text", look + [.plain("xml:space=\"preserve\"")], holding: spans.joined())
+        }
+
+        /// A piece's text in runs, each with where it's set. A browser may space a font apart from the engine layout measures
+        /// with, as Safari does where it leaves out kerning, so every character has its own place from layout, a list of
+        /// them for a run; those drawn joined, as a ligature, are a run with one place. A piece that's one such run is
+        /// stretched to be as wide as layout measured it: room between its characters would part them.
+        private func runs(of piece: Layer.Text.Piece, from left: Double, on baseline: Double) -> [(
+            place: String, text: String
+        )] {
+            func place(_ xs: [Double]) -> String {
+                "x=\"\(xs.map { Format.number(left + $0) }.joined(separator: " "))\" y=\"\(Format.number(baseline))\""
+            }
+            guard piece.parts.count > 1 else {
                 let length =
                     piece.string.count > 1
-                    ? " textLength=\"\(Format.number(piece.size.width.points))\" lengthAdjust=\"spacing\"" : ""
-                return element(
-                    "tspan",
-                    [.plain("x=\"\(Format.number(left))\" y=\"\(Format.number(baseline))\"\(length)")]
-                        + (shown.map { [$0] } ?? []), holding: Format.escaped(piece.string))
+                    ? " textLength=\"\(Format.number(piece.size.width.points))\" lengthAdjust=\"spacingAndGlyphs\"" : ""
+                return [(place([0]) + length, Format.escaped(piece.string))]
             }
-            return element("text", look, holding: spans.joined())
+            var runs: [(xs: [Double], text: String, isJoined: Bool)] = []
+            for part in piece.parts {
+                let isJoined = part.string.utf16.count > 1
+                if !isJoined, let last = runs.last, !last.isJoined {
+                    runs[runs.count - 1].xs.append(part.start)
+                    runs[runs.count - 1].text += part.string
+                } else {
+                    runs.append(([part.start], part.string, isJoined))
+                }
+            }
+            return runs.map { (place($0.xs), Format.escaped($0.text)) }
         }
 
         /// Text set along a path: each character where layout places it, moved to its middle and turned there, as

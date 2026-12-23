@@ -395,7 +395,7 @@ extension Composition {
             defer { top += height + text.lineSpacing.points }
             return Layer.Text.Line(
                 string: line.string, center: Point(x: x, y: top + height / 2), size: line.size, baseline: line.baseline,
-                offsets: line.offsets, glyphs: line.glyphs)
+                offsets: line.offsets, glyphs: line.glyphs, starts: line.starts)
         }
         let height = top - (lines.isEmpty ? 0 : text.lineSpacing.points)
         return (

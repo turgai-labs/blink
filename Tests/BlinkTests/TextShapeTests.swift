@@ -37,6 +37,28 @@ struct TextShapeTests {
         _ = Composition(scene, measure: measure)
         #expect(!asked.isEmpty && Set(asked).count == asked.count)
     }
+    /// Each character is set where layout has it, so no browser's own spacing moves it; those drawn joined, together.
+    @Test func svgSetsEachCharacterWhereLayoutHasIt() {
+        let measure = Measure { string, font, width in
+            CompositionTests.measure.lines(string, font, width).map { line in
+                Measure.Line(
+                    line.string, size: line.size, baseline: line.baseline, offsets: line.offsets,
+                    starts: [.init(character: 0, at: 0), .init(character: 1, at: 9), .init(character: 2, at: 21)])
+            }
+        }
+        let drawing = SVGRenderer.drawing(of: Composition(ShapeTests.scene { Text("ab->") }, measure: measure))
+        #expect(drawing.contains("<tspan x=\"0 9\""))
+        #expect(drawing.contains(">ab</tspan><tspan x=\"21\""))
+        #expect(drawing.contains(">-&gt;</tspan>"))
+    }
+    #if canImport(CoreText)
+        /// Parted, joined letters and emoji fall apart.
+        @Test(arguments: [("AV", [0, 1]), ("a👩‍👩‍👧b", [0, 1, 2]), ("سلام", [0])])
+        func coreTextKeepsTogetherWhatItDrawsJoined(_ string: String, _ starts: [Int]) {
+            let lines = Measure.coreText.lines(string, .system(size: 40), nil)
+            #expect(lines.map { $0.starts.map { $0.character } } == [starts])
+        }
+    #endif
     static func composition(_ element: some Element) -> Composition {
         Composition(ShapeTests.scene { element }, measure: measure)
     }

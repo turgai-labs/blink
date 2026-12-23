@@ -24,7 +24,7 @@
                         lines(of: String(paragraph), in: font, width: width, faces: faces).map {
                             Line(
                                 $0.string, size: Size(width: Distance(clamping: $0.width), height: height),
-                                baseline: baseline, offsets: $0.offsets, glyphs: $0.glyphs)
+                                baseline: baseline, offsets: $0.offsets, glyphs: $0.glyphs, starts: $0.starts)
                         }
                     }
                 },
@@ -68,15 +68,15 @@
 
         /// A paragraph's lines, as Core Text's typesetter breaks them to fit a width; one line when there's none.
         private static func lines(of paragraph: String, in font: CTFont, width: Distance?, faces: Faces) -> [(
-            string: String, width: Double, offsets: [Double], glyphs: [Glyph]
+            string: String, width: Double, offsets: [Double], glyphs: [Glyph], starts: [Start]
         )] {
             let units = Array(paragraph.utf16)
             guard !units.isEmpty,
                 let attributed = CFAttributedStringCreate(
                     nil, paragraph as CFString, [kCTFontAttributeName: font] as CFDictionary)
-            else { return [("", 0, [0], [])] }
+            else { return [("", 0, [0], [], [Start(character: 0, at: 0)])] }
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-            var lines: [(string: String, width: Double, offsets: [Double], glyphs: [Glyph])] = []
+            var lines: [(string: String, width: Double, offsets: [Double], glyphs: [Glyph], starts: [Start])] = []
             var start = 0
             while start < units.count {
                 let suggested = width.map { CTTypesetterSuggestLineBreak(typesetter, start, $0.points) } ?? units.count
@@ -96,6 +96,11 @@
                 // Its glyphs, run by run, each in the face Core Text drew that run in: up from the baseline in Core
                 // Text, down in Blink.
                 var glyphs: [Glyph] = []
+                // The UTF-16 units drawn as they are on their own, by one glyph, the one their face has for them; and
+                // how far left what draws each unit starts.
+                var alone = Set<Int>()
+                var across: [Int: Double] = [:]
+                var isRightToLeft = false
                 for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
                     let count = CTRunGetGlyphCount(run)
                     // The face it's in, as Core Foundation types it: a font, checked, as its attributes are any.
@@ -108,12 +113,34 @@
                     var positions = [CGPoint](repeating: .zero, count: count)
                     CTRunGetGlyphs(run, CFRange(location: 0, length: count), &ids)
                     CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
+                    if CTRunGetStatus(run).contains(.rightToLeft) { isRightToLeft = true }
+                    var indices = [CFIndex](repeating: 0, count: count)
+                    CTRunGetStringIndices(run, CFRange(location: 0, length: count), &indices)
+                    for (index, position) in zip(indices, positions) {
+                        across[index] = min(across[index] ?? .infinity, position.x)
+                    }
+                    let drawn = Dictionary(grouping: zip(indices, ids)) { $0.0 }
+                    for (index, glyphs) in drawn where glyphs.count == 1 {
+                        var own: CGGlyph = 0
+                        if CTFontGetGlyphsForCharacters(runFont, [units[index]], &own, 1), own == glyphs[0].1 {
+                            alone.insert(index)
+                        }
+                    }
                     for (id, position) in zip(ids, positions) {
                         glyphs.append(
                             Glyph(Glyph.Shape(face: face, id: Int(id)), at: Point(x: position.x, y: -position.y)))
                     }
                 }
-                lines.append((string, width, offsets, glyphs))
+                // A character that's drawn as it is on its own starts apart from its neighbours.
+                var (starts, unit, wasAlone) = ([Start(character: 0, at: 0)], start, false)
+                for (place, character) in string.enumerated() {
+                    let isAlone = character.utf16.count == 1 && alone.contains(unit)
+                    if place > 0, !isRightToLeft, isAlone || wasAlone, let across = across[unit] {
+                        starts.append(Start(character: place, at: across))
+                    }
+                    (unit, wasAlone) = (unit + character.utf16.count, isAlone)
+                }
+                lines.append((string, width, offsets, glyphs, starts))
                 start += count
             }
             return lines

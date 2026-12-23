@@ -21,13 +21,36 @@ public struct Measure {
         public let offsets: [Double]
         /// The glyphs it's drawn with, where the engine sets them; none from an engine that gives none.
         public let glyphs: [Glyph]
+        /// Where the characters start that aren't drawn joined with the one before, the first always one: a renderer can
+        /// set each apart from the last. Only the first from an engine that doesn't say.
+        public let starts: [Start]
 
-        public init(_ string: String, size: Size, baseline: Distance, offsets: [Double], glyphs: [Glyph] = []) {
+        public init(
+            _ string: String, size: Size, baseline: Distance, offsets: [Double], glyphs: [Glyph] = [],
+            starts: [Start] = [Start(character: 0, at: 0)]
+        ) {
             precondition(offsets.count == string.count + 1, "a line has an offset for each character, and its end")
-            (self.string, self.size, self.baseline, self.offsets, self.glyphs) = (
-                string, size, baseline, offsets, glyphs
+            precondition(starts.first?.character == 0, "a line's first character starts it")
+            (self.string, self.size, self.baseline, self.offsets, self.glyphs, self.starts) = (
+                string, size, baseline, offsets, glyphs, starts
             )
         }
+    }
+
+    /// A character of a line and where its glyph is set, across from the line's left: kerned, not always where the room
+    /// for it starts.
+    public struct Start: Hashable {
+        public let character: Int
+        public let across: Double
+
+        public init(character: Int, at across: Double) { (self.character, self.across) = (character, across) }
+    }
+
+    /// Characters drawn joined, a ligature's or a word's in a script that joins its letters, or one on its own; and how
+    /// far they start from the left of what they're part of.
+    public struct Part: Hashable {
+        public let string: String
+        public let start: Double
     }
 
     /// A glyph of a line: which, and where the engine sets it.
@@ -410,6 +433,8 @@ public struct Layer {
             public let offsets: [Double]
             /// Its glyphs, each from the line's left and its baseline; none from an engine that gives none.
             public let glyphs: [Measure.Glyph]
+            /// Where the characters start that aren't drawn joined with the one before.
+            public let starts: [Measure.Start]
         }
 
         /// A piece of the text drawn on its own: a line, or a word or character of one when the text is revealed by
@@ -425,6 +450,8 @@ public struct Layer {
             public let baseline: Distance
             /// How far its middle is from the start of its line: where it's set along a path.
             public let along: Double
+            /// Its characters, in order, those drawn joined together.
+            public let parts: [Measure.Part]
         }
 
         /// Where each of its characters is in its frame, line after line, without the spaces lines broke at.
@@ -464,15 +491,30 @@ public struct Layer {
             return lines.enumerated().flatMap { index, line -> [Piece] in
                 let lineStep = Identity.Step.placed(kind: "line", place: index)
                 let left = line.center.x - line.size.width.points / 2
+                let characters = Array(line.string)
+                // Each from where the first is drawn, as a piece is set from its left.
+                func parts(_ range: Range<Int>) -> [Measure.Part] {
+                    guard range.count > 1 else { return [Measure.Part(string: String(characters[range]), start: 0)] }
+                    var starts = line.starts.filter { range.contains($0.character) }
+                    if starts.first?.character != range.lowerBound {
+                        starts.insert(
+                            Measure.Start(character: range.lowerBound, at: line.offsets[range.lowerBound]), at: 0)
+                    }
+                    let ends = starts.dropFirst().map { $0.character } + [range.upperBound]
+                    return zip(starts, ends).map { start, end in
+                        Measure.Part(
+                            string: String(characters[start.character..<end]), start: start.across - starts[0].across)
+                    }
+                }
                 guard unit != .lines || isAlongPath else {
                     defer { place += 1 }
                     return [
                         Piece(
                             string: line.string, steps: [lineStep], place: place, center: line.center, size: line.size,
-                            baseline: line.baseline, along: line.size.width.points / 2)
+                            baseline: line.baseline, along: line.size.width.points / 2,
+                            parts: parts(0..<characters.count))
                     ]
                 }
-                let characters = Array(line.string)
                 // Each unit as the range of characters it spans: a line's is all of them.
                 var ranges: [Range<Int>] = []
                 for (index, character) in characters.enumerated() where !character.isWhitespace {
@@ -488,7 +530,7 @@ public struct Layer {
                         string: String(characters[range]), steps: [lineStep] + steps, place: place,
                         center: Point(x: left + (start + end) / 2, y: line.center.y),
                         size: Size(width: Distance(clamping: end - start), height: line.size.height),
-                        baseline: line.baseline, along: (start + end) / 2)
+                        baseline: line.baseline, along: (start + end) / 2, parts: parts(range))
                 }
                 guard isAlongPath else {
                     return ranges.enumerated().map { number, range in
@@ -517,7 +559,7 @@ public struct Layer {
                     Piece(
                         string: "", steps: [], place: 0, center: rect.point(at: .center), size: rect.size,
                         baseline: line.baseline,
-                        along: rect.point(at: .center).x - (line.center.x - line.size.width.points / 2)),
+                        along: rect.point(at: .center).x - (line.center.x - line.size.width.points / 2), parts: []),
                     startingAt: start)
             else { return rect.point(at: anchor) }
             let (x, y) = ((anchor.x - 0.5) * rect.size.width.points, (anchor.y - 0.5) * rect.size.height.points)
