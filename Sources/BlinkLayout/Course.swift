@@ -10,7 +10,7 @@ public enum Course<Value: Interpolatable> {
     case following((_ scene: Moment) -> Value)
 
     /// Its value when the layer's own time and the scene's are at these moments.
-    public func value(own: Moment, scene: Moment, _ inputs: Inputs) -> Value {
+    @inlinable public func value(own: Moment, scene: Moment, _ inputs: Inputs) -> Value {
         switch self {
         case .own(let animated): animated.value(at: own, inputs)
         case .following(let follow): follow(scene)
@@ -18,12 +18,12 @@ public enum Course<Value: Interpolatable> {
     }
 
     /// Its one value, when it has only one.
-    public var constant: Value? {
+    @inlinable public var constant: Value? {
         if case .own(.constant(let value)) = self { value } else { nil }
     }
 
     /// Every value transformed, exactly, as `Animated.map` transforms them.
-    public func map<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other> {
+    @inlinable public func map<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other> {
         switch self {
         case .own(let animated): .own(animated.map(transform))
         case .following(let follow): .following { transform(follow($0)) }
@@ -32,7 +32,8 @@ public enum Course<Value: Interpolatable> {
 
     /// Every value transformed by a transform that keeps in-betweens in between, as `Animated.mapLinearly`: a track
     /// stays a track.
-    public func mapLinearly<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other> {
+    @inlinable public func mapLinearly<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other>
+    {
         switch self {
         case .own(let animated): .own(animated.mapLinearly(transform))
         case .following(let follow): .following { transform(follow($0)) }

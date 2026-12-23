@@ -201,28 +201,89 @@ public struct Composition {
 /// renderers read: a box fills its frame, a line of text sits in the middle of it, and a group's layers are placed
 /// in it, from its top left.
 public struct Layer {
-    public let identity: Identity
-    public let content: Content
+    public var identity: Identity { contents.identity }
+    public var content: Content { contents.content }
     /// Where its anchor is, in the space of what holds it: a group's, from its frame's top left, or the scene's.
-    public let position: Course<Point>
+    public var position: Course<Point> { contents.position }
     /// The point of its own its position is, and that it scales and turns around, as After Effects' Anchor Point: a
     /// point of its frame, or for a camera, the point it's on.
-    public let anchor: Course<Point>
-    public let size: Animated<Size>
-    public let scale: Animated<Scale>
+    public var anchor: Course<Point> { contents.anchor }
+    public var size: Animated<Size> { contents.size }
+    public var scale: Animated<Scale> { contents.scale }
     /// How far it's turned around its anchor.
-    public let rotation: Animated<Angle>
-    public let opacity: Animated<Opacity>
+    public var rotation: Animated<Angle> { contents.rotation }
+    public var opacity: Animated<Opacity> { contents.opacity }
     /// What's done to its picture once it's drawn, in order: all of it, as scaled, turned and opaque as it is.
-    public internal(set) var filters: [Blink.Filter]
+    public var filters: [Blink.Filter] { contents.filters }
     /// How its own time is read from the time of what holds it, as Core Animation's timing is of a layer's: each
     /// window read through the next, the first nearest it. Everything it is and holds is on that time, and it shows
     /// only while every window does. None when its time is its holder's.
-    public internal(set) var windows: [Run.Window]
+    public var windows: [Run.Window] { contents.windows }
 
     /// The text whose letters it's painted as, for an output whose text can be selected and read aloud to say; none when
     /// it's drawn as text already, or isn't one.
-    public internal(set) var says: Text? = nil
+    public var says: Text? { contents.says }
+
+    /// All it is, in one place: layout makes a layer once and nothing changes it after, so what holds it, or goes
+    /// through it in a frame, shares it rather than copying each part.
+    private final class Contents {
+        let identity: Identity
+        let content: Content
+        let position: Course<Point>
+        let anchor: Course<Point>
+        let size: Animated<Size>
+        let scale: Animated<Scale>
+        let rotation: Animated<Angle>
+        let opacity: Animated<Opacity>
+        let filters: [Blink.Filter]
+        let windows: [Run.Window]
+        let says: Text?
+
+        init(
+            identity: Identity,
+            content: Content,
+            position: Course<Point>,
+            anchor: Course<Point>,
+            size: Animated<Size>,
+            scale: Animated<Scale>,
+            rotation: Animated<Angle>,
+            opacity: Animated<Opacity>,
+            filters: [Blink.Filter],
+            windows: [Run.Window],
+            says: Text?
+        ) {
+            self.identity = identity
+            self.content = content
+            self.position = position
+            self.anchor = anchor
+            self.size = size
+            self.scale = scale
+            self.rotation = rotation
+            self.opacity = opacity
+            self.filters = filters
+            self.windows = windows
+            self.says = says
+        }
+    }
+    private let contents: Contents
+
+    init(
+        identity: Identity,
+        content: Content,
+        position: Course<Point>,
+        anchor: Course<Point>,
+        size: Animated<Size>,
+        scale: Animated<Scale>,
+        rotation: Animated<Angle>,
+        opacity: Animated<Opacity>,
+        filters: [Blink.Filter],
+        windows: [Run.Window],
+        says: Text? = nil
+    ) {
+        contents = Contents(
+            identity: identity, content: content, position: position, anchor: anchor, size: size, scale: scale,
+            rotation: rotation, opacity: opacity, filters: filters, windows: windows, says: says)
+    }
 
     /// Its own moment at a moment of what holds it; none while it isn't showing.
     public func moment(at holder: Moment, _ inputs: Inputs = .none) -> Moment? {
@@ -355,13 +416,27 @@ public struct Layer {
         /// Its pieces: its lines, or the words or characters of them when it's revealed by them. Set along a path,
         /// it's in characters, each turned its own way; revealed by words or lines, a character is as opaque as its
         /// word's or line's place says.
-        public var pieces: [Piece] {
+        public let pieces: [Piece]
+        /// How many pieces it's revealed in, one after another: its lines, words or characters.
+        public let revealedPieces: Int
+
+        init(
+            string: String, font: Font, color: Animated<Color>, lines: [Line],
+            reveal: (unit: Blink.Text.Unit, fraction: Animated<Double>)?, path: (path: Path, start: Animated<Double>)?
+        ) {
+            (self.string, self.font, self.color, self.lines) = (string, font, color, lines)
+            (self.reveal, self.path) = (reveal, path)
+            // Worked out once: every frame goes through them.
+            pieces = Self.pieces(of: lines, by: reveal?.unit ?? .lines, isAlongPath: path != nil)
+            revealedPieces = (pieces.map { $0.place }.max() ?? -1) + 1
+        }
+
+        private static func pieces(of lines: [Line], by unit: Blink.Text.Unit, isAlongPath: Bool) -> [Piece] {
             var place = 0
-            let unit = reveal?.unit ?? .lines
             return lines.enumerated().flatMap { index, line -> [Piece] in
                 let lineStep = Identity.Step.placed(kind: "line", place: index)
                 let left = line.center.x - line.size.width.points / 2
-                guard unit != .lines || path != nil else {
+                guard unit != .lines || isAlongPath else {
                     defer { place += 1 }
                     return [
                         Piece(
@@ -387,7 +462,7 @@ public struct Layer {
                         size: Size(width: Distance(clamping: end - start), height: line.size.height),
                         baseline: line.baseline, along: (start + end) / 2)
                 }
-                guard path != nil else {
+                guard isAlongPath else {
                     return ranges.enumerated().map { number, range in
                         defer { place += 1 }
                         return piece(
@@ -423,9 +498,6 @@ public struct Layer {
                 x: placed.center.x + turn.cosine * x - turn.sine * y,
                 y: placed.center.y + turn.sine * x + turn.cosine * y)
         }
-
-        /// How many pieces it's revealed in, one after another: its lines, words or characters.
-        public var revealedPieces: Int { (pieces.map { $0.place }.max() ?? -1) + 1 }
 
         /// Where a piece is drawn, set along its path starting this fraction of the way along: its middle, and how
         /// far it's turned; none when it's beyond either end. Its baseline is on the path.
@@ -759,7 +831,16 @@ public struct Picture {
 
     /// Items and every item they hold, those behind first.
     public static func everyItem(of items: [Item]) -> [Item] {
-        items.flatMap { [$0] + everyItem(of: $0.subitems) }
+        var every: [Item] = []
+        gather(items, to: &every)
+        return every
+    }
+
+    private static func gather(_ items: [Item], to every: inout [Item]) {
+        for item in items {
+            every.append(item)
+            gather(item.subitems, to: &every)
+        }
     }
 
     public var everyItem: [Item] {
@@ -874,150 +955,158 @@ public struct Picture {
 
     /// The same, after the items already there: one list for all the layers a list of them holds, however deep.
     private static func add(
-        _ layers: [Layer], at moment: Moment, scene: Moment, _ inputs: Inputs, in space: Space, to items: inout [Item]
+        _ layers: [Layer], at holder: Moment, scene: Moment, _ inputs: Inputs, in space: Space, to items: inout [Item]
     ) {
         for layer in layers {
             // Everything it is and holds is at its own moment; while it isn't showing, there's nothing.
-            guard let moment = layer.moment(at: moment, inputs) else { continue }
-            func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
-            // Its last filter is on the picture of all it is with the filters before it.
-            if let filter = layer.filters.last {
-                var held = layer
-                held.filters.removeLast()
-                // Already at its own moment.
-                held.windows = []
-                // In the space its picture is drawn in: the picture is already as scaled and turned as the layer is, so
-                // a filter given after them, as SwiftUI's, is as big and as turned as the space holding the layer makes
-                // it; one given before them is the layer's own, wrapped in a group whose scale and turn hold it.
-                let (scale, turn) = (space.scale, space.rotation)
-                let resolved: Filter =
-                    switch filter {
-                    case .blur(let radius): .blur(radius: value(radius).scaled(scale))
-                    case .shadow(let color, let radius, let offset):
-                        .shadow(
-                            color: value(color), radius: value(radius).scaled(scale),
-                            offset: Point(
-                                x: (turn.cosine * offset.x - turn.sine * offset.y) * scale.factor,
-                                y: (turn.sine * offset.x + turn.cosine * offset.y) * scale.factor))
-                    case .glass(let glass):
-                        .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
+            guard let moment = layer.moment(at: holder, inputs) else { continue }
+            add(layer, filtered: layer.filters.count, at: moment, scene: scene, inputs, in: space, to: &items)
+        }
+    }
+
+    /// A layer's items with only the first so many of its filters on them, at its own moment.
+    private static func add(
+        _ layer: Layer, filtered filters: Int, at moment: Moment, scene: Moment, _ inputs: Inputs,
+        in space: Space, to items: inout [Item]
+    ) {
+        func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
+        // Its last filter is on the picture of all it is with the filters before it.
+        if filters > 0 {
+            let filter = layer.filters[filters - 1]
+            // In the space its picture is drawn in: the picture is already as scaled and turned as the layer is, so
+            // a filter given after them, as SwiftUI's, is as big and as turned as the space holding the layer makes
+            // it; one given before them is the layer's own, wrapped in a group whose scale and turn hold it.
+            let (scale, turn) = (space.scale, space.rotation)
+            let resolved: Filter =
+                switch filter {
+                case .blur(let radius): .blur(radius: value(radius).scaled(scale))
+                case .shadow(let color, let radius, let offset):
+                    .shadow(
+                        color: value(color), radius: value(radius).scaled(scale),
+                        offset: Point(
+                            x: (turn.cosine * offset.x - turn.sine * offset.y) * scale.factor,
+                            y: (turn.sine * offset.x + turn.cosine * offset.y) * scale.factor))
+                case .glass(let glass):
+                    .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
+                }
+            var held: [Item] = []
+            add(
+                layer, filtered: filters - 1, at: moment, scene: scene, inputs, in: space, to: &held
+            )
+            items.append(
+                .filtered(
+                    Filtered(
+                        identity: layer.identity.appending(.filter(filters - 1)), items: held, filter: resolved)))
+            return
+        }
+        let size = value(layer.size)
+        let inner = space.inside(
+            at: layer.position.value(own: moment, scene: scene, inputs),
+            anchor: layer.anchor.value(own: moment, scene: scene, inputs),
+            scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
+        let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
+        /// A paint where it is in the scene: a gradient across a rectangle of this space, and a picture over another.
+        func painted(_ paint: Blink.Paint, across frame: Rect, over drawn: Rect) -> Paint {
+            switch paint {
+            case .color(let color): return .color(value(color))
+            case .gradient(let gradient):
+                return .gradient(
+                    Gradient(
+                        stops: gradient.stops.map { Gradient.Stop(color: value($0.color), location: $0.location) },
+                        start: inner.point(frame.point(at: gradient.start)),
+                        end: inner.point(frame.point(at: gradient.end))))
+            case .picture(let picture):
+                let place = picture.place(over: drawn)
+                let content: Image.Content =
+                    switch picture.source {
+                    case .image(let asset): .image(asset)
+                    case .video(let asset): .video(asset, at: asset.showing(at: moment))
                     }
+                return .picture(
+                    Image(
+                        content: content, center: inner.point(place.point(at: .center)),
+                        size: place.size.scaled(scale), rotation: rotation))
+            }
+        }
+        switch layer.content {
+        case .text(let text):
+            // Each piece on its own, known by its place among the text's pieces.
+            let color = value(text.color)
+            let (pieces, count) = (text.pieces, text.revealedPieces)
+            let shown = text.reveal.map { value($0.fraction) }
+            let start = text.path.map { value($0.start) } ?? 0
+            for piece in pieces {
+                guard let placed = text.placed(piece, startingAt: start) else { continue }
                 items.append(
-                    .filtered(
-                        Filtered(
-                            identity: layer.identity.appending(.filter(held.filters.count)),
-                            items: Self.items([held], at: moment, scene: scene, inputs, in: space), filter: resolved)))
-                continue
+                    .text(
+                        Text(
+                            identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
+                            font: text.font, scale: scale.factor, color: color, center: inner.point(placed.center),
+                            size: piece.size.scaled(scale),
+                            baseline: piece.baseline.scaled(scale),
+                            rotation: .radians(rotation.radians + placed.rotation.radians),
+                            opacity: shown.map {
+                                opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0)
+                            } ?? opacity)))
             }
-            let size = value(layer.size)
-            let inner = space.inside(
-                at: layer.position.value(own: moment, scene: scene, inputs),
-                anchor: layer.anchor.value(own: moment, scene: scene, inputs),
-                scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
-            let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
-            /// A paint where it is in the scene: a gradient across a rectangle of this space, and a picture over another.
-            func painted(_ paint: Blink.Paint, across frame: Rect, over drawn: Rect) -> Paint {
-                switch paint {
-                case .color(let color): return .color(value(color))
-                case .gradient(let gradient):
-                    return .gradient(
-                        Gradient(
-                            stops: gradient.stops.map { Gradient.Stop(color: value($0.color), location: $0.location) },
-                            start: inner.point(frame.point(at: gradient.start)),
-                            end: inner.point(frame.point(at: gradient.end))))
-                case .picture(let picture):
-                    let place = picture.place(over: drawn)
-                    let content: Image.Content =
-                        switch picture.source {
-                        case .image(let asset): .image(asset)
-                        case .video(let asset): .video(asset, at: asset.showing(at: moment))
-                        }
-                    return .picture(
-                        Image(
-                            content: content, center: inner.point(place.point(at: .center)),
-                            size: place.size.scaled(scale), rotation: rotation))
+        case .line(let line):
+            let drawing = line.drawing(at: moment, scene: scene, inputs)
+            let paint = painted(line.coat.paint, across: drawing.area, over: drawing.area)
+            func path(_ path: Layer.Path, stroke: Stroke?, coat: Int) -> Item {
+                .path(
+                    PaintedPath(
+                        identity: Layer.Shape.identity(layer.identity, coat: coat), path: path.map(inner.point),
+                        paint: paint, stroke: stroke, opacity: opacity))
+            }
+            let edge = line.coat.stroke.map {
+                Stroke(width: value($0.width).scaled(scale), cap: $0.cap, from: drawing.from, to: drawing.to)
+            }
+            items.append(path(drawing.path, stroke: edge, coat: 0))
+            if let heads = drawing.heads { items.append(path(heads, stroke: nil, coat: 1)) }
+        case .shape(let shape):
+            let geometry = shape.geometry(at: moment, inputs, in: size)
+            for (index, coat) in shape.coats.enumerated() {
+                let identity = Layer.Shape.identity(layer.identity, coat: index)
+                func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
+                let stroke = coat.stroke.map { stroke in
+                    let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
+                    return Stroke(
+                        width: value(stroke.width).scaled(scale), cap: stroke.cap, from: min(a, b), to: max(a, b))
                 }
-            }
-            switch layer.content {
-            case .text(let text):
-                // Each piece on its own, known by its place among the text's pieces.
-                let color = value(text.color)
-                let (pieces, count) = (text.pieces, text.revealedPieces)
-                let shown = text.reveal.map { value($0.fraction) }
-                let start = text.path.map { value($0.start) } ?? 0
-                for piece in pieces {
-                    guard let placed = text.placed(piece, startingAt: start) else { continue }
+                let frame = Rect(origin: .zero, size: size)
+                let paint = painted(
+                    coat.paint, across: frame,
+                    over: frame.outset(coat.stroke.map { value($0.width).points / 2 } ?? 0))
+                // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
+                if case .rect(let origin, let size, let radius) = geometry,
+                    stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
+                {
+                    let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
                     items.append(
-                        .text(
-                            Text(
-                                identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
-                                font: text.font, scale: scale.factor, color: color, center: inner.point(placed.center),
-                                size: piece.size.scaled(scale),
-                                baseline: piece.baseline.scaled(scale),
-                                rotation: .radians(rotation.radians + placed.rotation.radians),
-                                opacity: shown.map {
-                                    opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0)
-                                } ?? opacity)))
+                        .box(
+                            Box(
+                                identity: identity, center: inner.point(middle), size: size.scaled(scale),
+                                rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
+                                opacity: opacity)))
+                    continue
                 }
-            case .line(let line):
-                let drawing = line.drawing(at: moment, scene: scene, inputs)
-                let paint = painted(line.coat.paint, across: drawing.area, over: drawing.area)
-                func path(_ path: Layer.Path, stroke: Stroke?, coat: Int) -> Item {
+                items.append(
                     .path(
                         PaintedPath(
-                            identity: Layer.Shape.identity(layer.identity, coat: coat), path: path.map(inner.point),
-                            paint: paint, stroke: stroke, opacity: opacity))
-                }
-                let edge = line.coat.stroke.map {
-                    Stroke(width: value($0.width).scaled(scale), cap: $0.cap, from: drawing.from, to: drawing.to)
-                }
-                items.append(path(drawing.path, stroke: edge, coat: 0))
-                if let heads = drawing.heads { items.append(path(heads, stroke: nil, coat: 1)) }
-            case .shape(let shape):
-                let geometry = shape.geometry(at: moment, inputs, in: size)
-                for (index, coat) in shape.coats.enumerated() {
-                    let identity = Layer.Shape.identity(layer.identity, coat: index)
-                    func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
-                    let stroke = coat.stroke.map { stroke in
-                        let (a, b) = (clamped(value(stroke.trim.from)), clamped(value(stroke.trim.to)))
-                        return Stroke(
-                            width: value(stroke.width).scaled(scale), cap: stroke.cap, from: min(a, b), to: max(a, b))
-                    }
-                    let frame = Rect(origin: .zero, size: size)
-                    let paint = painted(
-                        coat.paint, across: frame,
-                        over: frame.outset(coat.stroke.map { value($0.width).points / 2 } ?? 0))
-                    // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
-                    if case .rect(let origin, let size, let radius) = geometry,
-                        stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
-                    {
-                        let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
-                        items.append(
-                            .box(
-                                Box(
-                                    identity: identity, center: inner.point(middle), size: size.scaled(scale),
-                                    rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
-                                    opacity: opacity)))
-                        continue
-                    }
-                    items.append(
-                        .path(
-                            PaintedPath(
-                                identity: identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
-                                paint: paint, stroke: stroke, opacity: opacity)))
-                }
-            case .group(let layers):
-                add(layers, at: moment, scene: scene, inputs, in: inner, to: &items)
-            case .masked(let layers, let mask):
-                // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
-                let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
-                items.append(
-                    .masked(
-                        Masked(
-                            identity: layer.identity,
-                            items: Self.items(layers, at: moment, scene: scene, inputs, in: inner),
-                            mask: Self.items(mask, at: moment, scene: scene, inputs, in: masking))))
+                            identity: identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
+                            paint: paint, stroke: stroke, opacity: opacity)))
             }
+        case .group(let layers):
+            add(layers, at: moment, scene: scene, inputs, in: inner, to: &items)
+        case .masked(let layers, let mask):
+            // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
+            let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
+            items.append(
+                .masked(
+                    Masked(
+                        identity: layer.identity,
+                        items: Self.items(layers, at: moment, scene: scene, inputs, in: inner),
+                        mask: Self.items(mask, at: moment, scene: scene, inputs, in: masking))))
         }
     }
 }

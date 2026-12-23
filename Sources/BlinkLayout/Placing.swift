@@ -474,18 +474,19 @@ extension Node {
 extension Layer {
     /// The layer, and every layer inside it, where the layer tree worked out they are, a line's points too.
     func positioned(in tree: inout LayerTree) -> Layer {
+        let place = tree.place(of: identity)
         let content: Content =
             switch self.content {
             case .group(let layers): .group(layers.map { $0.positioned(in: &tree) })
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
-            case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
+            case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: place) }))
             case .shape(let shape): .shape(shape.matched(in: size))
             case .text: self.content
             }
         return Layer(
-            identity: identity, content: content, position: tree.position(of: identity),
-            anchor: tree.anchor(of: identity),
+            identity: identity, content: content, position: tree.position(of: place),
+            anchor: tree.anchor(of: place),
             size: size,
             scale: scale, rotation: rotation, opacity: opacity, filters: filters, windows: windows, says: says)
     }

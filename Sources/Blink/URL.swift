@@ -23,7 +23,9 @@
 /// a path: the file itself, which every output can draw from, or its URL.
 public enum FileSource: Hashable {
     case file(bytes: [UInt8])
-    case url(URL)
+    /// Kept apart, as how big Foundation's is is only known as it runs: held in place, everything that could have a
+    /// picture, down to a plain colour, would be as slow to copy.
+    indirect case url(URL)
 }
 
 /// Whether a name is one a page can name a file by: letters, digits, `-` and `_`.

@@ -50,9 +50,7 @@ extension Angle: Interpolatable {
 }
 extension Placement: Interpolatable {
     public static func interpolate(_ from: Placement, _ to: Placement, _ progress: Double) -> Placement {
-        Placement(
-            from.weights.mapValues { $0 * (1 - progress) }.merging(
-                to.weights.mapValues { $0 * progress }, uniquingKeysWith: +))
+        .combined(from, 1 - progress, to, progress)
     }
 }
 extension Extent: Interpolatable {
@@ -187,16 +185,20 @@ public struct Track<Value: Interpolatable> {
         public let curve: Curve
         /// Which way it goes between its values: straight, bent, or smoothly through its neighbours.
         public let route: Route
+
+        @usableFromInline init(to: Value, length: Length, curve: Curve, route: Route) {
+            (self.to, self.length, self.curve, self.route) = (to, length, curve, route)
+        }
     }
 
     public let start: Value
     public let moves: [Move]
 
     public init(_ start: Value) { (self.start, self.moves) = (start, []) }
-    init(start: Value, moves: [Move]) { (self.start, self.moves) = (start, moves) }
+    @usableFromInline init(start: Value, moves: [Move]) { (self.start, self.moves) = (start, moves) }
 
     /// The value after the last move.
-    public var end: Value { moves.last?.to ?? start }
+    @inlinable public var end: Value { moves.last?.to ?? start }
     /// How long all the moves take.
     public var length: Length { moves.reduce(.zero) { $0 + $1.length } }
 
@@ -246,9 +248,10 @@ public struct Track<Value: Interpolatable> {
 
     /// The value at a moment measured from the track's start: before it, what it starts with. Which move a moment
     /// is in is found exactly; only how far through that move it is is a share.
-    public func value(at moment: Moment) -> Value { value(at: moment) { progress, _, _ in progress } }
+    @inlinable public func value(at moment: Moment) -> Value { value(at: moment) { progress, _, _ in progress } }
 
     /// The same, how far through each move is reshaped: from its curve's progress and the moments the move is between.
+    @inlinable
     func value(at moment: Moment, _ reshaped: (_ progress: Double, _ begins: Moment, _ ends: Moment) -> Double) -> Value
     {
         guard moment > .start else { return start }
@@ -281,6 +284,8 @@ extension Track {
     public struct Neighbour {
         public let value: Value
         public let gap: Length
+
+        @usableFromInline init(value: Value, gap: Length) { (self.value, self.gap) = (value, gap) }
     }
 
     /// The way a move goes from one value to the next.
@@ -298,7 +303,7 @@ extension Track {
     /// The same track with every value it holds transformed: its start, where each move goes, and the values that bend
     /// or smooth its route; its timing stays. The course between values is the transformed course when the transform
     /// keeps in-betweens, as scaling and shifting do: what layout's transforms are.
-    public func map<Other>(_ transform: (Value) -> Other) -> Track<Other> {
+    @inlinable public func map<Other>(_ transform: (Value) -> Other) -> Track<Other> {
         Track<Other>(
             start: transform(start),
             moves: moves.map { move in
@@ -318,7 +323,7 @@ extension Track {
 
 extension Track.Move {
     /// The value a fraction of the way along this move from `from`; the curve has already shaped the fraction.
-    func value(from: Value, at progress: Double) -> Value {
+    @inlinable func value(from: Value, at progress: Double) -> Value {
         switch route {
         case .straight:
             return Value.interpolate(from, to, progress)

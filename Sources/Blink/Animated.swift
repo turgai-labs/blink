@@ -11,7 +11,7 @@ public enum Animated<Value: Interpolatable> {
     /// web can't, samples it.
     case derived(Derived<Value>)
 
-    public func value(at moment: Moment, _ inputs: Inputs) -> Value {
+    @inlinable public func value(at moment: Moment, _ inputs: Inputs) -> Value {
         switch self {
         case .constant(let value): value
         case .track(let track): track.value(at: moment)
@@ -22,23 +22,25 @@ public enum Animated<Value: Interpolatable> {
 
     /// Any value at all, from a moment measured from the start of what holds it and the values given with the frame.
     /// `moments` are where it changes course, if it knows: an output that samples it samples there.
-    public static func function(moments: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value) -> Animated {
+    @inlinable public static func function(moments: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value)
+        -> Animated
+    {
         .derived(Derived(moments: moments, values: { [read(.start, .none)] }, read: read))
     }
 
     /// Any value at all, from a moment measured from the start of what holds it.
-    public static func function(_ read: @escaping (Moment) -> Value) -> Animated {
+    @inlinable public static func function(_ read: @escaping (Moment) -> Value) -> Animated {
         function { moment, _ in read(moment) }
     }
 
     /// Whether it's the same at every moment.
-    public var isConstant: Bool {
+    @inlinable public var isConstant: Bool {
         if case .constant = self { true } else { false }
     }
 
     /// Where its course changes, from its own start: a track's keys, and those of the values it's made of; none for a
     /// constant or an input.
-    public var moments: [Moment] {
+    @inlinable public var moments: [Moment] {
         switch self {
         case .constant, .input: []
         case .track(let track): track.moves.reduce(into: [Moment.start]) { $0.append($0[$0.count - 1] + $1.length) }
@@ -48,7 +50,7 @@ public enum Animated<Value: Interpolatable> {
 
     /// The values it says it takes: a constant's, a track's start, each stop and each value bending its route, those
     /// of the values it's made of; an input's fallback.
-    public var values: [Value] {
+    @inlinable public var values: [Value] {
         switch self {
         case .constant(let value): [value]
         case .track(let track):
@@ -69,7 +71,7 @@ public enum Animated<Value: Interpolatable> {
 
     /// Every value transformed, exactly: at every moment, what the transform makes of the value then. A track stays a
     /// track only where that's the same: use `mapLinearly` for a transform that keeps in-betweens in between.
-    public func map<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
+    @inlinable public func map<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
         switch self {
         case .constant(let value): .constant(transform(value))
         case .input(let key): .input(key.map(transform))
@@ -83,7 +85,7 @@ public enum Animated<Value: Interpolatable> {
 
     /// Every value transformed by a transform that keeps in-betweens in between, as moving, scaling and adding do: a
     /// track stays a track, its every value transformed, so an output can write it as keyframes.
-    public func mapLinearly<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
+    @inlinable public func mapLinearly<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
         switch self {
         case .track(let track): .track(track.map(transform))
         default: map(transform)
@@ -91,7 +93,7 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// Two values made one by a function of both: at every moment, what it makes of theirs then.
-    public static func combine<A, B>(
+    @inlinable public static func combine<A, B>(
         _ a: Animated<A>, _ b: Animated<B>, _ combined: @escaping (A, B) -> Value
     ) -> Animated {
         if case .constant(let x) = a, case .constant(let y) = b { return .constant(combined(x, y)) }
@@ -103,7 +105,7 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// Three values made one by a function of them all.
-    public static func combine<A, B, C>(
+    @inlinable public static func combine<A, B, C>(
         _ a: Animated<A>, _ b: Animated<B>, _ c: Animated<C>, _ combined: @escaping (A, B, C) -> Value
     ) -> Animated {
         combine(Animated<Pair<A, B>>.combine(a, b) { Pair($0, $1) }, c) { pair, z in
@@ -114,7 +116,7 @@ public enum Animated<Value: Interpolatable> {
     // MARK: Time
 
     /// The same course, starting later: until then, its first value.
-    public func delayed(by length: Length) -> Animated {
+    @inlinable public func delayed(by length: Length) -> Animated {
         switch self {
         case .constant, .input: self
         case .track(let track):
@@ -133,7 +135,7 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// This course until a moment, another's from then: a step.
-    public func switching(at moment: Moment, to other: Animated) -> Animated {
+    @inlinable public func switching(at moment: Moment, to other: Animated) -> Animated {
         .derived(
             Derived(
                 moments: Derived<Value>.union(
@@ -144,7 +146,7 @@ public enum Animated<Value: Interpolatable> {
 
     /// Crossing from this course to another, as far as `progress` says at each moment, 0 all this and 1 all the other:
     /// what a transition does between what was and what is.
-    public func blending(to other: Animated, by progress: Animated<Double>) -> Animated {
+    @inlinable public func blending(to other: Animated, by progress: Animated<Double>) -> Animated {
         if case .constant(let from) = self, case .constant(let to) = other, case .track(let track) = progress {
             return .track(track.map { Value.interpolate(from, to, $0) })
         }
@@ -160,13 +162,18 @@ public enum Animated<Value: Interpolatable> {
 /// course changes, and the values it says it takes.
 public struct Derived<Value> {
     public let moments: [Moment]
-    let values: () -> [Value]
-    let read: (Moment, Inputs) -> Value
+    @usableFromInline let values: () -> [Value]
+    @usableFromInline let read: (Moment, Inputs) -> Value
 
-    public func value(at moment: Moment, _ inputs: Inputs) -> Value { read(moment, inputs) }
+    @usableFromInline
+    init(moments: [Moment], values: @escaping () -> [Value], read: @escaping (Moment, Inputs) -> Value) {
+        (self.moments, self.values, self.read) = (moments, values, read)
+    }
+
+    @inlinable public func value(at moment: Moment, _ inputs: Inputs) -> Value { read(moment, inputs) }
 
     /// Two lists of moments as one, in order, each once.
-    static func union(_ a: [Moment], _ b: [Moment]) -> [Moment] {
+    @usableFromInline static func union(_ a: [Moment], _ b: [Moment]) -> [Moment] {
         (a + b).sorted(by: <).reduce(into: [Moment]()) { all, moment in
             if all.last.map({ $0 < moment }) ?? true { all.append(moment) }
         }
@@ -174,13 +181,14 @@ public struct Derived<Value> {
 }
 
 /// Two values held together, so `combine` can make three of two: interpolated part by part.
+@usableFromInline
 struct Pair<A: Interpolatable, B: Interpolatable>: Interpolatable {
-    let first: A
-    let second: B
+    @usableFromInline let first: A
+    @usableFromInline let second: B
 
-    init(_ first: A, _ second: B) { (self.first, self.second) = (first, second) }
+    @inlinable init(_ first: A, _ second: B) { (self.first, self.second) = (first, second) }
 
-    static func interpolate(_ from: Pair, _ to: Pair, _ progress: Double) -> Pair {
+    @inlinable static func interpolate(_ from: Pair, _ to: Pair, _ progress: Double) -> Pair {
         Pair(A.interpolate(from.first, to.first, progress), B.interpolate(from.second, to.second, progress))
     }
 }
@@ -226,7 +234,7 @@ public struct InputKey<Value: Interpolatable>: Hashable {
     }
 
     /// The same input, its value transformed as it's read.
-    func map<Other>(_ transform: @escaping (Value) -> Other) -> InputKey<Other> {
+    @usableFromInline func map<Other>(_ transform: @escaping (Value) -> Other) -> InputKey<Other> {
         let read = read
         return InputKey<Other>(name: name, fallback: transform(fallback), read: { transform(read($0)) })
     }

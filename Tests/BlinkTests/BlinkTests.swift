@@ -1362,6 +1362,26 @@ struct LineTests {
         #expect(SVGRenderer.drawing(of: composition).contains("stroke=\"url(#blink-picture"))
     }
 
+    @Test func aPlaceGivenByAFunctionIsFollowed() {
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
+            Rectangle().size(Size(width: 10, height: 10)).at(
+                Animated<Point>.function { Point(x: 100 + 50 * $0.seconds, y: 200) })
+            Group {
+                Rectangle().size(Size(width: 10, height: 10)).at(
+                    Animated<Placement>.function { .scene(x: 100 + 50 * $0.seconds, y: 200) })
+            }
+            .at(Point(x: 300, y: 300))
+        }
+        #expect(
+            TransitionTests.boxes(scene, at: .seconds(1)).map(\.center) == [
+                Point(x: 150, y: 200), Point(x: 150, y: 200),
+            ])
+        #expect(
+            TransitionTests.boxes(scene, at: .seconds(2)).map(\.center) == [
+                Point(x: 200, y: 200), Point(x: 200, y: 200),
+            ])
+    }
+
     @Test func aLineFollowsTheElementItJoins() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             Rectangle().size(Size(width: 10, height: 10)).at(

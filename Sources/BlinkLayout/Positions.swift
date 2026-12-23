@@ -70,8 +70,6 @@ struct LayerTree {
     let moves: [Identity: MatchedMove]
     /// The elements matched with others, in the order they're laid out.
     private(set) var matches: [(identity: Identity, matched: MatchedGeometry)] = []
-    /// What each of them is, for its outline and its colour.
-    private var contents: [Identity: Layer.Content] = [:]
     /// When each run starts in the scene and is cut, and how what's in it comes and goes; only of runs whose time is
     /// the scene's, starting later.
     private(set) var runs: [Identity: (start: Moment, cut: Moment?, change: Run.Change?)] = [:]
@@ -82,7 +80,8 @@ struct LayerTree {
     mutating func note(_ node: Node, _ identity: Identity, _ content: Layer.Content, timing: Timing) {
         if let matched = node.matched {
             matches.append((identity, matched))
-            contents[identity] = content
+            let place = place(of: identity)
+            layers[place.index].content = content
         }
         guard case .run(let window, _) = node.content, let start = timing.shift else { return }
         let end: Length? = if case .after(let length) = window.end { length } else { nil }
@@ -91,45 +90,72 @@ struct LayerTree {
 
     /// The run nearest an element, holding it.
     func run(holding identity: Identity) -> (start: Moment, cut: Moment?, change: Run.Change?)? {
-        ancestors(of: parents[identity]).first { runs[$0] != nil }.flatMap { runs[$0] }
+        places[identity].flatMap { layers[$0.index].parent }.flatMap { parent in
+            ancestors(of: parent).lazy.compactMap { runs[layers[$0.index].identity] }.first
+        }
     }
 
     /// When an element's own time starts in the scene's, while it's only that.
-    func start(of identity: Identity) -> Moment? { timings[identity]?.shift }
+    func start(of identity: Identity) -> Moment? { places[identity].flatMap { layers[$0.index].timing.shift } }
 
     /// An element's frame as the scene sees it at a moment.
     mutating func frame(of identity: Identity, at moment: Moment) -> MatchedMove.Frame {
-        let size = sizes[identity]!.onScene(timings[identity]!).value(at: moment, .none)
-        let scale = ancestors(of: identity).reduce(1.0) { scale, layer in
-            scale * scales[layer]!.onScene(timings[layer]!).value(at: moment, .none).factor
+        let place = place(of: identity)
+        let laid = layers[place.index]
+        let size = laid.size.onScene(laid.timing).value(at: moment, .none)
+        let scale = ancestors(of: place).reduce(1.0) { scale, holder in
+            scale * layers[holder.index].scale.onScene(layers[holder.index].timing).value(at: moment, .none).factor
         }
         func corner(_ x: Double, _ y: Double) -> Point {
             convert(
-                .constant(Point(x: x * size.width.points, y: y * size.height.points)), from: identity, to: nil
+                .constant(Point(x: x * size.width.points, y: y * size.height.points)), from: place, to: nil
             ).value(at: moment, .none)
         }
         return MatchedMove.Frame(
             origin: corner(0, 0), across: corner(1, 0), down: corner(0, 1), size: size, scale: scale,
-            outline: contents[identity]?.outline?.value(at: timings[identity]!.own(moment), .none),
-            color: contents[identity]?.color?.value(at: timings[identity]!.own(moment), .none))
+            outline: laid.content?.outline?.value(at: laid.timing.own(moment), .none),
+            color: laid.content?.color?.value(at: laid.timing.own(moment), .none))
     }
 
-    private var parents: [Identity: Identity] = [:]
-    private var slots: [Identity: Point] = [:]
-    private var placements: [Identity: Animated<Placement>] = [:]
-    private var anchorings: [Identity: Anchoring] = [:]
-    private var sizes: [Identity: Animated<Size>] = [:]
-    private var scales: [Identity: Animated<Scale>] = [:]
-    private var rotations: [Identity: Animated<Angle>] = [:]
-    /// Each layer's own time as read from the scene's, through the runs it's in.
-    private var timings: [Identity: Timing] = [:]
-    private var names: [String: Identity] = [:]
-    /// Where each character of a text is, in the space of the layer that draws it.
-    /// Each text, by the layer that draws it, for where its characters are.
-    private var texts: [Identity: Layer.Text] = [:]
-    private var positions: [Identity: Course<Point>] = [:]
-    private var anchors: [Identity: Course<Point>] = [:]
-    private var resolving: Set<Identity> = []
+    /// Which of the layers one is: its place among them, so what's known of it is read without going by its whole
+    /// identity, a path, each time.
+    struct Place: Hashable { fileprivate let index: Int }
+
+    /// What layout knows of a layer.
+    private struct Laid {
+        let identity: Identity
+        var parent: Place?
+        var slot = Point.zero
+        /// None until it's placed: what's in a layer can come before it.
+        var placement: Animated<Placement>?
+        var anchoring = Anchoring.frame(.center)
+        var size: Animated<Size> = .constant(.zero)
+        var scale: Animated<Scale> = 1
+        var rotation: Animated<Angle> = .constant(.zero)
+        /// Its own time as read from the scene's, through the runs it's in.
+        var timing = Timing.scene
+        /// What it is, of an element matched with others: for its outline and its colour.
+        var content: Layer.Content?
+        /// The text it draws, for where its characters are.
+        var text: Layer.Text?
+        /// Where it is, once worked out, and whether that's being worked out now.
+        var position: Course<Point>?
+        var anchor: Course<Point>?
+        var isResolving = false
+    }
+
+    private var layers: [Laid] = []
+    private var places: [Identity: Place] = [:]
+    private var names: [String: Place] = [:]
+
+    /// A layer's place, made when it's first asked for.
+    mutating func place(of identity: Identity) -> Place {
+        if let known = places[identity] { return known }
+        let place = Place(index: layers.count)
+        places[identity] = place
+        layers.append(Laid(identity: identity))
+        return place
+    }
 
     /// A layer: in a parent's space, or the scene's; its slot's point at its anchor; and its placement.
     mutating func add(
@@ -137,76 +163,104 @@ struct LayerTree {
         size: Animated<Size>, scale: Animated<Scale>, rotation: Animated<Angle>, timing: Timing,
         named name: String?
     ) {
-        parents[identity] = parent
-        slots[identity] = slot
-        placements[identity] = placement
-        anchorings[identity] = anchor
-        sizes[identity] = size
-        scales[identity] = scale
-        rotations[identity] = rotation
-        timings[identity] = timing
+        let (place, parent) = (place(of: identity), parent.map { self.place(of: $0) })
+        layers[place.index].parent = parent
+        layers[place.index].slot = slot
+        layers[place.index].placement = placement
+        layers[place.index].anchoring = anchor
+        layers[place.index].size = size
+        layers[place.index].scale = scale
+        layers[place.index].rotation = rotation
+        layers[place.index].timing = timing
         guard let name else { return }
         precondition(names[name] == nil, "two elements are named \"\(name)\"")
-        names[name] = identity
+        names[name] = place
     }
 
     /// Where each character a layer draws is, in its own space.
-    mutating func add(_ text: Layer.Text, of identity: Identity) { texts[identity] = text }
+    mutating func add(_ text: Layer.Text, of identity: Identity) { layers[place(of: identity).index].text = text }
 
     /// Where a layer's anchor is in its parent's space.
-    mutating func position(of identity: Identity) -> Course<Point> {
-        if let known = positions[identity] { return known }
-        guard let placement = placements[identity], let slot = slots[identity], let timing = timings[identity]
-        else { preconditionFailure("\(identity) wasn't placed") }
-        precondition(resolving.insert(identity).inserted, "\(identity) is placed relative to where it is itself")
-        defer { resolving.remove(identity) }
+    mutating func position(of place: Place) -> Course<Point> {
+        let layer = layers[place.index]
+        if let known = layer.position { return known }
+        guard let placement = layer.placement else { preconditionFailure("\(layer.identity) wasn't placed") }
+        precondition(!layer.isResolving, "\(layer.identity) is placed relative to where it is itself")
+        layers[place.index].isResolving = true
         let position = Self.course(
-            placement, of: references(placement, slot: slot, in: parents[identity], of: identity), timing)
-        positions[identity] = position
+            placement, of: references(placement, slot: layer.slot, in: layer.parent, of: place), layer.timing)
+        layers[place.index].isResolving = false
+        layers[place.index].position = position
         return position
     }
 
     /// Where a layer's anchor is in its own space: a point of its frame, or the point it's on.
-    mutating func anchor(of identity: Identity) -> Course<Point> {
-        if let known = anchors[identity] { return known }
-        guard let anchoring = anchorings[identity], let size = sizes[identity], let timing = timings[identity]
-        else { preconditionFailure("\(identity) wasn't placed") }
+    mutating func anchor(of place: Place) -> Course<Point> {
+        let layer = layers[place.index]
+        if let known = layer.anchor { return known }
+        precondition(layer.placement != nil, "\(layer.identity) wasn't placed")
         let anchor: Course<Point>
-        switch anchoring {
+        switch layer.anchoring {
         case .frame(let fraction):
-            anchor = .own(size.mapLinearly { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) })
+            anchor = .own(
+                layer.size.mapLinearly { Point(x: fraction.x * $0.width.points, y: fraction.y * $0.height.points) })
         case .on(let placement):
-            precondition(resolving.insert(identity).inserted, "\(identity) is anchored on where it is itself")
-            defer { resolving.remove(identity) }
+            precondition(!layer.isResolving, "\(layer.identity) is anchored on where it is itself")
+            layers[place.index].isResolving = true
             // In its own space: its slot is its middle.
-            let middle = size.value(at: .start, .none)
+            let middle = layer.size.value(at: .start, .none)
             anchor = Self.course(
                 placement,
                 of: references(
-                    placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: identity,
-                    of: identity),
-                timing)
+                    placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: place,
+                    of: place),
+                layer.timing)
+            layers[place.index].isResolving = false
         }
-        anchors[identity] = anchor
+        layers[place.index].anchor = anchor
         return anchor
     }
 
     /// A placement worked out in the space of what holds a layer: what a line's points are.
-    mutating func resolve(_ placement: Placement, for identity: Identity) -> Course<Point> {
-        guard let timing = timings[identity] else { preconditionFailure("\(identity) wasn't placed") }
+    mutating func resolve(_ placement: Placement, for place: Place) -> Course<Point> {
+        let layer = layers[place.index]
         return Self.course(
             .constant(placement),
-            of: references(.constant(placement), slot: .zero, in: parents[identity], of: identity),
-            timing)
+            of: references(.constant(placement), slot: .zero, in: layer.parent, of: place),
+            layer.timing)
+    }
+
+    /// Where everything a placement refers to is, in a space: the scene's corner and a step across and down from it,
+    /// which any point of the scene is worked out from, moving or not; and each point layout works out.
+    private struct Known<At> {
+        var scene: (corner: At, across: At, down: At)?
+        var points: [Placement.Reference: At] = [:]
+
+        func map<Other>(_ transform: (At) -> Other) -> Known<Other> {
+            Known<Other>(
+                scene: scene.map { (transform($0.corner), transform($0.across), transform($0.down)) },
+                points: points.mapValues(transform))
+        }
     }
 
     /// The points a placement over time refers to, in a space, over scene time.
     private mutating func references(
-        _ placement: Animated<Placement>, slot: Point, in space: Identity?, of identity: Identity
-    ) -> [Placement.Reference: Animated<Point>] {
-        let references = Set(placement.values.flatMap({ $0.weights.keys }))
-        return Dictionary(
-            uniqueKeysWithValues: references.map { ($0, point(of: $0, slot: slot, in: space, own: identity)) })
+        _ placement: Animated<Placement>, slot: Point, in space: Place?, of place: Place
+    ) -> Known<Animated<Point>> {
+        var known = Known<Animated<Point>>()
+        for value in placement.values {
+            if known.scene == nil, value.scene.weight != 0 || value.scene.sum != .zero {
+                known.scene = (
+                    convert(.constant(.zero), from: nil, to: space),
+                    convert(.constant(Point(x: 1, y: 0)), from: nil, to: space),
+                    convert(.constant(Point(x: 0, y: 1)), from: nil, to: space)
+                )
+            }
+            for reference in value.weights.keys where known.points[reference] == nil {
+                known.points[reference] = point(of: reference, slot: slot, in: space, own: place)
+            }
+        }
+        return known
     }
 
     /// A placement's course, from the points it refers to. While they all hold still it's on the layer's own time,
@@ -214,51 +268,63 @@ struct LayerTree {
     /// track read at the layer's moment then: the scene's timing is read, never worked back from the layer's.
     /// Before the layer's time starts, it's as at its start.
     private static func course(
-        _ placement: Animated<Placement>, of points: [Placement.Reference: Animated<Point>], _ timing: Timing
+        _ placement: Animated<Placement>, of known: Known<Animated<Point>>, _ timing: Timing
     ) -> Course<Point> {
-        let still = points.compactMapValues({ $0.constant })
-        if still.count == points.count { return .own(placement.mapLinearly { sum($0, still) }) }
+        let isStill =
+            known.points.values.allSatisfy { $0.isConstant }
+            && known.scene.map { $0.corner.isConstant && $0.across.isConstant && $0.down.isConstant } ?? true
+        if isStill {
+            let still = known.map { $0.value(at: .start, .none) }
+            return .own(placement.mapLinearly { sum($0, still) })
+        }
         return .following { scene in
             sum(
                 placement.value(at: timing.own(scene), .none),
-                points.mapValues { $0.value(at: timing.following(scene), .none) })
+                known.map { $0.value(at: timing.following(scene), .none) })
         }
     }
 
-    private static func sum(_ placement: Placement, _ points: [Placement.Reference: Point]) -> Point {
-        placement.weights.reduce(Point.zero) { sum, term in
-            let point = points[term.key] ?? .zero
-            return Point(x: sum.x + term.value * point.x, y: sum.y + term.value * point.y)
+    private static func sum(_ placement: Placement, _ known: Known<Point>) -> Point {
+        var (x, y) = (placement.offset.x, placement.offset.y)
+        if let (corner, across, down) = known.scene {
+            let (weight, sum) = (placement.scene.weight, placement.scene.sum)
+            x += weight * corner.x + sum.x * (across.x - corner.x) + sum.y * (down.x - corner.x)
+            y += weight * corner.y + sum.x * (across.y - corner.y) + sum.y * (down.y - corner.y)
         }
+        for (reference, weight) in placement.weights {
+            let point = known.points[reference] ?? .zero
+            x += weight * point.x
+            y += weight * point.y
+        }
+        return Point(x: x, y: y)
     }
 
     /// A point a placement of a layer refers to, in a space, over scene time.
     private mutating func point(
-        of reference: Placement.Reference, slot: Point, in space: Identity?, own identity: Identity
+        of reference: Placement.Reference, slot: Point, in space: Place?, own place: Place
     ) -> Animated<Point> {
+        let own = layers[place.index]
         switch reference {
         case .slot: return .constant(slot)
-        case .width: return sizes[identity]!.onScene(timings[identity]!).mapLinearly { Point(x: $0.width.points, y: 0) }
-        case .height:
-            return sizes[identity]!.onScene(timings[identity]!).mapLinearly { Point(x: 0, y: $0.height.points) }
-        case .point(let point): return .constant(point)
-        case .scene(let point): return convert(.constant(point), from: nil, to: space)
+        case .width: return own.size.onScene(own.timing).mapLinearly { Point(x: $0.width.points, y: 0) }
+        case .height: return own.size.onScene(own.timing).mapLinearly { Point(x: 0, y: $0.height.points) }
         case .place(let name, let at):
             guard let other = names[name] else { preconditionFailure("no element is named \"\(name)\"") }
+            let named = layers[other.index]
             // Its position is its own anchor's point, in its parent's space; another point of its frame is in its own.
             guard let at else {
-                return convert(
-                    position(of: other).onScene(timings[other]!), from: parents[other], to: space)
+                return convert(position(of: other).onScene(named.timing), from: named.parent, to: space)
             }
             return convert(
-                sizes[other]!.onScene(timings[other]!).map {
+                named.size.onScene(named.timing).map {
                     Point(x: at.x * $0.width.points, y: at.y * $0.height.points)
                 }, from: other, to: space)
         case .character(let index, let name, let at):
             guard let other = names[name] else { preconditionFailure("no element is named \"\(name)\"") }
             // The text is drawn by the element's layer, or, with padding or a background, by the layer inside it.
-            guard let drawn = [other, other.appending(.content)].first(where: { texts[$0] != nil }),
-                let text = texts[drawn], text.characters.indices.contains(index)
+            let inside = places[layers[other.index].identity.appending(.content)]
+            guard let drawn = [other, inside].compactMap({ $0 }).first(where: { layers[$0.index].text != nil }),
+                let text = layers[drawn.index].text, text.characters.indices.contains(index)
             else { preconditionFailure("\"\(name)\" has no character \(index)") }
             // Set along a path, a character moves as the text's start along it does: where it is is worked out at
             // each moment, since a path bends where a track of its points would cut straight across.
@@ -268,7 +334,7 @@ struct LayerTree {
             if case .constant(let start) = path.start {
                 return convert(.constant(text.character(index, at: at, startingAt: start)), from: drawn, to: space)
             }
-            let timing = timings[drawn]!
+            let timing = layers[drawn.index].timing
             return convert(
                 .function { scene in
                     text.character(index, at: at, startingAt: path.start.value(at: timing.own(scene), .none))
@@ -279,7 +345,7 @@ struct LayerTree {
     /// A point over scene time in one layer's space as a point in another's; none is the scene's. It goes out through
     /// the layers holding it only as far as one that holds both, as Core Animation's `convert(_:from:)` does, so a
     /// layer can be anchored on a point inside itself.
-    private mutating func convert(_ point: Animated<Point>, from source: Identity?, to destination: Identity?)
+    private mutating func convert(_ point: Animated<Point>, from source: Place?, to destination: Place?)
         -> Animated<Point>
     {
         let (out, into) = (ancestors(of: source), ancestors(of: destination))
@@ -294,25 +360,24 @@ struct LayerTree {
     }
 
     /// A layer and each layer holding it, innermost first.
-    private func ancestors(of identity: Identity?) -> [Identity] {
-        var chain: [Identity] = []
-        var current = identity
+    private func ancestors(of place: Place?) -> [Place] {
+        var chain: [Place] = []
+        var current = place
         while let layer = current {
             chain.append(layer)
-            current = parents[layer]
+            current = layers[layer.index].parent
         }
         return chain
     }
 
     /// A point over scene time carried across a layer's transform: one point while both hold still.
     private mutating func through(
-        _ layer: Identity, _ point: Animated<Point>, _ carry: @escaping (Transform, Point) -> Point
+        _ place: Place, _ point: Animated<Point>, _ carry: @escaping (Transform, Point) -> Point
     ) -> Animated<Point> {
-        guard let timing = timings[layer], let scale = scales[layer]?.onScene(timing),
-            let rotation = rotations[layer]?.onScene(timing)
-        else { preconditionFailure("\(layer) wasn't placed") }
-        let position = position(of: layer).onScene(timing)
-        let anchor = anchor(of: layer).onScene(timing)
+        let layer = layers[place.index]
+        let (scale, rotation) = (layer.scale.onScene(layer.timing), layer.rotation.onScene(layer.timing))
+        let position = position(of: place).onScene(layer.timing)
+        let anchor = anchor(of: place).onScene(layer.timing)
         if let point = point.constant, let at = position.constant, let anchor = anchor.constant,
             let scale = scale.constant, let rotation = rotation.constant
         {

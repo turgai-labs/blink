@@ -69,7 +69,7 @@ public struct Typeface: Hashable {
         /// The file itself.
         case file(Format, bytes: [UInt8])
         /// The file's address: only outputs shown in a browser can draw with it.
-        case url(URL)
+        indirect case url(URL)
     }
 
     /// The name renderers know it by, such as `Geist`.

@@ -222,10 +222,6 @@ public struct Placement: Hashable {
     public enum Reference: Hashable {
         /// Its place in layout.
         case slot
-        /// A point in the space of what holds it.
-        case point(Point)
-        /// A point in the scene.
-        case scene(Point)
         /// Where the element of that name is, or a point of its frame: one of its sides, corners or its middle.
         case place(of: String, at: Anchor?)
         /// A point of one character of the text of that name, as the renderer's engine set it: a side, a corner or its
@@ -237,17 +233,34 @@ public struct Placement: Hashable {
         case height
     }
 
-    /// How much of each point, summed.
+    /// Points of the scene, summed: how much of them altogether, and the sum of each times how much of it.
+    public struct InScene: Hashable {
+        public let weight: Double
+        public let sum: Point
+
+        static var none: Self { InScene(weight: 0, sum: .zero) }
+    }
+
+    /// A point in the space of what holds it, added to the rest.
+    public let offset: Point
+    public let scene: InScene
+    /// How much of each point layout works out, summed.
     public let weights: [Reference: Double]
 
-    public init(_ weights: [Reference: Double]) { self.weights = weights.filter { $0.value.isFinite && $0.value != 0 } }
+    init(offset: Point, scene: InScene, weights: [Reference: Double]) {
+        (self.offset, self.scene) = (offset, scene)
+        self.weights = weights.isEmpty ? weights : weights.filter { $0.value.isFinite && $0.value != 0 }
+    }
+    public init(_ weights: [Reference: Double]) { self.init(offset: .zero, scene: .none, weights: weights) }
     /// Exactly at a point in what holds it.
-    public init(_ point: Point) { self.init([.point(point): 1]) }
+    public init(_ point: Point) { self.init(offset: point, scene: .none, weights: [:]) }
 
     public static var inLayout: Self { Placement([.slot: 1]) }
     public static func point(x: Double, y: Double) -> Placement { Placement(Point(x: x, y: y)) }
     /// A point in the scene, whatever holds the element.
-    public static func scene(x: Double, y: Double) -> Placement { Placement([.scene(Point(x: x, y: y)): 1]) }
+    public static func scene(x: Double, y: Double) -> Placement {
+        Placement(offset: .zero, scene: InScene(weight: 1, sum: Point(x: x, y: y)), weights: [:])
+    }
     /// Where the element of that name is.
     public static func place(of name: String) -> Placement { Placement([.place(of: name, at: nil): 1]) }
     /// A point of the frame of the element of that name: a side, a corner, its middle.
@@ -266,7 +279,16 @@ public struct Placement: Hashable {
     }
 
     public static func + (a: Placement, b: Placement) -> Placement {
-        Placement(a.weights.merging(b.weights, uniquingKeysWith: +))
+        combined(a, 1, b, 1)
+    }
+    /// So much of one and so much of another, summed.
+    static func combined(_ a: Placement, _ m: Double, _ b: Placement, _ n: Double) -> Placement {
+        func sum(_ p: Point, _ q: Point) -> Point { Point(x: p.x * m + q.x * n, y: p.y * m + q.y * n) }
+        return Placement(
+            offset: sum(a.offset, b.offset),
+            scene: InScene(weight: a.scene.weight * m + b.scene.weight * n, sum: sum(a.scene.sum, b.scene.sum)),
+            weights: a.weights.isEmpty && b.weights.isEmpty
+                ? [:] : a.weights.mapValues { $0 * m }.merging(b.weights.mapValues { $0 * n }, uniquingKeysWith: +))
     }
     /// A fraction of the way from one placement to another: halfway unless said.
     public static func between(_ a: Placement, _ b: Placement, _ fraction: Double = 0.5) -> Placement {
