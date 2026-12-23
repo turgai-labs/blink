@@ -54,6 +54,32 @@ public struct Measure {
     ) {
         (self.lines, self.outline) = (lines, outline)
     }
+
+    /// The same, asking the engine only once for each line and each glyph: laying a scene out asks for the same ones
+    /// again and again, for how big an element is, for where it goes, and for what it draws.
+    func remembering() -> Measure {
+        struct Asked: Hashable {
+            let string: String
+            let font: Font
+            let width: Distance?
+        }
+        var known: [Asked: [Line]] = [:]
+        var outlines: [Glyph.Shape: Layer.Path?] = [:]
+        return Measure(
+            { string, font, width in
+                let asked = Asked(string: string, font: font, width: width)
+                if let lines = known[asked] { return lines }
+                let lines = self.lines(string, font, width)
+                known[asked] = lines
+                return lines
+            },
+            outline: { glyph in
+                if let outline = outlines[glyph] { return outline }
+                let outline = self.outline(glyph)
+                outlines[glyph] = .some(outline)
+                return outline
+            })
+    }
 }
 
 /// A rectangle in a scene's points: its top left corner, and how big it is.
@@ -92,6 +118,7 @@ public struct Composition {
     /// in the system's at 17 points, SwiftUI's body size.
     public init(_ scene: Scene, measure: Measure) {
         self.scene = scene
+        let measure = measure.remembering()
         func place(in tree: inout LayerTree) -> [Layer] {
             Self.stacked(
                 scene.nodes, in: scene.size, under: .scene, in: nil, timing: .scene, loudness: .full,

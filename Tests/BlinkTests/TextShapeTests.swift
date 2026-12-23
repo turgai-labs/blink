@@ -20,6 +20,23 @@ struct TextShapeTests {
                 }
             }, outline: { _ in Layer.Path(letter) })
     }
+    /// Laying out asks how big a text is more than once: its engine is asked for each line only the first time.
+    @Test func eachLineIsMeasuredOnce() {
+        var asked: [String] = []
+        let measure = Measure { string, font, width in
+            asked.append("\(string) \(width?.points ?? 0)")
+            return CompositionTests.measure.lines(string, font, width)
+        }
+        let scene = ShapeTests.scene {
+            Stack(.vertical, spacing: 10) {
+                Text("One")
+                Text("Two")
+                Text("One")
+            }
+        }
+        _ = Composition(scene, measure: measure)
+        #expect(!asked.isEmpty && Set(asked).count == asked.count)
+    }
     static func composition(_ element: some Element) -> Composition {
         Composition(ShapeTests.scene { element }, measure: measure)
     }

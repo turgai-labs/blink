@@ -15,7 +15,7 @@
             let faces = Faces()
             return Measure(
                 { string, font, width in
-                    let font = font.coreText
+                    let font = faces.font(font)
                     let height = Distance(
                         clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
                     // Core Text sets a line's letters its ascent down from its top.
@@ -44,6 +44,15 @@
         /// The faces a measure's glyphs are in, by name: its own, as the measure itself is a value.
         private final class Faces {
             var fonts: [String: CTFont] = [:]
+            private var asked: [Font: CTFont] = [:]
+
+            /// A font as Core Text draws it, made once.
+            func font(_ font: Font) -> CTFont {
+                if let made = asked[font] { return made }
+                let made = font.coreText
+                asked[font] = made
+                return made
+            }
 
             /// A face's name, the same for the same font at the same size and variation, kept to draw it from.
             func name(of font: CTFont) -> String {
