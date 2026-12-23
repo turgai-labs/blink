@@ -248,7 +248,7 @@ struct LayerTree {
         _ placement: Animated<Placement>, slot: Point, in space: Place?, of place: Place
     ) -> Known<Animated<Point>> {
         var known = Known<Animated<Point>>()
-        for value in placement.values {
+        for value in Self.placements(of: placement) {
             if known.scene == nil, value.scene.weight != 0 || value.scene.sum != .zero {
                 known.scene = (
                     convert(.constant(.zero), from: nil, to: space),
@@ -260,7 +260,38 @@ struct LayerTree {
                 known.points[reference] = point(of: reference, slot: slot, in: space, own: place)
             }
         }
+        // What a function says of the layer's own place it may say at any moment, and it's always known.
+        if case .derived = placement {
+            let own: [Placement.Reference] = layers[place.index].size.isConstant ? [.slot, .width, .height] : [.slot]
+            for reference in own where known.points[reference] == nil {
+                known.points[reference] = point(of: reference, slot: slot, in: space, own: place)
+            }
+        }
         return known
+    }
+
+    /// Placements that refer to all a course does: each a constant or a track says; and of any other, whatever it's
+    /// made of, those it's at where it changes course and on the way between, so only what's ever there together.
+    private static func placements(of course: Animated<Placement>) -> [Placement] {
+        switch course {
+        case .constant(let placement): return [placement]
+        case .input(let key): return [key.fallback]
+        case .track(let track):
+            return track.moves.reduce(into: [track.start]) { all, move in
+                all.append(move.to)
+                switch move.route {
+                case .straight: break
+                case .through(let control): all.append(control)
+                case .smooth(let before, let after): all += [before.value, after.value]
+                }
+            }
+        case .derived(let derived):
+            let moments = [.start] + derived.moments
+            let between = zip(moments, moments.dropFirst()).flatMap { from, to in
+                (1...3).map { from.advanced(by: to.since(from) * $0 / 4) }
+            }
+            return (moments + between).map { derived.value(at: $0, .none) }
+        }
     }
 
     /// A placement's course, from the points it refers to. While they all hold still it's on the layer's own time,
@@ -286,17 +317,34 @@ struct LayerTree {
 
     private static func sum(_ placement: Placement, _ known: Known<Point>) -> Point {
         var (x, y) = (placement.offset.x, placement.offset.y)
-        if let (corner, across, down) = known.scene {
+        if placement.scene.weight != 0 || placement.scene.sum != .zero {
+            guard let (corner, across, down) = known.scene else { unknown("a point of the scene") }
             let (weight, sum) = (placement.scene.weight, placement.scene.sum)
             x += weight * corner.x + sum.x * (across.x - corner.x) + sum.y * (down.x - corner.x)
             y += weight * corner.y + sum.x * (across.y - corner.y) + sum.y * (down.y - corner.y)
         }
         for (reference, weight) in placement.weights {
-            let point = known.points[reference] ?? .zero
+            guard let point = known.points[reference] else { unknown(name(of: reference)) }
             x += weight * point.x
             y += weight * point.y
         }
         return Point(x: x, y: y)
+    }
+
+    /// What a placement refers to is known before it's drawn: one that says something else at a moment layout didn't
+    /// read, or for the inputs of a frame, has nowhere to be.
+    private static func unknown(_ what: String) -> Never {
+        preconditionFailure(
+            "a placement refers to \(what) only at some moment, or for some input: say when it does in its function's "
+                + "`moments`, or refer to it from the start")
+    }
+
+    private static func name(of reference: Placement.Reference) -> String {
+        switch reference {
+        case .place(let name, _): "\"\(name)\""
+        case .character(_, let name, _): "a character of \"\(name)\""
+        case .slot, .width, .height: "its own place in the layout, or its size,"
+        }
     }
 
     /// A point a placement of a layer refers to, in a space, over scene time.

@@ -37,7 +37,7 @@ public struct Camera: Element {
         guard case .track(let track) = point, !zoom.isConstant else { return point }
         return .derived(
             Derived(
-                moments: Derived<Placement>.union(point.moments, zoom.moments), values: { point.values },
+                moments: Derived<Placement>.union(point.moments, zoom.moments),
                 read: { [zoom] moment, inputs in
                     track.value(at: moment) { progress, begins, ends in
                         // Past either end, as a spring goes, it's as far as it says.

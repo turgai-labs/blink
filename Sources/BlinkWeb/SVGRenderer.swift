@@ -674,8 +674,12 @@ extension SVGRenderer {
             if case .constant(let still) = outline, sizes.values.count == 1 {
                 return rounded(still, sizes.values[0]).map { .constant($0) }
             }
-            // Cheaply, before working out every moment: whether what it's made of is all rounded rectangles.
-            guard outline.values.allSatisfy({ rounded($0, sizes.values[0]) != nil }) else { return nil }
+            // Cheaply, before working out every moment: whether it's a rounded rectangle wherever its course changes.
+            guard
+                ([.start] + outline.moments).allSatisfy({
+                    rounded(outline.value(at: $0, inputs), sizes.values[0]) != nil
+                })
+            else { return nil }
             let all = sampled { moment in
                 rounded(
                     outline.value(at: timing.own(moment), inputs), size.value(at: timing.own(moment), inputs))

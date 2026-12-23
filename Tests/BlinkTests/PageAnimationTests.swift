@@ -124,4 +124,49 @@ struct OffsetTests {
             Self.center(dot.at(across).offset(down).scale(2).rotation(.degrees(90)), at: half)
                 == Point(x: 150, y: 120))
     }
+
+    /// A place made from several that move refers to what any of them does, however many there are.
+    @Test func aPlaceMadeFromManyRefersToWhatTheyDo() {
+        func swaps(_ step: Int64) -> Animated<Double> {
+            .track((1...10).reduce(Track(0)) { $0.linear(to: Double($1 % 2), over: .milliseconds(100 + step)) })
+        }
+        let places = (0..<9).reduce(Animated.constant(Placement.place(of: "left"))) { place, step in
+            .combine(place, swaps(Int64(step))) { .between($0, .place(of: "right"), $1) }
+        }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
+            let dot = Circle().size(Size(width: 20, height: 20)).fill(.white)
+            dot.at(places)
+            dot.named("left").at(Point(x: 100, y: 100))
+            dot.named("right").at(Point(x: 300, y: 100))
+        }
+        let composition = Composition(scene, measure: CompositionTests.measure)
+        for moment in stride(from: 0, through: 2, by: 0.05) {
+            let picture = composition.picture(at: .start + .seconds(moment))
+            let left = (0..<9).reduce(1.0) { $0 * (1 - swaps(Int64($1)).value(at: .start + .seconds(moment), .none)) }
+            let first = picture.items.compactMap { if case .box(let box) = $0 { box.center } else { nil } }.first
+            #expect(first.map { abs($0.x - (300 - 200 * left)) < 1e-6 } == true)
+        }
+    }
+
+    #if os(macOS) || os(Linux)
+        /// A function that comes to refer to something at a moment it doesn't name stops with a message; one that names
+        /// it finds it.
+        @Test func aPlaceNeverReadIsntGuessed() async {
+            #expect(OffsetTests.jumping(moments: [.start + .milliseconds(500)]) == Point(x: 300, y: 100))
+            await #expect(processExitsWith: .failure) { _ = OffsetTests.jumping(moments: []) }
+        }
+    #endif
+
+    static func jumping(moments: [Moment]) -> Point? {
+        let place = Animated<Placement>.function(moments: moments) { moment, _ in
+            moment < .start + .milliseconds(500) ? .point(x: 0, y: 0) : .place(of: "right")
+        }
+        let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
+            let dot = Circle().size(Size(width: 20, height: 20)).fill(.white)
+            dot.at(place)
+            dot.named("right").at(Point(x: 300, y: 100))
+        }
+        let picture = Composition(scene, measure: CompositionTests.measure).picture(at: .start + .seconds(1))
+        return picture.items.compactMap { if case .box(let box) = $0 { box.center } else { nil } }.first
+    }
 }

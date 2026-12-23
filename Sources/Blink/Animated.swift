@@ -21,11 +21,12 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// Any value at all, from a moment measured from the start of what holds it and the values given with the frame.
-    /// `moments` are where it changes course, if it knows: an output that samples it samples there.
+    /// `moments` are where it changes course, if it knows: an output that samples it samples there, and layout reads it
+    /// there for the elements a placement refers to.
     @inlinable public static func function(moments: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value)
         -> Animated
     {
-        .derived(Derived(moments: moments, values: { [read(.start, .none)] }, read: read))
+        .derived(Derived(moments: moments, read: read))
     }
 
     /// Any value at all, from a moment measured from the start of what holds it.
@@ -48,25 +49,6 @@ public enum Animated<Value: Interpolatable> {
         }
     }
 
-    /// The values it says it takes: a constant's, a track's start, each stop and each value bending its route, those
-    /// of the values it's made of; an input's fallback.
-    @inlinable public var values: [Value] {
-        switch self {
-        case .constant(let value): [value]
-        case .track(let track):
-            [track.start]
-                + track.moves.flatMap { move -> [Value] in
-                    switch move.route {
-                    case .straight: [move.to]
-                    case .through(let control): [move.to, control]
-                    case .smooth(let before, let after): [move.to, before.value, after.value]
-                    }
-                }
-        case .input(let key): [key.fallback]
-        case .derived(let derived): derived.values()
-        }
-    }
-
     // MARK: Functor and applicative
 
     /// Every value transformed, exactly: at every moment, what the transform makes of the value then. A track stays a
@@ -78,7 +60,7 @@ public enum Animated<Value: Interpolatable> {
         case .track, .derived:
             .derived(
                 Derived(
-                    moments: moments, values: { values.map(transform) },
+                    moments: moments,
                     read: { transform(value(at: $0, $1)) }))
         }
     }
@@ -101,7 +83,6 @@ public enum Animated<Value: Interpolatable> {
         return .derived(
             Derived(
                 moments: Derived<Value>.union(a.moments, b.moments),
-                values: { a.values.flatMap { x in b.values.map { y in combined(x, y) } } },
                 read: { combined(a.value(at: $0, $1), b.value(at: $0, $1)) }))
     }
 
@@ -141,7 +122,7 @@ public enum Animated<Value: Interpolatable> {
         case .derived(let derived):
             .derived(
                 Derived(
-                    moments: [.start] + derived.moments.map { $0 + length }, values: derived.values,
+                    moments: [.start] + derived.moments.map { $0 + length },
                     read: { moment, inputs in
                         derived.read(moment < .start + length ? .start : moment - length, inputs)
                     }))
@@ -154,7 +135,6 @@ public enum Animated<Value: Interpolatable> {
             Derived(
                 moments: Derived<Value>.union(
                     moments.filter { $0 < moment } + [moment], other.moments.filter { moment < $0 }),
-                values: { values + other.values },
                 read: { $0 < moment ? value(at: $0, $1) : other.value(at: $0, $1) }))
     }
 
@@ -167,38 +147,19 @@ public enum Animated<Value: Interpolatable> {
         return .derived(
             Derived(
                 moments: Derived<Value>.union(Derived<Value>.union(moments, other.moments), progress.moments),
-                values: { values + other.values },
                 read: { Value.interpolate(value(at: $0, $1), other.value(at: $0, $1), progress.value(at: $0, $1)) }))
     }
 }
 
-extension Animated<Placement> {
-    /// Moved by an offset, as it moves itself. An offset is only added, so what the placement refers to is all there is
-    /// to know of it: its values are the placement's, not each of them with each of the offset's.
-    func shifted(by offset: Animated<Point>) -> Animated {
-        func shift(_ placement: Placement, _ point: Point) -> Placement { placement + .offset(x: point.x, y: point.y) }
-        return switch (self, offset) {
-        case (.constant(let still), _): offset.mapLinearly { shift(still, $0) }
-        case (_, .constant(let still)): mapLinearly { shift($0, still) }
-        default:
-            .derived(
-                Derived(
-                    moments: Derived<Placement>.union(moments, offset.moments), values: { values },
-                    read: { shift(value(at: $0, $1), offset.value(at: $0, $1)) }))
-        }
-    }
-}
-
-/// A value made from others, or any function of time: how to read it at a moment with the frame's inputs, where its
-/// course changes, and the values it says it takes.
+/// A value made from others, or any function of time: how to read it at a moment with the frame's inputs, and
+/// where its course changes.
 public struct Derived<Value> {
     public let moments: [Moment]
-    @usableFromInline let values: () -> [Value]
     @usableFromInline let read: (Moment, Inputs) -> Value
 
     @usableFromInline
-    init(moments: [Moment], values: @escaping () -> [Value], read: @escaping (Moment, Inputs) -> Value) {
-        (self.moments, self.values, self.read) = (moments, values, read)
+    init(moments: [Moment], read: @escaping (Moment, Inputs) -> Value) {
+        (self.moments, self.read) = (moments, read)
     }
 
     @inlinable public func value(at moment: Moment, _ inputs: Inputs) -> Value { read(moment, inputs) }
