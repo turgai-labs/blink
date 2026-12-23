@@ -12,22 +12,21 @@ extension SVGRenderer {
             header += bigEndian(UInt32(width)) + bigEndian(UInt32(height))
             header += [8, channels == 4 ? 6 : 2, 0, 0, 0]  // 8 bits, RGB(A), deflate, adaptive filters, no interlace
             let stride = width * channels
+            let pixels = pixels.span
             var rows = [UInt8](repeating: 0, count: height * (stride + 1))
             var (sub, up) = ([UInt8](repeating: 0, count: stride), [UInt8](repeating: 0, count: stride))
             for row in 0..<height {
                 let start = row * stride
                 // Each byte less the one a pixel before it, or the one above it: whichever leaves less, as flat
                 // stretches then become runs of zeros.
-                var (subCost, upCost) = (0, 0)
-                for index in 0..<stride {
-                    let byte = pixels[start + index]
-                    sub[index] = byte &- (index >= channels ? pixels[start + index - channels] : 0)
-                    up[index] = byte &- (row > 0 ? pixels[start - stride + index] : 0)
-                    subCost += min(Int(sub[index]), 256 - Int(sub[index]))
-                    upCost += min(Int(up[index]), 256 - Int(up[index]))
+                let line = pixels.extracting(start..<start + stride)
+                for index in 0..<stride { sub[index] = line[index] &- (index >= channels ? line[index - channels] : 0) }
+                if row > 0 {
+                    let above = pixels.extracting(start - stride..<start)
+                    for index in 0..<stride { up[index] = line[index] &- above[index] }
                 }
+                let useUp = row > 0 && cost(up) < cost(sub)
                 let at = row * (stride + 1)
-                let useUp = row > 0 && upCost < subCost
                 rows[at] = useUp ? 2 : 1
                 rows.replaceSubrange((at + 1)..<(at + 1 + stride), with: useUp ? up : sub)
             }
@@ -35,10 +34,16 @@ extension SVGRenderer {
                 + chunk("IDAT", zlib(rows)) + chunk("IEND", [])
         }
 
+        /// How much a filtered row leaves: each byte by how far it is from none, either way.
+        private static func cost(_ row: [UInt8]) -> Int {
+            row.reduce(0) { $0 + Int(min($1, 0 &- $1)) }
+        }
+
         /// Bytes as a zlib stream: one deflate block in its fixed codes, each run of a byte repeating the one before
         /// it written as a match one back.
         private static func zlib(_ bytes: [UInt8]) -> [UInt8] {
             let (codes, lengths, bases, extras) = (Self.codes, Self.lengths, Self.bases, Self.extras)
+            let bytes = bytes.span
             var out: [UInt8] = [0x78, 0x01]
             out.reserveCapacity(bytes.count / 4 + 16)
             // Bits gathered in a word, the first in its lowest, written out a byte at a time.
@@ -83,9 +88,13 @@ extension SVGRenderer {
             flush()
             if count > 0 { out.append(UInt8(truncatingIfNeeded: held)) }
             var (a, b): (UInt32, UInt32) = (1, 0)
-            for byte in bytes {
-                a = (a + UInt32(byte)) % 65_521
-                b = (b + a) % 65_521
+            // As many at once as add up within 32 bits.
+            for start in Swift.stride(from: 0, to: bytes.count, by: 5552) {
+                for index in start..<min(bytes.count, start + 5552) {
+                    a += UInt32(bytes[index])
+                    b += a
+                }
+                (a, b) = (a % 65_521, b % 65_521)
             }
             return out + bigEndian(b << 16 | a)
         }
