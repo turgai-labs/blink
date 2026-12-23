@@ -328,7 +328,7 @@ public struct Layer {
         public let outline: Animated<Outline>
         public let coats: [Drawn.Coat]
         /// The same outline, its moves' ends matched already, as each frame draws it.
-        private var drawn: Animated<Outline>
+        package private(set) var drawn: Animated<Outline>
 
         public typealias Outline = Blink.Outline
 

@@ -26,12 +26,14 @@ struct SVGGlassRimTests {
             .map { (list($0, "values"), list($0, "keyTimes")) }
     }
 
-    /// A browser ignores an animation whose values aren't as many as its times.
+    /// A browser ignores an animation whose values aren't as many as its times, when it says any.
     @Test func everyAnimationHasAValueForEachTime() {
         for glass in [Glass.clear, .regular] {
             let animations = Self.animations(Self.drawing(Circle().size(Self.growing(to: 300)).glass(glass)))
             #expect(!animations.isEmpty)
-            for animation in animations { #expect(animation.values.count == animation.times.count) }
+            for animation in animations where !animation.times.isEmpty {
+                #expect(animation.values.count == animation.times.count)
+            }
         }
     }
 

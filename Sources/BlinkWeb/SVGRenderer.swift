@@ -108,15 +108,29 @@ extension SVGRenderer {
         private(set) var moments: [Moment]
         private(set) var values: [Value]
         private(set) var curves: [Bezier]
+        /// Whether its keys are evenly spaced over the whole scene and joined by straight lines, as SVG takes an
+        /// animation's values to be when it's told no times.
+        private(set) var isEven: Bool
 
-        static func constant(_ value: Value) -> Keys { Keys(moments: [.start], values: [value], curves: []) }
-        func map<Other>(_ transform: (Value) -> Other) -> Keys<Other> {
-            Keys<Other>(moments: moments, values: values.map(transform), curves: curves)
+        static func constant(_ value: Value) -> Keys {
+            Keys(moments: [.start], values: [value], curves: [], isEven: false)
         }
+        /// These values at evenly spaced moments, from the scene's start to its end.
+        static func even(_ moments: [Moment], _ values: [Value]) -> Keys {
+            Keys(
+                moments: moments, values: values, curves: Array(repeating: .linear, count: moments.count - 1),
+                isEven: true)
+        }
+        /// Other values at the same moments.
+        func with<Other>(_ values: [Other]) -> Keys<Other> {
+            Keys<Other>(moments: moments, values: values, curves: curves, isEven: isEven)
+        }
+        func map<Other>(_ transform: (Value) -> Other) -> Keys<Other> { with(values.map(transform)) }
         mutating func add(_ moment: Moment, _ value: Value, _ curve: Bezier) {
             moments.append(moment)
             values.append(value)
             curves.append(curve)
+            isEven = false
         }
     }
 
@@ -305,7 +319,7 @@ extension SVGRenderer {
             return Area(
                 frame: keys(size, timing: timing).map { Rect(origin: .zero, size: $0) },
                 drawn: isStill || !isPicture
-                    ? .constant(drawn(.start)) : sampled(from: .start, to: end) { drawn(timing.own($0)) })
+                    ? .constant(drawn(.start)) : sampled { drawn(timing.own($0)) })
         }
 
         /// How a shape in a frame is painted, inside or along all of its edge: its gradient or picture, defined beside it,
@@ -516,7 +530,7 @@ extension SVGRenderer {
                     if case .constant(let start) = start {
                         .constant(text.placed(piece, startingAt: start))
                     } else {
-                        sampled(from: .start, to: end) {
+                        sampled {
                             text.placed(piece, startingAt: start.value(at: timing.own($0), inputs))
                         }
                     }
@@ -528,7 +542,7 @@ extension SVGRenderer {
                     let last = turned.last ?? degrees
                     turned.append(degrees + 360 * ((last - degrees) / 360).rounded())
                 }
-                let rotation = Keys(moments: course.moments, values: turned, curves: course.curves)
+                let rotation = course.with(turned)
                 let opacity = text.reveal.map { reveal in
                     attribute(
                         "fill-opacity",
@@ -545,9 +559,9 @@ extension SVGRenderer {
                     [
                         .plain(
                             "x=\"\(Format.number(-piece.size.width.points / 2))\" "
-                                + "y=\"\(Format.number(piece.baseline.points - piece.size.height.points / 2))\""),
-                        attribute("visibility", shown),
-                    ] + (opacity.map { [$0] } ?? []), holding: Format.escaped(piece.string))
+                                + "y=\"\(Format.number(piece.baseline.points - piece.size.height.points / 2))\"")
+                    ] + stepping("visibility", shown, none: "visible") + (opacity.map { [$0] } ?? []),
+                    holding: Format.escaped(piece.string))
                 let turning = element("g", [transform("rotate", rotation.map { Format.number($0) })], holding: glyph)
                 return element(
                     "g",
@@ -575,13 +589,13 @@ extension SVGRenderer {
             }
             // Cheaply, before working out every moment: whether what it's made of is all rounded rectangles.
             guard outline.values.allSatisfy({ rounded($0, sizes.values[0]) != nil }) else { return nil }
-            let all = sampled(from: .start, to: end) { moment in
+            let all = sampled { moment in
                 rounded(
                     outline.value(at: timing.own(moment), inputs), size.value(at: timing.own(moment), inputs))
             }
             let values = all.values.compactMap { $0 }
             return values.count == all.values.count
-                ? Keys(moments: all.moments, values: values, curves: all.curves) : nil
+                ? all.with(values) : nil
         }
         struct Rounded: Hashable {
             let origin: Point
@@ -633,8 +647,8 @@ extension SVGRenderer {
             // In a frame that changes too, what it is there moment by moment.
             let outlines =
                 size.isConstant
-                ? keys(shape.outline, timing: timing)
-                : sampled(from: .start, to: end) { moment in
+                ? keys(shape.outline, sampling: shape.drawn, timing: timing)
+                : sampled { moment in
                     let own = timing.own(moment)
                     let geometry = shape.geometry(at: own, inputs, in: size.value(at: own, inputs))
                     return Outline { _ in geometry }
@@ -700,7 +714,7 @@ extension SVGRenderer {
             let pieces = paths.map(\.subpaths)
             let count = pieces.values.map(\.count).max() ?? 0
             // The part of each subpath the trim shows, as fractions of it: all of them at once at each moment.
-            let parts = sampled(from: .start, to: end) { scene -> [(from: Double, to: Double)] in
+            let parts = sampled { scene -> [(from: Double, to: Double)] in
                 let moment = timing.own(scene)
                 let (a, b) = (clamped(trim.from.value(at: moment, inputs)), clamped(trim.to.value(at: moment, inputs)))
                 let lengths = lengths(at: moment)
@@ -736,7 +750,7 @@ extension SVGRenderer {
             let drawings =
                 isStill && line.arrows == nil && line.coat.stroke?.width.isConstant ?? true
                 ? .constant(line.drawing(at: .start, scene: .start, inputs))
-                : sampled(from: .start, to: end) { moment in
+                : sampled { moment in
                     line.drawing(at: timing.own(moment), scene: moment, inputs)
                 }
             let areas = drawings.map(\.area)
@@ -827,7 +841,7 @@ extension SVGRenderer {
                 // A window that closes as the scene ends stays open, for a drawing that holds there.
                 let last = end.advanced(by: .zero - Self.instant.duration)
                 return showing(
-                    sampled(from: .start, to: end) {
+                    sampled {
                         window.moment(at: holder.own(min($0, last)), inputs) == nil ? 0 : 1
                     })
             }
@@ -864,16 +878,26 @@ extension SVGRenderer {
         /// after it, switching at the key and never fading. A dash of nothing with round caps would draw a dot.
         private func showing(_ shown: Keys<Double>) -> [Attribute] {
             let some = shown.values.map { $0 > 0.00001 }
-            let steps = shown.moments.indices.reduce(into: [(Moment, String)]()) { steps, index in
-                let visible = some[index] || (index + 1 < some.count && some[index + 1])
-                let value = visible ? "visible" : "hidden"
-                if steps.last?.1 != value { steps.append((shown.moments[index], value)) }
-            }
-            return steps.count == 1 && steps[0].1 == "visible" ? [] : [stepping("visibility", steps)]
+            let visible = some.indices.map { some[$0] || ($0 + 1 < some.count && some[$0 + 1]) }
+            return stepping("visibility", shown.with(visible.map { $0 ? "visible" : "hidden" }), none: "visible")
         }
 
+        /// An attribute that has each key's value from that key on; none when it's always `none`, as it is without it.
+        private func stepping(_ name: String, _ keys: Keys<String>, none: String) -> [Attribute] {
+            let steps = zip(keys.moments, keys.values).reduce(into: [(Moment, String)]()) { steps, key in
+                if steps.last?.1 != key.1 { steps.append(key) }
+            }
+            return steps.count == 1 && steps[0].1 == none ? [] : [stepping(name, steps)]
+        }
+
+        /// An animation's values and when it has them, saying only what SVG wouldn't take for granted: evenly spaced and
+        /// joined by straight lines.
         func timing(_ keys: Keys<String>) -> String {
-            " values=\"\(keys.values.joined(separator: ";"))\" keyTimes=\"\(keys.moments.map(keyTime).joined(separator: ";"))\""
+            let values = " values=\"\(keys.values.joined(separator: ";"))\""
+            if keys.isEven { return values + duration }
+            let times = " keyTimes=\"\(keys.moments.map(keyTime).joined(separator: ";"))\""
+            if keys.curves.allSatisfy({ $0 == .linear }) { return values + times + duration }
+            return values + times
                 + " keySplines=\"\(keys.curves.map(Format.spline).joined(separator: ";"))\" calcMode=\"spline\""
                 + duration
         }
@@ -904,29 +928,32 @@ extension SVGRenderer {
         func keys<Value>(_ course: Course<Value>, timing: Timing) -> Keys<Value> {
             switch course {
             case .own(let animated): keys(animated, timing: timing)
-            case .following(let follow): sampled(from: .start, to: end) { follow($0) }
+            case .following(let follow): sampled { follow($0) }
             }
         }
 
-        /// A property's course over the scene, for a mark whose own time is read through `timing`.
-        func keys<Value>(_ animated: Animated<Value>, timing: Timing) -> Keys<Value> {
+        /// A property's course over the scene, for a mark whose own time is read through `timing`. Where SVG can't draw
+        /// a move as one curve it's sampled, from `drawn` when the same course has a form that's cheaper to read.
+        func keys<Value>(_ animated: Animated<Value>, sampling drawn: Animated<Value>? = nil, timing: Timing) -> Keys<
+            Value
+        > {
             if let still { return .constant(animated.value(at: timing.own(still), inputs)) }
             switch animated {
             case .constant(let value): return .constant(value)
             case .input(let key): return .constant(inputs[key])
             case .derived(let derived):
-                return sampled(from: .start, to: end) { derived.value(at: timing.own($0), inputs) }
+                return sampled { derived.value(at: timing.own($0), inputs) }
             case .track(let track):
                 // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
                 // moment through the timing.
                 guard let start = timing.shift else {
-                    return sampled(from: .start, to: end) { track.value(at: timing.own($0)) }
+                    return sampled { (drawn ?? animated).value(at: timing.own($0), inputs) }
                 }
                 var keys = Keys.constant(track.start)
                 if start > .start { keys.add(start, track.start, .linear) }
                 var (from, at) = (track.start, start)
                 for move in track.moves {
-                    if at < end { add(move, from: from, at: at, of: track, start: start, to: &keys) }
+                    if at < end { add(move, from: from, at: at, of: drawn ?? animated, start: start, to: &keys) }
                     (from, at) = (move.to, at + move.length)
                 }
                 if keys.moments[keys.moments.count - 1] < end { keys.add(end, track.end, .linear) }
@@ -936,7 +963,7 @@ extension SVGRenderer {
 
         /// One move of a track added to its course: as one curve when SVG can draw it, in pieces when it can't.
         private func add<Value>(
-            _ move: Track<Value>.Move, from: Value, at moment: Moment, of track: Track<Value>, start: Moment,
+            _ move: Track<Value>.Move, from: Value, at moment: Moment, of animated: Animated<Value>, start: Moment,
             to keys: inout Keys<Value>
         ) {
             let finish = moment + move.length
@@ -960,20 +987,16 @@ extension SVGRenderer {
                 let stop = fits ? finish : end
                 for index in 1...pieces(from: moment, to: stop) {
                     let at = sampledMoment(index, from: moment, to: stop)
-                    keys.add(at, track.value(at: Moment(sinceStart: at.since(start))), .linear)
+                    keys.add(at, animated.value(at: Moment(sinceStart: at.since(start)), inputs), .linear)
                 }
             }
         }
 
-        func sampled<Value>(from: Moment, to: Moment, _ value: (Moment) -> Value) -> Keys<Value> {
+        /// A value read moment by moment over the whole scene.
+        func sampled<Value>(_ value: (Moment) -> Value) -> Keys<Value> {
             if let still { return .constant(value(still)) }
-            let count = pieces(from: from, to: to)
-            var keys = Keys(moments: [from], values: [value(from)], curves: [])
-            for index in 1...count {
-                let at = sampledMoment(index, from: from, to: to)
-                keys.add(at, value(at), .linear)
-            }
-            return keys
+            let moments = (0...pieces(from: .start, to: end)).map { sampledMoment($0, from: .start, to: end) }
+            return .even(moments, moments.map(value))
         }
 
         private func pieces(from: Moment, to: Moment) -> Int {

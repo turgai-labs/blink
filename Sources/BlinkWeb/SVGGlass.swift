@@ -161,7 +161,7 @@ extension SVGRenderer.Drawing {
                     && Set(sizes.values.map { min($0.width.points, $0.height.points) }).count == 1
                 return fixed
                     ? .constant(Measures(size: sizes.values[0], radius: box.values[0]))
-                    : sampled(from: .start, to: end) { moment in
+                    : sampled { moment in
                         Measures(
                             size: layer.size.value(at: timing.own(moment), inputs),
                             radius: radius(of: layer, at: timing.own(moment)))
@@ -376,7 +376,7 @@ extension SVGRenderer.Drawing {
             }
         }
         typealias Sides = (left: Double, top: Double, right: Double, bottom: Double)
-        let sides = sampled(from: .start, to: end) { moment -> Sides in
+        let sides = sampled { moment -> Sides in
             let size = glass.size.value(at: timings[timings.count - 1].own(moment), inputs)
             let (width, height) = (scene.size.width.points, scene.size.height.points)
             let corners = [(0, 0), (width, 0), (0, height), (width, height)].map {
@@ -620,9 +620,7 @@ extension SVGRenderer.Drawing {
         func number(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 3) }
         func place(_ piece: Map.Piece, _ part: (Size, Map.Pieces) -> Double) -> SVGRenderer.Keys<String> {
             if steady { return places.map { number(part($0, pieces.values[0])) } }
-            return SVGRenderer.Keys(
-                moments: measures.moments,
-                values: measures.values.map { number(part($0.size, $0.pieces)) }, curves: measures.curves)
+            return measures.map { number(part($0.size, $0.pieces)) }
         }
         let flat = SVGRenderer.element(
             "feFlood",
