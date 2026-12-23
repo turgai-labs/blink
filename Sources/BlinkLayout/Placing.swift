@@ -334,11 +334,7 @@ extension Composition {
         if drawn.coats.count == 1, drawn.coats[0].stroke == nil, let color = drawn.coats[0].paint.color {
             return .text(text.colored(color))
         }
-        // Asked for once: letters along a path are placed again in every frame.
-        let outlines = Dictionary(
-            text.lines.flatMap { $0.glyphs.map { $0.shape } }.map { ($0, measure.outline($0)) },
-            uniquingKeysWith: { a, _ in a })
-        func outline(_ glyph: Measure.Glyph.Shape) -> Layer.Path? { outlines[glyph] ?? nil }
+        let letters = text.lettering(measure.outline)
         func shape(_ coats: [Drawn.Coat], _ letters: @escaping (_ start: Double) -> Path) -> Layer.Content {
             func lettering(_ start: Double) -> Outline {
                 let letters = letters(start)
@@ -348,11 +344,13 @@ extension Composition {
                 Layer.Shape(outline: text.path?.start.map(lettering) ?? .constant(lettering(0)), coats: coats))
         }
         guard let reveal = text.reveal else {
-            return shape(drawn.coats) { Path(text.letters(startingAt: $0, outline), in: size) }
+            return shape(drawn.coats) { Path(letters.paths(startingAt: $0), in: size) }
         }
-        let count = text.revealedPieces
-        let lengths = text.letters(startingAt: text.path?.start.value(at: .start, .none) ?? 0, outline)
-            .map { $0.length }
+        let count = letters.count
+        let lengths = letters.paths(startingAt: text.path?.start.value(at: .start, .none) ?? 0).map { $0.length }
+        let whole = lengths.reduce(0, +)
+        // How much of all of them comes before each.
+        let before = lengths.reduce(into: [0.0]) { $0.append($0[$0.count - 1] + $1) }
         let middle = Point(x: size.width.points / 2, y: size.height.points / 2)
         return .group(
             (0..<count).map { place in
@@ -360,14 +358,13 @@ extension Composition {
                 tree.add(
                     piece, in: identity, slot: .zero, placement: .constant(Placement(middle)), anchor: .frame(.center),
                     size: .constant(size), scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
-                let (before, length) = (lengths[..<place].reduce(0, +), lengths[place])
-                let whole = lengths.reduce(0, +)
+                let (before, length) = (before[place], lengths[place])
                 let coats = drawn.coats.map { coat in
                     coat.part { length > 0 ? min(1, max(0, ($0 * whole - before) / length)) : 0 }
                 }
                 return Layer(
                     identity: piece,
-                    content: shape(coats) { Path([text.letters(startingAt: $0, outline)[place]], in: size) },
+                    content: shape(coats) { Path([letters.path(of: place, startingAt: $0)], in: size) },
                     position: .own(.constant(.zero)), anchor: .own(.constant(.zero)), size: .constant(size), scale: 1,
                     rotation: .constant(.zero),
                     opacity: reveal.fraction.map { Layer.Text.opacity(ofPieceAt: place, of: count, showing: $0) },
@@ -426,7 +423,7 @@ extension Typesetter {
     init(font: Font, _ measure: Measure) {
         self.init { text, start in
             let (lines, size) = Composition.lines(text, offered: .zero, font: text.font ?? font, measure)
-            return Path(lines.letters(startingAt: start, measure.outline), in: size)
+            return Path(lines.lettering(measure.outline).paths(startingAt: start), in: size)
         }
     }
 }

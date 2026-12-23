@@ -44,7 +44,7 @@ extension SVGRenderer.Drawing {
             else { return nil }
             let count = text.revealedPieces
             return Cut(
-                layers: layers, outline: .letters(text.letters(startingAt: 0) { outlines[$0] }),
+                layers: layers, outline: .letters(text.lettering { outlines[$0] }.paths(startingAt: 0)),
                 opacities: text.reveal.map { reveal in
                     (0..<count).map { place in
                         reveal.fraction.map { Layer.Text.opacity(ofPieceAt: place, of: count, showing: $0) }

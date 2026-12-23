@@ -444,10 +444,40 @@ public struct Layer {
             Text(string: string, font: font, color: color, lines: lines, reveal: reveal, path: path)
         }
 
-        /// The outlines of its letters in its frame, those of each piece it's revealed in together: its lines, when it
-        /// isn't. Set along a path, each is turned with its character, and those beyond either end aren't there.
-        package func letters(startingAt start: Double, _ outline: (Measure.Glyph.Shape) -> Path?) -> [Path] {
-            var letters = [[Path]](repeating: [], count: revealedPieces)
+        /// The outlines of its letters, each from the middle of the piece it's in: worked out once, as only where the
+        /// pieces are changes, along a path that moves.
+        package struct Lettering {
+            fileprivate let text: Text
+            /// Those of each piece it's revealed in: its lines, when it isn't.
+            fileprivate let letters: [[(piece: Piece, outline: Path)]]
+
+            package var count: Int { letters.count }
+
+            /// The outlines in the text's frame of one piece it's revealed in, together. Set along a path, each is turned
+            /// with its character, and those beyond either end aren't there.
+            package func path(of place: Int, startingAt start: Double) -> Path {
+                var (first, segments): (Point?, [Path.Segment]) = (nil, [])
+                for (piece, outline) in letters[place] {
+                    guard let (center, turn) = text.placed(piece, startingAt: start) else { continue }
+                    let path = outline.map {
+                        Point(
+                            x: center.x + turn.cosine * $0.x - turn.sine * $0.y,
+                            y: center.y + turn.sine * $0.x + turn.cosine * $0.y)
+                    }
+                    if first == nil { first = path.start } else { segments.append(.move(to: path.start)) }
+                    segments += path.segments
+                }
+                return Path(start: first ?? .zero, segments: segments)
+            }
+
+            /// Those of every piece.
+            package func paths(startingAt start: Double) -> [Path] {
+                letters.indices.map { path(of: $0, startingAt: start) }
+            }
+        }
+
+        package func lettering(_ outline: (Measure.Glyph.Shape) -> Path?) -> Lettering {
+            var letters = [[(piece: Piece, outline: Path)]](repeating: [], count: revealedPieces)
             let pieces = Dictionary(grouping: pieces) { $0.steps[0] }
             for (index, line) in lines.enumerated() {
                 precondition(
@@ -459,26 +489,14 @@ public struct Layer {
                     guard let shape = outline(glyph.shape),
                         let piece = held.last(where: {
                             $0.along - $0.size.width.points / 2 <= glyph.position.x + 0.01
-                        }) ?? held.first,
-                        let (center, turn) = placed(piece, startingAt: start)
+                        }) ?? held.first
                     else { continue }
                     let down = glyph.position.y + piece.baseline.points - piece.size.height.points / 2
                     letters[piece.place].append(
-                        shape.map {
-                            let (x, y) = ($0.x + glyph.position.x - piece.along, $0.y + down)
-                            return Point(
-                                x: center.x + turn.cosine * x - turn.sine * y,
-                                y: center.y + turn.sine * x + turn.cosine * y)
-                        })
+                        (piece, shape.map { Point(x: $0.x + glyph.position.x - piece.along, y: $0.y + down) }))
                 }
             }
-            return letters.map { paths in
-                Path(
-                    start: paths.first?.start ?? .zero,
-                    segments: paths.enumerated().flatMap { index, path in
-                        (index == 0 ? [] : [.move(to: path.start)]) + path.segments
-                    })
-            }
+            return Lettering(text: self, letters: letters)
         }
 
         /// How opaque a piece is while a fraction of the text shows: each piece fades in, in turn, as its share of the
