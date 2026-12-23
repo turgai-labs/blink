@@ -22,8 +22,7 @@ public enum Animated<Value: Interpolatable> {
 
     /// Any value at all, from a moment measured from the start of what holds it and the values given with the frame.
     /// `moments` are where it changes course, if it knows, and `jumps` where it's one value just before and another from
-    /// then on: an output that samples it samples there too, and layout reads it there for the elements a placement
-    /// refers to.
+    /// then on: an output that samples it samples there too.
     @inlinable public static func function(
         moments: [Moment] = [], jumps: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value
     ) -> Animated {
@@ -135,7 +134,7 @@ public enum Animated<Value: Interpolatable> {
         case .derived(let derived):
             .derived(
                 Derived(
-                    changes: Changes(moments: [.start]).union(derived.changes.map { $0 + length }),
+                    changes: Changes(moments: [.start]).union(derived.changes.advanced(by: length.duration)),
                     read: { moment, inputs in
                         derived.read(moment < .start + length ? .start : moment - length, inputs)
                     }))

@@ -40,14 +40,6 @@ public enum Course<Value: Interpolatable> {
         }
     }
 
-    /// The course on scene time, read through its layer's timing.
-    func onScene(_ timing: Timing, until end: Moment) -> Animated<Value> {
-        switch self {
-        case .own(let animated): animated.onScene(timing, until: end)
-        case .following(let followed): followed
-        }
-    }
-
     /// Where it changes in the scene, until a moment, for a layer with a timing.
     public func changes(_ timing: Timing, until end: Moment) -> Changes {
         switch self {

@@ -6,6 +6,7 @@ public protocol Interpolatable {
     /// stops one, as an opacity stops at 1 while a spring goes past it. A reach of none is anywhere at all. It says
     /// nothing of what the values are then made into, which `mapLinearly` asks of its transform. False unless a type
     /// says otherwise: then a course is worked out at each moment, which is always right, and never written as keys.
+    /// A type that says so of two values says it of any between them, which a bent move goes through.
     static func preservesInterpolation(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool
 }
 
@@ -141,14 +142,30 @@ public struct Bezier: Hashable {
     public static var slowOut: Self { Bezier(always: 0, 0, 0.58, 1) }
     public static var slowInOut: Self { Bezier(always: 0.42, 0, 0.58, 1) }
 
+    /// The x of each point where its height turns: where its slope up, a quadratic along it, is nothing.
+    var turns: [Double] {
+        let (a, b, c) = (1 + 3 * y1 - 3 * y2, 2 * y2 - 4 * y1, y1)
+        let along: [Double]
+        if Swift.abs(a) < 1e-12 {
+            along = b == 0 ? [] : [-c / b]
+        } else {
+            let under = b * b - 4 * a * c
+            along = under > 0 ? [-under.squareRoot(), under.squareRoot()].map { (-b + $0) / (2 * a) } : []
+        }
+        return along.filter { 0 < $0 && $0 < 1 }.map { Self.coordinate($0, x1, x2) }.sorted()
+    }
+
+    /// Across or up, a fraction of the way along it.
+    private static func coordinate(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
+        let s = 1 - t
+        return 3 * s * s * t * p1 + 3 * s * t * t * p2 + t * t * t
+    }
+
     /// The curve's height at the point it reaches `x`.
     func y(atX x: Double) -> Double {
         // A curve whose control points lie on the diagonal is the diagonal: exact, not solved.
         if x1 == y1, x2 == y2 { return x }
-        func coordinate(_ t: Double, _ p1: Double, _ p2: Double) -> Double {
-            let s = 1 - t
-            return 3 * s * s * t * p1 + 3 * s * t * t * p2 + t * t * t
-        }
+        func coordinate(_ t: Double, _ p1: Double, _ p2: Double) -> Double { Self.coordinate(t, p1, p2) }
         func slope(_ t: Double) -> Double {
             let s = 1 - t
             return 3 * s * s * x1 + 6 * s * t * (x2 - x1) + 3 * t * t * (1 - x2)
@@ -221,6 +238,19 @@ public enum Curve: Hashable {
         // Furthest at the first top of its swing.
         case .spring(let bounce):
             0...max(1, bounce.amount > 0 ? Self.spring(min(1, Self.firstTop(bounce)), bounce: bounce) : 1)
+        case .function: nil
+        }
+    }
+
+    /// Where it turns back on the way, as fractions of its move's time, so it goes one way between two of them: found
+    /// exactly, except of a function of one's own, which only running would tell: none.
+    package var turns: [Double]? {
+        switch self {
+        case .hold: []
+        case .bezier(let curve): curve.turns
+        // A spring's speed is a sine that dies away: it's nothing at each top and bottom of its swing.
+        case .spring(let bounce):
+            bounce.amount > 0 ? Array(stride(from: Self.firstTop(bounce), to: 1, by: Self.firstTop(bounce))) : []
         case .function: nil
         }
     }
@@ -313,13 +343,18 @@ public struct Track<Value: Interpolatable> {
     @usableFromInline var preservesInterpolation: Bool {
         var from = start
         for move in moves {
-            let isPreserved: Bool =
-                switch (move.route, move.curve.reach) {
-                case (.straight, let reach): Value.preservesInterpolation(from, move.to, within: reach)
-                // Bent, it stays between its three values while its curve does.
-                case (.through, let reach?) where reach == 0...1: true
-                case (.through, _), (.smooth, _): Value.preservesInterpolation(from, move.to, within: nil)
+            // Bent, it's made of in-betweens of its three values, and as far as its curve goes when that doesn't
+            // overshoot; smooth, of its neighbours' too, and past them. It's asked of each two that are next to
+            // each other.
+            let (values, reach): ([Value], ClosedRange<Double>?) =
+                switch move.route {
+                case .straight: ([from, move.to], move.curve.reach)
+                case .through(let control): ([from, control, move.to, from], move.curve.reach == 0...1 ? 0...1 : nil)
+                case .smooth(let before, let after): ([before.value, from, move.to, after.value], nil)
                 }
+            let isPreserved = zip(values, values.dropFirst()).allSatisfy {
+                Value.preservesInterpolation($0, $1, within: reach)
+            }
             guard isPreserved else { return false }
             from = move.to
         }

@@ -135,7 +135,8 @@ extension LayerTree {
     /// How each matched element moves. One coming in with an animated run comes from the one of its id that was showing
     /// as the run started; one whose animated run is cut goes to the one of its id coming in then. Each is read as it
     /// is without matching: the one left as the change starts, the one arrived at once it's settled.
-    mutating func matchedMoves() -> [Identity: MatchedMove] {
+    func matchedMoves() -> [Identity: MatchedMove] {
+        let space = space
         let elements = matches.map { (identity: $0.identity, matched: $0.matched, run: run(holding: $0.identity)) }
         return elements.reduce(into: [Identity: MatchedMove]()) { moves, element in
             guard let run = element.run, let change = run.change, let shift = start(of: element.identity) else {
@@ -155,16 +156,16 @@ extension LayerTree {
             var (insertion, removal): (MatchedMove.Change?, MatchedMove.Change?) = (nil, nil)
             if let before, let start = Length(run.start.since(shift)) {
                 insertion = MatchedMove.Change(
-                    other: frame(of: before.identity, at: run.start),
-                    own: frame(of: element.identity, at: run.start + change.insertion),
+                    other: space.frame(of: before.identity, at: run.start),
+                    own: space.frame(of: element.identity, at: run.start + change.insertion),
                     start: .start + start, length: change.insertion, curve: change.curve)
             }
             if let cut = run.cut, let after = others.last(where: { $0.run?.start == cut }),
                 let start = Length(cut.since(shift))
             {
                 removal = MatchedMove.Change(
-                    other: frame(of: after.identity, at: cut + (after.run?.change?.insertion ?? .zero)),
-                    own: frame(of: element.identity, at: cut),
+                    other: space.frame(of: after.identity, at: cut + (after.run?.change?.insertion ?? .zero)),
+                    own: space.frame(of: element.identity, at: cut),
                     start: .start + start, length: change.length, curve: change.curve)
             }
             guard insertion != nil || removal != nil else { return }

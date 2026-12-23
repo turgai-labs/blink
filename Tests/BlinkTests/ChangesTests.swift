@@ -140,4 +140,83 @@ struct ChangesTests {
         if case .track = halved { Issue.record("its limit is lost") }
         #expect((0...100).allSatisfy { halved.value(at: Self.ms(Int64($0) * 10), .none) <= 0.5 })
     }
+
+    /// A bent or smooth move is made of in-betweens too: a type that says nothing of its own is never assumed to keep
+    /// them, and one that does, or whose limits all of it stays in, keeps its track.
+    @Test func aBentMoveAsksItsTypeToo() {
+        struct Step: Interpolatable {
+            let value: Double
+            static func interpolate(_ from: Step, _ to: Step, _ progress: Double) -> Step {
+                Step(value: (from.value + (to.value - from.value) * progress).rounded())
+            }
+        }
+        let bent = Track(Step(value: 0)).move(to: Step(value: 10), through: Step(value: 4), over: .seconds(1))
+        let smooth = Track(Step(value: 0)).smooth(through: [
+            .init(Step(value: 4), after: .seconds(0.5)), .init(Step(value: 10), after: .seconds(0.5)),
+        ])
+        for track in [bent, smooth] {
+            let halved = Animated.track(track).mapLinearly { $0.value / 2 }
+            if case .track = halved { Issue.record("its rounding is lost") }
+            #expect(
+                (0...100).allSatisfy {
+                    halved.value(at: Self.ms(Int64($0) * 10), .none) == track.value(at: Self.ms(Int64($0) * 10)).value
+                        / 2
+                })
+        }
+        func isTrack<Value>(_ animated: Animated<Value>) -> Bool { if case .track = animated { true } else { false } }
+        let number = Track(0.0).move(to: 1, through: 3, over: .seconds(1), .spring(0.3))
+        #expect(isTrack(Animated.track(number).mapLinearly { $0 * 2 }))
+        let fade = Track(Opacity(clamping: 0)).move(to: Opacity(clamping: 0), through: .solid, over: .seconds(1))
+        #expect(isTrack(Animated.track(fade).mapLinearly { $0.value * 2 }))
+        let sprung = Track(Opacity(clamping: 0)).move(
+            to: Opacity(clamping: 0), through: .solid, over: .seconds(1), .spring(0.3))
+        #expect(!isTrack(Animated.track(sprung).mapLinearly { $0.value * 2 }))
+    }
+
+    /// Where a curve of Blink's own turns is known, however fast it swings: between two turns it goes one way.
+    @Test func aCurveTurnsWhereItSays() throws {
+        let back = try #require(Bezier(0.3, -0.6, 0.6, 1.8))
+        for (curve, count) in [
+            (Curve.linear, 0), (.slowInOut, 0), (.hold, 0), (.bezier(back), 2), (.spring(0.95), 43), (.spring(0.0), 0),
+        ] {
+            let turns = try #require(curve.turns)
+            #expect(turns.count == count)
+            let ends = [0] + turns + [1]
+            for (from, to) in zip(ends, ends.dropFirst()) {
+                let values = (0...50).map { curve.progress(from + (to - from) * Double($0) / 50) }.dropLast()
+                let steps = zip(values, values.dropFirst()).map { $1 - $0 }
+                #expect(steps.allSatisfy { $0 > -1e-9 } || steps.allSatisfy { $0 < 1e-9 })
+            }
+        }
+        #expect(Curve.function("own") { $0 }.turns == nil)
+    }
+
+    /// So a pace that swings through an event many times meets it each time.
+    @Test func aSwingingPaceMeetsAnEventEachTime() {
+        let pace = Track(Moment.start).move(to: Self.ms(1000), over: .seconds(4), .spring(0.95))
+        let jump = Self.ms(1100)
+        let step = Animated<Double>.constant(0).switching(at: jump, to: .constant(1))
+        let timing = Timing.scene.inside(Self.window(.course(.track(pace))))
+        var crossings = 0
+        var isPast = false
+        for tick in 0...40_000 {
+            let past = !(timing.own(.start + .microseconds(Int64(tick) * 100)) < jump)
+            if past != isPast { (crossings, isPast) = (crossings + 1, past) }
+        }
+        #expect(crossings > 10)
+        #expect(Self.steps(Self.keying.keys(step, timing: timing)).count == crossings)
+    }
+
+    /// Moments put together are in order, each once, whatever order they're given in.
+    @Test func momentsAreKeptInOrder() {
+        let (a, b) = (
+            Changes(moments: [3, 1, 2, 3].map(Self.ms), jumps: [5, 1].map(Self.ms)),
+            Changes(moments: [2, 4].map(Self.ms), jumps: [4, 6].map(Self.ms))
+        )
+        #expect(a.moments == [1, 2, 3, 5].map(Self.ms) && a.jumps == [1, 5].map(Self.ms))
+        let both = a.union(b)
+        #expect(both.moments == [1, 2, 3, 4, 5, 6].map(Self.ms) && both.jumps == [1, 4, 5, 6].map(Self.ms))
+        #expect(Changes.union([b, a, .none]) == both && b.union(a) == both)
+        #expect(a.advanced(by: .milliseconds(10)).moments == [11, 12, 13, 15].map(Self.ms))
+    }
 }

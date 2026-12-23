@@ -1,5 +1,5 @@
 /// Placing elements: each gets a slot in what holds it and the room it's offered, and becomes a layer. Where each layer
-/// ends up is worked out after, once every element is placed: see `LayerTree`.
+/// ends up is worked out after, once every element is placed: see `Space`.
 extension Composition {
     /// Nodes stacked in a space, each offered all of it, placed by an alignment: in its middle unless said.
     static func stacked(
@@ -215,7 +215,7 @@ extension Composition {
         let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
         let natural = fills ? move?.size(own.size, inside: node.padding) ?? own.size : own.size
         tree.note(node, identity, own.content, timing: timing)
-        let anchoring: LayerTree.Anchoring =
+        let anchoring: Space.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
         let frame = isWrapped ? natural.mapLinearly { $0.padded(padding) } : natural
@@ -475,21 +475,21 @@ extension Node {
 }
 
 extension Layer {
-    /// The layer, and every layer inside it, where the layer tree worked out they are, a line's points too.
-    func positioned(in tree: inout LayerTree) -> Layer {
-        let place = tree.place(of: identity)
+    /// The layer, and every layer inside it, where the space they're in has them, a line's points too.
+    func positioned(in space: Space) -> Layer {
+        let place = space.place(of: identity)
         let content: Content =
             switch self.content {
-            case .group(let layers): .group(layers.map { $0.positioned(in: &tree) })
+            case .group(let layers): .group(layers.map { $0.positioned(in: space) })
             case .masked(let layers, let mask):
-                .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
-            case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: place) }))
+                .masked(layers.map { $0.positioned(in: space) }, mask: mask.map { $0.positioned(in: space) })
+            case .line(let line): .line(line.resolved(line.placements.map { space.resolve($0, for: place) }))
             case .shape(let shape): .shape(shape.matched(in: size))
             case .text: self.content
             }
         return Layer(
-            identity: identity, content: content, position: tree.position(of: place),
-            anchor: tree.anchor(of: place),
+            identity: identity, content: content, position: space.position(of: place),
+            anchor: space.anchor(of: place),
             size: size,
             scale: scale, rotation: rotation, opacity: opacity, filters: filters, windows: windows, says: says)
     }

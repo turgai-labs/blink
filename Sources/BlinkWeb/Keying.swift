@@ -128,15 +128,18 @@ struct Keying {
         let step = Self.instant.duration
         // One a sample is as good as at needs none of its own.
         let changes = changes.filter { .start < $0 && !(end < $0) }
+        // Both are in order, so the sample that could be as good as one is never before the last one's.
+        var nearest = 0
         let turns = changes.moments.filter { turn in
-            !evenly.contains { $0.since(turn) < step && turn.since($0) < step }
+            while nearest < evenly.count, !(turn.since(evenly[nearest]) < step) { nearest += 1 }
+            return nearest == evenly.count || !(evenly[nearest].since(turn) < step)
         }
         let kept = changes.jumps.filter { jump in
             !Self.isSame(value(jump.advanced(by: .zero - step)), value(jump))
         }
         guard !turns.isEmpty || !kept.isEmpty else { return .even(evenly, evenly.map(value)) }
         let before = kept.map { $0.advanced(by: .zero - step) }.filter { .start < $0 }
-        let all = Changes(moments: evenly + turns + kept + before).moments
+        let all = Changes.merged(Changes.merged(evenly, turns), Changes.merged(before, kept))
         var keys = Keys.constant(value(all[0]))
         for moment in all.dropFirst() { keys.add(moment, value(moment), .linear) }
         return keys

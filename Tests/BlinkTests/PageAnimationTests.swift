@@ -148,14 +148,11 @@ struct OffsetTests {
         }
     }
 
-    #if os(macOS) || os(Linux)
-        /// A function that comes to refer to something at a moment it doesn't name stops with a message; one that names
-        /// it finds it.
-        @Test func aPlaceNeverReadIsntGuessed() async {
-            #expect(OffsetTests.jumping(moments: [.start + .milliseconds(500)]) == Point(x: 300, y: 100))
-            await #expect(processExitsWith: .failure) { _ = OffsetTests.jumping(moments: []) }
-        }
-    #endif
+    /// A function's place is where it says at each moment, whether or not it tells when it comes to refer to another.
+    @Test func aPlaceIsLookedUpWhenItsRead() {
+        #expect(OffsetTests.jumping(moments: [.start + .milliseconds(500)]) == Point(x: 300, y: 100))
+        #expect(OffsetTests.jumping(moments: []) == Point(x: 300, y: 100))
+    }
 
     static func jumping(moments: [Moment]) -> Point? {
         let place = Animated<Placement>.function(moments: moments) { moment, _ in

@@ -1061,7 +1061,7 @@ extension SVGRenderer {
         > { keying.keys(animated, sampling: drawn, timing: timing) }
         /// Something made of courses on one layer's time, read moment by moment and where any of them changes.
         func sampled<Value>(at changes: [Changes], on timing: Timing, _ value: (Moment) -> Value) -> Keys<Value> {
-            keying.sampled(at: timing.onScene(changes.reduce(.none) { $0.union($1) }, until: end), value)
+            keying.sampled(at: timing.onScene(.union(changes), until: end), value)
         }
     }
 

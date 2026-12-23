@@ -186,7 +186,8 @@ public struct Composition {
             tree = LayerTree(until: end, moves: moves)
             placed = place(in: &tree)
         }
-        layers = placed.map { $0.positioned(in: &tree) }
+        let space = tree.space
+        layers = placed.map { $0.positioned(in: space) }
         sounds = tree.sounds
         var outlines: [Measure.Glyph.Shape: Layer.Path] = [:]
         for layer in layers {
