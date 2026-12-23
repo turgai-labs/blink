@@ -22,6 +22,25 @@ struct GlassTests {
         #expect(filtered.first?.items.contains { if case .text = $0 { true } else { false } } == true)
     }
 
+    /// A glass that only moves is as many pixels big in every frame, so what's made for its shape is kept.
+    @Test func glassThatOnlyMovesKeepsItsSize() {
+        let scene = Scene(size: Size(width: 1280, height: 720), length: .seconds(3)) {
+            Circle().size(Size(width: 200, height: 200)).glass(.clear)
+                .at(Track(Point(x: 820, y: 520)).slowInOut(to: Point(x: 1100, y: 520), over: .seconds(3)))
+        }
+        let composition = Composition(scene, measure: CompositionTests.measure)
+        let sizes = (0..<180).compactMap { frame -> [Int]? in
+            let items = composition.picture(at: .seconds(Double(frame) / 60)).items
+            guard let filtered = FilterTests.filtered(items).first, case .glass(let look) = filtered.filter else {
+                return nil
+            }
+            return Picture.area(of: filtered, look).flatMap {
+                Picture.pixels(of: $0, at: 1, in: (1280, 720)).map { [$0.width, $0.height] }
+            }
+        }
+        #expect(sizes.count == 180 && Set(sizes).count == 1)
+    }
+
     @Test func glassIsDrawnAsBigAsItsLayerIs() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Rectangle().size(Size(width: 40, height: 40)).glass(.clear).scale(2)

@@ -40,12 +40,18 @@ public struct GlassMap {
     public init?(_ coverage: Coverage, optics: GlassOptics) {
         let (columns, rows, inside, pixels) = (coverage.columns, coverage.rows, coverage.covered, coverage.pixels)
         guard columns > 2, rows > 2, inside.contains(true) else { return nil }
-        // Distance in pixels from each inside pixel to the nearest outside one; outside, none.
-        let distance = Self.transformed(inside.map { $0 ? Double.infinity : 0 }, columns: columns, rows: rows).map {
-            $0.squareRoot()
+        // Distance in pixels from each inside pixel to the nearest outside one, squared; outside, none.
+        let squared = Self.transformed(inside.map { $0 ? Double.infinity : 0 }, columns: columns, rows: rows)
+        let inner = (squared.max() ?? 0).squareRoot() / pixels
+        // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
+        // distance only says which way the edge faces. Squared, a distance is a whole number, so the few there are
+        // before the map is flat are looked up once each.
+        let deepest = GlassOptics.bendingDepth * pixels + 0.5
+        let depths = (0...Int(min(deepest * deepest, squared.max() ?? 0))).map { squared in
+            let depth = max(0, Double(squared).squareRoot() - 0.5) / pixels
+            return (shift: optics.shift(depth: depth, inner: inner), light: optics.rimLight(depth: depth))
         }
-        let inner = (distance.max() ?? 0) / pixels
-        let smooth = Self.blurred(distance, columns: columns, rows: rows, sigma: 2 * pixels)
+        let smooth = Self.blurred(squared.map { $0.squareRoot() }, columns: columns, rows: rows, sigma: 2 * pixels)
         func at(_ column: Int, _ row: Int) -> Double {
             smooth[min(rows - 1, max(0, row)) * columns + min(columns - 1, max(0, column))]
         }
@@ -74,18 +80,19 @@ public struct GlassMap {
                     }
                     continue
                 }
+                guard squared[index] < Double(depths.count) else {
+                    (bending[index * 3], bending[index * 3 + 1]) = (128, 128)
+                    continue
+                }
+                let (shift, light) = depths[Int(squared[index])]
                 let rising = (
                     x: at(column + 1, row) - at(column - 1, row), y: at(column, row + 1) - at(column, row - 1)
                 )
                 let length = (rising.x * rising.x + rising.y * rising.y).squareRoot()
                 let out = length > 1e-4 ? (x: -rising.x / length, y: -rising.y / length) : (x: 0.0, y: 0.0)
-                // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
-                // distance only says which way the edge faces.
-                let depth = max(0, distance[index] - 0.5) / pixels
-                let shift = optics.shift(depth: depth, inner: inner)
                 bending[index * 3] = byte(0.5 - out.x * shift / (2 * reach))
                 bending[index * 3 + 1] = byte(0.5 - out.y * shift / (2 * reach))
-                bending[index * 3 + 2] = byte(2 * optics.rimLight(depth: depth) * out.y * out.y)
+                bending[index * 3 + 2] = byte(2 * light * out.y * out.y)
             }
         }
         (self.origin, self.columns, self.rows, self.pixels, self.bending, self.outline, self.inner) = (
@@ -96,42 +103,50 @@ public struct GlassMap {
     /// Squared distances to the nearest zero, exactly, by Felzenszwalb and Huttenlocher's transform: down each
     /// column, then along each row.
     private static func transformed(_ values: [Double], columns: Int, rows: Int) -> [Double] {
-        func line(_ f: [Double]) -> [Double] {
-            let n = f.count
-            var (v, z) = ([Int](repeating: 0, count: n), [Double](repeating: 0, count: n + 1))
-            var k = 0
-            (z[0], z[1]) = (-.infinity, .infinity)
-            var first = 0
-            while first < n, f[first] == .infinity { first += 1 }
-            guard first < n else { return f }
-            v[0] = first
-            for q in (first + 1)..<max(first + 1, n) where f[q] < .infinity {
-                var s = ((f[q] + Double(q * q)) - (f[v[k]] + Double(v[k] * v[k]))) / Double(2 * q - 2 * v[k])
-                while s <= z[k] {
-                    k -= 1
-                    s = ((f[q] + Double(q * q)) - (f[v[k]] + Double(v[k] * v[k]))) / Double(2 * q - 2 * v[k])
-                }
-                k += 1
-                (v[k], z[k], z[k + 1]) = (q, s, .infinity)
-            }
-            var result = [Double](repeating: 0, count: n)
-            k = 0
-            for q in 0..<n {
-                while z[k + 1] < Double(q) { k += 1 }
-                result[q] = Double((q - v[k]) * (q - v[k])) + f[v[k]]
-            }
-            return result
-        }
+        let longest = max(columns, rows)
+        var (f, result) = ([Double](repeating: 0, count: longest), [Double](repeating: 0, count: longest))
+        var (v, z) = ([Int](repeating: 0, count: longest), [Double](repeating: 0, count: longest + 1))
         var grid = values
         for column in 0..<columns {
-            let done = line((0..<rows).map { grid[$0 * columns + column] })
-            for row in 0..<rows { grid[row * columns + column] = done[row] }
+            for row in 0..<rows { f[row] = grid[row * columns + column] }
+            line(f, rows, into: &result, &v, &z)
+            for row in 0..<rows { grid[row * columns + column] = result[row] }
         }
         for row in 0..<rows {
-            let done = line(Array(grid[(row * columns)..<((row + 1) * columns)]))
-            grid.replaceSubrange((row * columns)..<((row + 1) * columns), with: done)
+            for column in 0..<columns { f[column] = grid[row * columns + column] }
+            line(f, columns, into: &result, &v, &z)
+            for column in 0..<columns { grid[row * columns + column] = result[column] }
         }
         return grid
+    }
+
+    /// One line's, of the first `n` of `f` into `result`, in room each line uses again.
+    private static func line(
+        _ f: [Double], _ n: Int, into result: inout [Double], _ v: inout [Int], _ z: inout [Double]
+    ) {
+        var k = 0
+        (z[0], z[1]) = (-.infinity, .infinity)
+        var first = 0
+        while first < n, f[first] == .infinity { first += 1 }
+        guard first < n else {
+            for q in 0..<n { result[q] = f[q] }
+            return
+        }
+        v[0] = first
+        for q in (first + 1)..<max(first + 1, n) where f[q] < .infinity {
+            var s = ((f[q] + Double(q * q)) - (f[v[k]] + Double(v[k] * v[k]))) / Double(2 * q - 2 * v[k])
+            while s <= z[k] {
+                k -= 1
+                s = ((f[q] + Double(q * q)) - (f[v[k]] + Double(v[k] * v[k]))) / Double(2 * q - 2 * v[k])
+            }
+            k += 1
+            (v[k], z[k], z[k + 1]) = (q, s, .infinity)
+        }
+        k = 0
+        for q in 0..<n {
+            while z[k + 1] < Double(q) { k += 1 }
+            result[q] = Double((q - v[k]) * (q - v[k])) + f[v[k]]
+        }
     }
 
     /// e to the minus `x`, for `x` from 0, in the standard library only: halved until small, its series there, then

@@ -45,14 +45,11 @@ final class CanvasGlass {
     ) throws(JSException) {
         let optics = GlassOptics(look.variant)
         let point = look.scale
-        // From the pixel its corner is in, as many as it spans and one more, so a glass that moves keeps its size.
-        let (left, top) = (glassArea.origin.x, glassArea.origin.y)
-        let (x0, y0) = (max(0, Int(left.rounded(.down))), max(0, Int(top.rounded(.down))))
-        let x1 = min(width, Int(left.rounded(.down)) + Int(glassArea.size.width.points.rounded(.up)) + 1)
-        let y1 = min(height, Int(top.rounded(.down)) + Int(glassArea.size.height.points.rounded(.up)) + 1)
-        guard x1 > x0, y1 > y0, let behindCanvas = behind.jsObject.canvas.object else { return }
-        area = (x0, y0, x1 - x0, y1 - y0)
-        let phase = (x: left - Double(x0), y: top - Double(y0))
+        guard let area = Picture.pixels(of: glassArea, at: 1, in: (width, height)),
+            let behindCanvas = behind.jsObject.canvas.object
+        else { return }
+        self.area = area
+        let phase = (x: glassArea.origin.x - Double(area.x), y: glassArea.origin.y - Double(area.y))
         let names = (map: "map \(identity)", outline: "outline \(identity)", shadow: "shadow \(identity)")
         // Its shape, kept while it holds still in itself; else made again from what its drawing covers.
         let made: (key: GlassMap.Key, size: (Int, Int), phase: (x: Double, y: Double), inner: Double)

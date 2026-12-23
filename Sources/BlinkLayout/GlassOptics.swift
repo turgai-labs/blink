@@ -188,4 +188,21 @@ extension Picture {
                 width: Distance(clamping: bounds.size.width.points + 2 * reach),
                 height: Distance(clamping: bounds.size.height.points + 2 * reach)))
     }
+    /// Glass's area in the pixels of a frame, so many a point: from the pixel its corner is in, as many as it spans and
+    /// one more, within the frame; none outside it. Glass that only moves spans as many in every frame, but not to the
+    /// last digit, so what it spans is taken to a hundredth, as `GlassMap.Key` takes its shape.
+    public static func pixels(
+        of area: Rect, at scale: Double, in frame: (width: Int, height: Int)
+    ) -> (x: Int, y: Int, width: Int, height: Int)? {
+        func span(_ from: Double, _ length: Distance, in most: Int) -> Range<Int>? {
+            let first = Int((from * scale).rounded(.down))
+            let count = Int(((length.points * scale * 100).rounded() / 100).rounded(.up)) + 1
+            let (low, high) = (max(0, first), min(most, first + count))
+            return low < high ? low..<high : nil
+        }
+        guard let across = span(area.origin.x, area.size.width, in: frame.width),
+            let down = span(area.origin.y, area.size.height, in: frame.height)
+        else { return nil }
+        return (across.lowerBound, down.lowerBound, across.count, down.count)
+    }
 }

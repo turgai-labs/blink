@@ -135,17 +135,8 @@
                 guard case .glass(let look) = filtered.filter, let area = Picture.area(of: filtered, look) else {
                     continue
                 }
-                // Its area in the frame's pixels: from the pixel its corner is in, as many as it spans and one more, so a
-                // glass that moves keeps its size; within the frame.
-                let (left, top) = (area.origin.x * scale, area.origin.y * scale)
-                let (x0, y0) = (max(0, Int(left.rounded(.down))), max(0, Int(top.rounded(.down))))
-                let (x1, y1) = (
-                    min(width, Int(left.rounded(.down)) + Int((area.size.width.points * scale).rounded(.up)) + 1),
-                    min(height, Int(top.rounded(.down)) + Int((area.size.height.points * scale).rounded(.up)) + 1)
-                )
-                guard x1 > x0, y1 > y0 else { continue }
-                let part = (x: x0, y: y0, width: x1 - x0, height: y1 - y0)
-                let phase = (x: left - Double(x0), y: top - Double(y0))
+                guard let part = Picture.pixels(of: area, at: scale, in: (width, height)) else { continue }
+                let phase = (x: area.origin.x * scale - Double(part.x), y: area.origin.y * scale - Double(part.y))
                 let glazing = try self.glazing ?? Glazing(device: device, commands: commands)
                 self.glazing = glazing
                 // Its shape, kept while it holds still in itself; else made again from its drawing on black and on
