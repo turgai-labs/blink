@@ -147,11 +147,22 @@ final class CanvasGlass {
 
     // MARK: WebGL
 
-    /// A canvas's pixels into a texture as big as this one, top row first.
+    /// The glass's area of a canvas into the same place of a texture as big as this one, top row first: the rest is
+    /// never read, and for a small glass is most of the canvas.
     private func upload(_ source: JSObject, into name: String) throws(JSException) {
         let texture = try self.texture(name, format: GL.rgba8, size: (width, height))
         _ = gl.bindTexture!(GL.texture2D, texture)
-        _ = gl.texSubImage2D!(GL.texture2D, 0, 0, 0, GL.rgba, GL.unsignedByte, source)
+        let (x, y) = (Double(area.x), Double(area.y))
+        _ = gl.pixelStorei!(GL.unpackSkipPixels, x)
+        _ = gl.pixelStorei!(GL.unpackSkipRows, y)
+        _ = gl.texSubImage2D.function?(
+            this: gl,
+            arguments: [
+                .number(GL.texture2D), .number(0), .number(x), .number(y), .number(Double(area.width)),
+                .number(Double(area.height)), .number(GL.rgba), .number(GL.unsignedByte), source.jsValue,
+            ])
+        _ = gl.pixelStorei!(GL.unpackSkipPixels, 0)
+        _ = gl.pixelStorei!(GL.unpackSkipRows, 0)
     }
 
     /// Bytes, four a pixel, into a texture of a size, top row first.
