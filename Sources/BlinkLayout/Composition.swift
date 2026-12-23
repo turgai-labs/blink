@@ -848,9 +848,19 @@ public struct Picture {
     /// Layers' items at a moment of their own time, which is a moment of the scene's.
     static func items(_ layers: [Layer], at moment: Moment, scene: Moment, _ inputs: Inputs, in space: Space) -> [Item]
     {
-        layers.flatMap { layer -> [Item] in
+        var items: [Item] = []
+        items.reserveCapacity(layers.count)
+        add(layers, at: moment, scene: scene, inputs, in: space, to: &items)
+        return items
+    }
+
+    /// The same, after the items already there: one list for all the layers a list of them holds, however deep.
+    private static func add(
+        _ layers: [Layer], at moment: Moment, scene: Moment, _ inputs: Inputs, in space: Space, to items: inout [Item]
+    ) {
+        for layer in layers {
             // Everything it is and holds is at its own moment; while it isn't showing, there's nothing.
-            guard let moment = layer.moment(at: moment, inputs) else { return [] }
+            guard let moment = layer.moment(at: moment, inputs) else { continue }
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
             // Its last filter is on the picture of all it is with the filters before it.
             if let filter = layer.filters.last {
@@ -874,12 +884,12 @@ public struct Picture {
                     case .glass(let glass):
                         .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
                     }
-                return [
+                items.append(
                     .filtered(
                         Filtered(
                             identity: layer.identity.appending(.filter(held.filters.count)),
-                            items: items([held], at: moment, scene: scene, inputs, in: space), filter: resolved))
-                ]
+                            items: Self.items([held], at: moment, scene: scene, inputs, in: space), filter: resolved)))
+                continue
             }
             let size = value(layer.size)
             let inner = space.inside(
@@ -917,18 +927,19 @@ public struct Picture {
                 let (pieces, count) = (text.pieces, text.revealedPieces)
                 let shown = text.reveal.map { value($0.fraction) }
                 let start = text.path.map { value($0.start) } ?? 0
-                return pieces.compactMap { piece -> Item? in
-                    guard let placed = text.placed(piece, startingAt: start) else { return nil }
-                    return .text(
-                        Text(
-                            identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
-                            font: text.font, scale: scale.factor, color: color, center: inner.point(placed.center),
-                            size: piece.size.scaled(scale),
-                            baseline: piece.baseline.scaled(scale),
-                            rotation: .radians(rotation.radians + placed.rotation.radians),
-                            opacity: shown.map {
-                                opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0)
-                            } ?? opacity))
+                for piece in pieces {
+                    guard let placed = text.placed(piece, startingAt: start) else { continue }
+                    items.append(
+                        .text(
+                            Text(
+                                identity: piece.steps.reduce(layer.identity) { $0.appending($1) }, string: piece.string,
+                                font: text.font, scale: scale.factor, color: color, center: inner.point(placed.center),
+                                size: piece.size.scaled(scale),
+                                baseline: piece.baseline.scaled(scale),
+                                rotation: .radians(rotation.radians + placed.rotation.radians),
+                                opacity: shown.map {
+                                    opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0)
+                                } ?? opacity)))
                 }
             case .line(let line):
                 let drawing = line.drawing(at: moment, scene: scene, inputs)
@@ -942,11 +953,11 @@ public struct Picture {
                 let edge = line.coat.stroke.map {
                     Stroke(width: value($0.width).scaled(scale), cap: $0.cap, from: drawing.from, to: drawing.to)
                 }
-                return [path(drawing.path, stroke: edge, coat: 0)]
-                    + (drawing.heads.map { [path($0, stroke: nil, coat: 1)] } ?? [])
+                items.append(path(drawing.path, stroke: edge, coat: 0))
+                if let heads = drawing.heads { items.append(path(heads, stroke: nil, coat: 1)) }
             case .shape(let shape):
                 let geometry = shape.geometry(at: moment, inputs, in: size)
-                return shape.coats.enumerated().map { index, coat in
+                for (index, coat) in shape.coats.enumerated() {
                     let identity = Layer.Shape.identity(layer.identity, coat: index)
                     func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }
                     let stroke = coat.stroke.map { stroke in
@@ -963,29 +974,31 @@ public struct Picture {
                         stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
                     {
                         let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
-                        return .box(
-                            Box(
-                                identity: identity, center: inner.point(middle), size: size.scaled(scale),
-                                rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
-                                opacity: opacity))
+                        items.append(
+                            .box(
+                                Box(
+                                    identity: identity, center: inner.point(middle), size: size.scaled(scale),
+                                    rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
+                                    opacity: opacity)))
+                        continue
                     }
-                    return .path(
-                        PaintedPath(
-                            identity: identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
-                            paint: paint, stroke: stroke, opacity: opacity))
+                    items.append(
+                        .path(
+                            PaintedPath(
+                                identity: identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
+                                paint: paint, stroke: stroke, opacity: opacity)))
                 }
             case .group(let layers):
-                return items(layers, at: moment, scene: scene, inputs, in: inner)
+                add(layers, at: moment, scene: scene, inputs, in: inner, to: &items)
             case .masked(let layers, let mask):
                 // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
                 let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
-                return [
+                items.append(
                     .masked(
                         Masked(
                             identity: layer.identity,
-                            items: items(layers, at: moment, scene: scene, inputs, in: inner),
-                            mask: items(mask, at: moment, scene: scene, inputs, in: masking)))
-                ]
+                            items: Self.items(layers, at: moment, scene: scene, inputs, in: inner),
+                            mask: Self.items(mask, at: moment, scene: scene, inputs, in: masking))))
             }
         }
     }
