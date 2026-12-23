@@ -59,6 +59,7 @@ extension Composition {
 
     /// A node as a layer, given its slot and the room it's offered, in the space of another layer, or the scene's.
     /// Padding and a background make it a group: the background, then what it is, inside its padding.
+    @inline(never)
     static func layer(
         _ node: Node, _ identity: Identity, slot: Rect, room: Size, in parent: Identity?, timing holder: Timing,
         loudness holding: Loudness,
@@ -72,7 +73,67 @@ extension Composition {
         let timing = windows.reversed().reduce(holder) { $0.inside($1) }
         // How loud what sounds in it is: as loud as what holds it, and its own volumes over its own time.
         let loudness = holding.given(node.volumes, muted: node.isMuted, on: timing)
-        // What sounds here is one of the scene's sounds, on this time.
+        sound(node, identity, timing: timing, loudness: loudness, &tree)
+        // What it holds is offered the room inside its padding, as SwiftUI's padding offers.
+        let inner = room.inset(node.padding)
+        let start = natural(node, offered: inner, font: font, measure)
+        let isWrapped = node.padding != .zero || node.background != nil || node.mask != nil
+        // The layer whose space what the node holds is in.
+        let inside = isWrapped ? identity.appending(.content) : identity
+        // A camera fills the room it's offered.
+        let fillsRoom = if case .camera = node.content { true } else { false }
+        let own =
+            drawn(node, inside, size: start, offered: inner, timing: timing, font: font, measure, &tree)
+            ?? Own(
+                content: .group(
+                    held(
+                        by: node, identity, in: inside, size: start, offered: inner, timing: timing,
+                        loudness: loudness, font: font, measure, &tree)),
+                size: .constant(fillsRoom ? inner : start), text: nil)
+        let fitted = fitted(
+            own, node, identity, slot: slot, in: parent, isWrapped: isWrapped, timing: timing, &tree)
+        guard isWrapped else {
+            return layer(node, identity, fitted.content, size: fitted.size, fitted, windows: windows, says: fitted.says)
+        }
+        let layers = wrapped(
+            fitted, node, identity, inside, timing: timing, Typesetter(font: font, measure), &tree)
+        // A mask laid out in the frame, in its middle, as a layered stack lays out what it holds.
+        let content: Layer.Content =
+            if let mask = node.mask {
+                .masked(
+                    layers,
+                    mask: stacked(
+                        mask, in: fitted.frame.value(at: .start, .none), under: identity.appending(.mask), in: identity,
+                        timing: timing, loudness: loudness, font: font, measure, &tree))
+            } else { .group(layers) }
+        return layer(node, identity, content, size: fitted.frame, fitted, windows: windows, says: nil)
+    }
+
+    // Laying out a node lays out what it holds inside the same call, so each level a scene nests costs what the calls
+    // in between take of the stack, which WebAssembly has little of. What doesn't go deeper is in functions of its own,
+    // never inlined, whose share is given back before the next level.
+
+    /// What a node is, once laid out: its content, how big, and the lines of the text it's painted from, if it's one.
+    private struct Own {
+        let content: Layer.Content
+        let size: Animated<Size>
+        let text: Layer.Text?
+    }
+
+    /// What a node is in its frame, matched with another or not.
+    private struct Fitted {
+        let content: Layer.Content
+        /// Its own size, and with its padding.
+        let (size, frame): (Animated<Size>, Animated<Size>)
+        let scale: Animated<Scale>
+        let says: Layer.Text?
+    }
+
+    /// What sounds in a node is one of the scene's sounds, on its time.
+    @inline(never)
+    private static func sound(
+        _ node: Node, _ identity: Identity, timing: Timing, loudness: Loudness, _ tree: inout LayerTree
+    ) {
         switch node.content {
         case .audio(let audio) where !loudness.isMuted:
             tree.sounds.append(
@@ -91,154 +152,129 @@ extension Composition {
                     }
                 })
         }
-        // What it holds is offered the room inside its padding, as SwiftUI's padding offers.
-        let inner = room.inset(node.padding)
-        let start = natural(node, offered: inner, font: font, measure)
-        let wrapped = node.padding != .zero || node.background != nil || node.mask != nil
-        // The layer whose space what the node holds is in.
-        let inside = wrapped ? identity.appending(.content) : identity
+    }
+
+    /// A node that's drawn itself, or sounds; none for one that holds others.
+    @inline(never)
+    private static func drawn(
+        _ node: Node, _ inside: Identity, size start: Size, offered inner: Size, timing: Timing, font: Font,
+        _ measure: Measure, _ tree: inout LayerTree
+    ) -> Own? {
         let typesetter = Typesetter(font: font, measure)
-        // A text's lines, where its characters are, however it's painted.
-        let text: Layer.Text? =
-            if case .shape(let drawn) = node.content, case .text(let text) = drawn.size {
-                lines(text, offered: inner, font: text.font ?? font, measure).text
-            } else { nil }
-        let (own, settled): (Layer.Content, Animated<Size>) =
-            switch node.content {
-            case .line(let line): (.line(Layer.Line(line)), .constant(.zero))
-            case .shape(let drawn):
-                if let text {
-                    (
-                        self.text(text, drawn, size: start, inside, timing: timing, typesetter, measure, &tree),
-                        .constant(start)
-                    )
-                } else {
-                    (
-                        .shape(Layer.Shape(drawn, setBy: typesetter)),
-                        drawn.size.extent.mapLinearly { $0.size(filling: inner) }
-                    )
-                }
-            // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
-            case .audio: (.group([]), .constant(.zero))
-            case .camera(_, let nodes):
-                // Filling the room it's offered, its elements in the middle.
-                (
-                    .group(
-                        stacked(
-                            nodes, in: inner, under: identity, in: inside, timing: timing, loudness: loudness,
-                            font: font, measure,
-                            &tree)),
-                    .constant(inner)
-                )
-            case .group(let nodes), .part(_, let nodes):
-                (
-                    .group(
-                        stacked(
-                            nodes, in: start, under: identity, in: inside, timing: timing, loudness: loudness,
-                            font: font, measure,
-                            &tree)),
-                    .constant(start)
-                )
-            case .run(_, let nodes):
-                // A group, on the time its window gives it.
-                (
-                    .group(
-                        stacked(
-                            nodes, in: start, under: identity, in: inside, timing: timing, loudness: loudness,
-                            font: font, measure,
-                            &tree)),
-                    .constant(start)
-                )
-            case .frame(_, _, let alignment, let nodes):
-                (
-                    .group(
-                        stacked(
-                            nodes, in: start, alignment: alignment, under: identity, in: inside, timing: timing,
-                            loudness: loudness,
-                            font: font, measure, &tree)),
-                    .constant(start)
-                )
-            case .stack(let direction, let spacing, let nodes):
-                (
-                    .group(
-                        stack(
-                            nodes, direction, spacing: spacing, in: start, under: identity, in: inside,
-                            timing: timing, loudness: loudness, font: font, measure, &tree)),
-                    .constant(start)
-                )
+        switch node.content {
+        case .line(let line): return Own(content: .line(Layer.Line(line)), size: .constant(.zero), text: nil)
+        case .shape(let drawn):
+            guard case .text(let text) = drawn.size else {
+                return Own(
+                    content: .shape(Layer.Shape(drawn, setBy: typesetter)),
+                    size: drawn.size.extent.mapLinearly { $0.size(filling: inner) }, text: nil)
             }
-        if let text { tree.add(text, of: inside) }
-        let says: Layer.Text? = if case .text = own { nil } else { text }
-        // Matched with another, it's in the other's frame as it comes in or goes out, and in its own between: where
-        // it is, how big what fills its frame is, and how scaled what's as big as itself is.
+            // A text's lines, where its characters are, however it's painted.
+            let lines = lines(text, offered: inner, font: text.font ?? font, measure).text
+            let content = self.text(lines, drawn, size: start, inside, timing: timing, typesetter, measure, &tree)
+            tree.add(lines, of: inside)
+            return Own(content: content, size: .constant(start), text: lines)
+        // A sound is no layer's content: it's among the scene's sounds, and leaves nothing to draw here.
+        case .audio: return Own(content: .group([]), size: .constant(.zero), text: nil)
+        case .camera, .group, .part, .run, .frame, .stack: return nil
+        }
+    }
+
+    /// The layers of what a node holds, in its space, on its time.
+    @inline(never)
+    private static func held(
+        by node: Node, _ identity: Identity, in inside: Identity, size: Size, offered inner: Size, timing: Timing,
+        loudness: Loudness, font: Font, _ measure: Measure, _ tree: inout LayerTree
+    ) -> [Layer] {
+        let (nodes, room, alignment): ([Node], Size, Anchor)
+        switch node.content {
+        case .line, .shape, .audio: return []
+        // Filling the room it's offered, its elements in the middle.
+        case .camera(_, let held): (nodes, room, alignment) = (held, inner, .center)
+        case .group(let held), .part(_, let held), .run(_, let held): (nodes, room, alignment) = (held, size, .center)
+        case .frame(_, _, let placed, let held): (nodes, room, alignment) = (held, size, placed)
+        case .stack(let direction, let spacing, let held):
+            return stack(
+                held, direction, spacing: spacing, in: size, under: identity, in: inside, timing: timing,
+                loudness: loudness, font: font, measure, &tree)
+        }
+        return stacked(
+            nodes, in: room, alignment: alignment, under: identity, in: inside, timing: timing, loudness: loudness,
+            font: font, measure, &tree)
+    }
+
+    /// A node put in its slot. Matched with another, it's in the other's frame as it comes in or goes out, and in its
+    /// own between: where it is, how big what fills its frame is, and how scaled what's as big as itself is.
+    @inline(never)
+    private static func fitted(
+        _ own: Own, _ node: Node, _ identity: Identity, slot: Rect, in parent: Identity?, isWrapped: Bool,
+        timing: Timing, _ tree: inout LayerTree
+    ) -> Fitted {
         let move = tree.moves[identity]
-        let placement = move?.placement(node.placement, at: node.anchor) ?? node.placement
-        let fills = if case .shape = own { true } else { false }
+        let fills = if case .shape = own.content { true } else { false }
         let scale = fills ? node.scale : move?.scale(node.scale) ?? node.scale
-        let natural = fills ? move?.size(settled, inside: node.padding) ?? settled : settled
-        let content = move?.content(own) ?? own
-        tree.note(node, identity, own, timing: timing)
+        let natural = fills ? move?.size(own.size, inside: node.padding) ?? own.size : own.size
+        tree.note(node, identity, own.content, timing: timing)
         let anchoring: LayerTree.Anchoring =
             if case .camera(let point, _) = node.content { .on(point) } else { .frame(node.anchor) }
         let padding = node.padding
-        let frame = wrapped ? natural.mapLinearly { $0.padded(padding) } : natural
+        let frame = isWrapped ? natural.mapLinearly { $0.padded(padding) } : natural
         // A line takes no room: its own space is its parent's, from its origin, unless it's moved.
         let isLine = if case .line = node.content { true } else { false }
         tree.add(
-            identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor), placement: placement,
-            anchor: anchoring,
+            identity, in: parent, slot: isLine ? .zero : slot.point(at: node.anchor),
+            placement: move?.placement(node.placement, at: node.anchor) ?? node.placement, anchor: anchoring,
             size: frame, scale: scale, rotation: node.rotation, timing: timing, named: node.name)
-        guard wrapped else {
-            return Layer(
-                identity: identity, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
-                size: natural,
-                scale: scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters,
-                windows: windows, says: says)
-        }
+        // Drawn as text, it says it already.
+        let says: Layer.Text? = if case .text = own.content { nil } else { own.text }
+        return Fitted(
+            content: move?.content(own.content) ?? own.content, size: natural, frame: frame, scale: scale,
+            says: says)
+    }
 
-        let middle = natural.mapLinearly {
+    /// A node's own layer, holding what it is. Where it is, is worked out once every element is placed.
+    @inline(never)
+    private static func layer(
+        _ node: Node, _ identity: Identity, _ content: Layer.Content, size: Animated<Size>, _ fitted: Fitted,
+        windows: [Run.Window], says: Layer.Text?
+    ) -> Layer {
+        Layer(
+            identity: identity, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
+            size: size, scale: fitted.scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters,
+            windows: windows, says: says)
+    }
+
+    /// What a node with padding, a background or a mask is made of: its background, then what it is, inside its padding.
+    @inline(never)
+    private static func wrapped(
+        _ fitted: Fitted, _ node: Node, _ identity: Identity, _ inside: Identity, timing: Timing,
+        _ typesetter: Typesetter, _ tree: inout LayerTree
+    ) -> [Layer] {
+        let padding = node.padding
+        let middle = fitted.size.mapLinearly {
             Point(x: padding.leading.points + $0.width.points / 2, y: padding.top.points + $0.height.points / 2)
         }
         tree.add(
             inside, in: identity, slot: .zero, placement: middle.mapLinearly { Placement($0) }, anchor: .frame(.center),
-            size: natural,
-            scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
+            size: fitted.size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
         let held = Layer(
-            identity: inside, content: content, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
-            size: natural,
-            scale: 1,
-            rotation: .constant(.zero), opacity: 1, filters: [], windows: [], says: says)
-        let background = node.background.map { background in
-            let behind = identity.appending(.background)
-            let size = filling(background.size.behind.extent, frame)
-            tree.add(
-                behind, in: identity, slot: .zero,
-                placement: frame.mapLinearly { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
-                anchor: .frame(.center),
-                size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
-            return Layer(
+            identity: inside, content: fitted.content, position: .own(.constant(.zero)),
+            anchor: .own(.constant(.zero)), size: fitted.size, scale: 1, rotation: .constant(.zero), opacity: 1,
+            filters: [], windows: [], says: fitted.says)
+        guard let background = node.background else { return [held] }
+        let behind = identity.appending(.background)
+        let size = filling(background.size.behind.extent, fitted.frame)
+        tree.add(
+            behind, in: identity, slot: .zero,
+            placement: fitted.frame.mapLinearly { Placement(Point(x: $0.width.points / 2, y: $0.height.points / 2)) },
+            anchor: .frame(.center), size: size, scale: 1, rotation: .constant(.zero), timing: timing, named: nil)
+        return [
+            Layer(
                 identity: behind, content: .shape(Layer.Shape(background, setBy: typesetter)),
-                position: .own(.constant(.zero)),
-                anchor: .own(.constant(.zero)),
-                size: size, scale: 1, rotation: .constant(.zero), opacity: 1, filters: node.backgroundFilters,
-                windows: [])
-        }
-        let layers = (background.map { [$0] } ?? []) + [held]
-        // A mask laid out in the frame, in its middle, as a layered stack lays out what it holds.
-        let masked: Layer.Content =
-            switch node.mask {
-            case .some(let mask):
-                .masked(
-                    layers,
-                    mask: stacked(
-                        mask, in: frame.value(at: .start, .none), under: identity.appending(.mask), in: identity,
-                        timing: timing, loudness: loudness, font: font, measure, &tree))
-            case .none: .group(layers)
-            }
-        return Layer(
-            identity: identity, content: masked, position: .own(.constant(.zero)), anchor: .own(.constant(.zero)),
-            size: frame,
-            scale: scale, rotation: node.rotation, opacity: node.opacity, filters: node.filters, windows: windows)
+                position: .own(.constant(.zero)), anchor: .own(.constant(.zero)), size: size, scale: 1,
+                rotation: .constant(.zero), opacity: 1, filters: node.backgroundFilters, windows: []),
+            held,
+        ]
     }
 
     /// A node's own size as the scene starts, without padding, when it's offered some room.
@@ -298,18 +334,24 @@ extension Composition {
         if drawn.coats.count == 1, drawn.coats[0].stroke == nil, let color = drawn.coats[0].paint.color {
             return .text(text.colored(color))
         }
+        // Asked for once: letters along a path are placed again in every frame.
+        let outlines = Dictionary(
+            text.lines.flatMap { $0.glyphs.map { $0.shape } }.map { ($0, measure.outline($0)) },
+            uniquingKeysWith: { a, _ in a })
+        func outline(_ glyph: Measure.Glyph.Shape) -> Layer.Path? { outlines[glyph] ?? nil }
         func shape(_ coats: [Drawn.Coat], _ letters: @escaping (_ start: Double) -> Path) -> Layer.Content {
-            func outline(_ start: Double) -> Outline {
+            func lettering(_ start: Double) -> Outline {
                 let letters = letters(start)
                 return .path { letters.path(in: $0) }
             }
-            return .shape(Layer.Shape(outline: text.path?.start.map(outline) ?? .constant(outline(0)), coats: coats))
+            return .shape(
+                Layer.Shape(outline: text.path?.start.map(lettering) ?? .constant(lettering(0)), coats: coats))
         }
         guard let reveal = text.reveal else {
-            return shape(drawn.coats) { Path(text.letters(startingAt: $0, measure.outline), in: size) }
+            return shape(drawn.coats) { Path(text.letters(startingAt: $0, outline), in: size) }
         }
         let count = text.revealedPieces
-        let lengths = text.letters(startingAt: text.path?.start.value(at: .start, .none) ?? 0, measure.outline)
+        let lengths = text.letters(startingAt: text.path?.start.value(at: .start, .none) ?? 0, outline)
             .map { $0.length }
         let middle = Point(x: size.width.points / 2, y: size.height.points / 2)
         return .group(
@@ -325,7 +367,7 @@ extension Composition {
                 }
                 return Layer(
                     identity: piece,
-                    content: shape(coats) { Path([text.letters(startingAt: $0, measure.outline)[place]], in: size) },
+                    content: shape(coats) { Path([text.letters(startingAt: $0, outline)[place]], in: size) },
                     position: .own(.constant(.zero)), anchor: .own(.constant(.zero)), size: .constant(size), scale: 1,
                     rotation: .constant(.zero),
                     opacity: reveal.fraction.map { Layer.Text.opacity(ofPieceAt: place, of: count, showing: $0) },
@@ -441,7 +483,8 @@ extension Layer {
             case .masked(let layers, let mask):
                 .masked(layers.map { $0.positioned(in: &tree) }, mask: mask.map { $0.positioned(in: &tree) })
             case .line(let line): .line(line.resolved(line.placements.map { tree.resolve($0, for: identity) }))
-            case .text, .shape: self.content
+            case .shape(let shape): .shape(shape.matched(in: size))
+            case .text: self.content
             }
         return Layer(
             identity: identity, content: content, position: tree.position(of: identity),

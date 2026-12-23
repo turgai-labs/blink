@@ -149,22 +149,26 @@ public enum ColorSpace {
         let a = Swift.abs(c)
         return (a <= 0.003_130_8 ? a * 12.92 : 1.055 * Math.pow(a, 1 / 2.4) - 0.055) * (c < 0 ? -1 : 1)
     }
+    /// How much each of three components gives another.
+    public typealias Weights = InlineArray<3, Double>
     /// sRGB's linear components as Display P3's: a row of weights for each P3 channel.
-    public static let sRGBToP3: [[Double]] = [
+    public static let sRGBToP3: InlineArray<3, Weights> = [
         [0.822_462_1, 0.177_538_0, 0], [0.033_194_1, 0.966_805_8, 0], [0.017_082_7, 0.072_397_4, 0.910_519_9],
     ]
     /// Display P3's linear components as sRGB's: a row of weights for each sRGB channel.
-    public static let p3ToSRGB: [[Double]] = [
+    public static let p3ToSRGB: InlineArray<3, Weights> = [
         [1.224_940_1, -0.224_940_4, 0], [-0.042_056_9, 1.042_057_1, 0], [-0.019_637_6, -0.078_636_1, 1.098_273_5],
     ]
     /// How much each of Display P3's linear components gives its lightness.
-    public static let p3Lightness = [0.228_974_6, 0.691_738_5, 0.079_286_9]
+    public static let p3Lightness: Weights = [0.228_974_6, 0.691_738_5, 0.079_286_9]
 
     static func sRGBToP3(_ r: Double, _ g: Double, _ b: Double) -> Components { times(sRGBToP3, r, g, b) }
     static func p3ToSRGB(_ r: Double, _ g: Double, _ b: Double) -> Components { times(p3ToSRGB, r, g, b) }
-    private static func times(_ rows: [[Double]], _ r: Double, _ g: Double, _ b: Double) -> Components {
-        let sums = rows.map { $0[0] * r + $0[1] * g + $0[2] * b }
-        return Components(red: sums[0], green: sums[1], blue: sums[2])
+    private static func times(
+        _ rows: InlineArray<3, Weights>, _ r: Double, _ g: Double, _ b: Double
+    ) -> Components {
+        func sum(_ row: Int) -> Double { rows[row][0] * r + rows[row][1] * g + rows[row][2] * b }
+        return Components(red: sum(0), green: sum(1), blue: sum(2))
     }
 }
 

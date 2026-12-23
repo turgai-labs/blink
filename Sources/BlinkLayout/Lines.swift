@@ -209,41 +209,41 @@ extension Layer {
         /// The path as short straight pieces, finely enough to measure and follow its curves. A move leaves a gap.
         var pieces: [(Point, Point)] {
             var (current, subpathStart) = (start, start)
-            func sampled(_ point: (Double) -> Point) -> [(Point, Point)] {
-                let points = (0...16).map { point(Double($0) / 16) }
-                return zip(points, points.dropFirst()).map { ($0, $1) }
+            var pieces: [(Point, Point)] = []
+            // As many as when every segment is a curve.
+            pieces.reserveCapacity(segments.count * 16)
+            func add(to end: Point) {
+                pieces.append((current, end))
+                current = end
             }
-            return segments.flatMap { segment -> [(Point, Point)] in
+            for segment in segments {
                 let from = current
                 switch segment {
-                case .move(let to):
-                    (current, subpathStart) = (to, to)
-                    return []
-                case .line(let end):
-                    current = end
-                    return [(from, end)]
-                case .close:
-                    current = subpathStart
-                    return [(from, subpathStart)]
+                case .move(let to): (current, subpathStart) = (to, to)
+                case .line(let end): add(to: end)
+                case .close: add(to: subpathStart)
                 case .quadratic(let control, let end):
-                    current = end
-                    return sampled { t in
-                        Point(
-                            x: (1 - t) * (1 - t) * from.x + 2 * (1 - t) * t * control.x + t * t * end.x,
-                            y: (1 - t) * (1 - t) * from.y + 2 * (1 - t) * t * control.y + t * t * end.y)
+                    for step in 1...16 {
+                        let t = Double(step) / 16
+                        add(
+                            to: Point(
+                                x: (1 - t) * (1 - t) * from.x + 2 * (1 - t) * t * control.x + t * t * end.x,
+                                y: (1 - t) * (1 - t) * from.y + 2 * (1 - t) * t * control.y + t * t * end.y))
                     }
                 case .cubic(let control1, let control2, let end):
-                    current = end
-                    return sampled { t in
+                    for step in 1...16 {
+                        let t = Double(step) / 16
                         let u = 1 - t
-                        return Point(
-                            x: u * u * u * from.x + 3 * u * u * t * control1.x + 3 * u * t * t * control2.x + t * t * t
-                                * end.x,
-                            y: u * u * u * from.y + 3 * u * u * t * control1.y + 3 * u * t * t * control2.y + t * t * t
-                                * end.y)
+                        add(
+                            to: Point(
+                                x: u * u * u * from.x + 3 * u * u * t * control1.x + 3 * u * t * t * control2.x + t * t
+                                    * t * end.x,
+                                y: u * u * u * from.y + 3 * u * u * t * control1.y + 3 * u * t * t * control2.y + t * t
+                                    * t * end.y))
                     }
                 }
             }
+            return pieces
         }
 
         /// The part of it from one fraction of its length to another, its curves cut where they are, still curves: measured

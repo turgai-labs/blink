@@ -1,5 +1,6 @@
 import Blink
 import BlinkLayout
+import Foundation
 import Testing
 
 /// Outlines blend as any other value: one at 0, the other at 1, itself with itself, and nothing jumps between.
@@ -124,6 +125,46 @@ struct OutlineTests {
         #expect(Self.gap(crossing.value(at: .seconds(1), .none), Self.heart) == 0)
     }
 
+    /// Matched before it's drawn, a move is what matching it in every frame makes of it.
+    @Test func matchedOnceAMoveIsAsItWasInAFrameOfOneSize() {
+        for from in Self.outlines {
+            for to in Self.outlines {
+                let track = Track(from).slowInOut(to: to, over: .seconds(1))
+                let matched = track.matched(in: .constant(Self.frame))
+                for moment in [0, 0.001, 0.3, 0.5, 0.9, 1].map(Moment.seconds) {
+                    let (one, other) = (Self.pieces(track.value(at: moment)), Self.pieces(matched.value(at: moment)))
+                    #expect(one.map { $0.count } == other.map { $0.count })
+                    #expect(Self.farthest(one, other) < 1e-6)
+                }
+            }
+        }
+    }
+
+    /// Matched halfway, at another size than it starts or ends at, each shape is still whole there, and nothing jumps.
+    @Test func matchedOnceAMoveIsBothItsShapesInAFrameThatChanges() {
+        let size = Track(Size(width: 60, height: 60)).linear(to: Size(width: 400, height: 150), over: .seconds(1))
+        for from in Self.outlines {
+            for to in Self.outlines {
+                let matched = Track(from).linear(to: to, over: .seconds(1)).matched(in: .track(size))
+                func drawn(_ seconds: Double) -> [[Point]] {
+                    Self.pieces(matched.value(at: .seconds(seconds)), in: size.value(at: .seconds(seconds)))
+                }
+                let (start, end) = (Self.pieces(from, in: size.start), Self.pieces(to, in: size.end))
+                #expect(Self.furthest(start.flatMap { $0 }, drawn(1e-6).flatMap { $0 }) < 7)
+                #expect(Self.furthest(end.flatMap { $0 }, drawn(1 - 1e-6).flatMap { $0 }) < 7)
+                for step in 1..<98 {
+                    let (one, next) = (drawn(Double(step) / 100), drawn(Double(step + 1) / 100))
+                    #expect(one.map { $0.count } == next.map { $0.count })
+                    #expect(Self.farthest(one, next) < 12)
+                }
+            }
+        }
+    }
+
+    /// How far apart two outlines' points are at most, point by point.
+    static func farthest(_ a: [[Point]], _ b: [[Point]]) -> Double {
+        zip(a.joined(), b.joined()).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0
+    }
     /// Sharp and rounded rectangles are alike too, and blended point by point are the rectangle between them.
     @Test func rectanglesAreAlike() {
         let frame = Size(width: 100, height: 60)

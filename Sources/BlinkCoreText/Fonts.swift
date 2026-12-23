@@ -178,35 +178,45 @@
     /// Core Text's own reading of each typeface's file, made once for the whole process: SwiftUI asks for its font every
     /// frame, and every renderer and layout draws with the same ones. Blink's one piece of shared state, behind a mutex.
     enum Typefaces {
-        /// What identifies a typeface, as the cache keeps it: only values that are safe to share.
+        /// What identifies a typeface, as the cache keeps it: only values that are safe to share. Found by its name, as
+        /// hashing a whole file each time costs more than laying out the text; its file is compared when names match.
         private struct Key: Hashable {
+            enum File: Hashable {
+                case bytes([UInt8])
+                case url(URL)
+            }
             let name: String
-            let bytes: [UInt8]
+            let file: File
+
+            func hash(into hasher: inout Hasher) { hasher.combine(name) }
         }
 
         private static let loaded = Mutex<[Key: CGFont]>([:])
 
-        /// The typeface as Core Text reads it, from its file or the file at its URL; none when that can't be read
+        /// The typeface as Core Text reads it, from its file or the file at its URL, read once; none when that can't be read
         /// or begins like a font but isn't one Core Text can read, which is logged.
         static func graphicsFont(_ typeface: Typeface) -> CGFont? {
-            let bytes: [UInt8]
-            switch typeface.source {
-            case .file(_, let file): bytes = file
-            case .url(let url):
-                do {
-                    bytes = try Files.bytes(at: url)
-                } catch {
-                    Logger(subsystem: "Blink", category: "typefaces").error(
-                        "\(typeface.name) couldn't be read from \(url.absoluteString): \(error)")
-                    return nil
+            let file: Key.File =
+                switch typeface.source {
+                case .file(_, let bytes): .bytes(bytes)
+                case .url(let url): .url(url)
                 }
-            }
-            let key = Key(name: typeface.name, bytes: bytes)
+            let key = Key(name: typeface.name, file: file)
             return loaded.withLock { fonts in
                 if let font = fonts[key] { return font }
-                guard let font = CGDataProvider(data: Data(key.bytes) as CFData).flatMap(CGFont.init) else {
-                    return nil
+                let bytes: [UInt8]
+                switch key.file {
+                case .bytes(let file): bytes = file
+                case .url(let url):
+                    do {
+                        bytes = try Files.bytes(at: url)
+                    } catch {
+                        Logger(subsystem: "Blink", category: "typefaces").error(
+                            "\(key.name) couldn't be read from \(url.absoluteString): \(error)")
+                        return nil
+                    }
                 }
+                guard let font = CGDataProvider(data: Data(bytes) as CFData).flatMap(CGFont.init) else { return nil }
                 fonts[key] = font
                 return font
             }

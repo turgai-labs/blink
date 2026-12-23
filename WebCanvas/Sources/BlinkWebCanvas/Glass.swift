@@ -11,7 +11,7 @@ final class CanvasGlass {
     private let canvas: CanvasElement
     private let gl: JSObject
     private let (width, height): (Int, Int)
-    private var programs: [String: JSObject] = [:]
+    private var programs: [String: Program] = [:]
     private var textures: [String: (texture: JSObject, size: (Int, Int))] = [:]
     private let framebuffer: JSObject
     /// The area of the frame the glass being drawn works on: its left, top, width and height in pixels.
@@ -86,7 +86,7 @@ final class CanvasGlass {
                 "tintTable": "tint",
             ]
         ) { program in
-            func uniform(_ name: String) -> JSValue { self.gl.getUniformLocation!(program, name) }
+            func uniform(_ name: String) -> JSValue { program.uniform(name, self.gl) }
             _ = self.gl.uniform2f!(uniform("offset"), phase.x - made.phase.x, phase.y - made.phase.y)
             _ = self.gl.uniform2f!(uniform("local"), Double(self.area.x), Double(self.area.y))
             _ = self.gl.uniform2f!(uniform("localSize"), Double(self.area.width), Double(self.area.height))
@@ -199,7 +199,7 @@ final class CanvasGlass {
             ((1.0, 0.0), source, target + " across"), ((0.0, 1.0), target + " across", target),
         ] {
             try pass("blur", into: to, local: local, ["source": from]) { program in
-                func uniform(_ name: String) -> JSValue { self.gl.getUniformLocation!(program, name) }
+                func uniform(_ name: String) -> JSValue { program.uniform(name, self.gl) }
                 _ = self.gl.uniform2f!(uniform("direction"), direction.0, direction.1)
                 _ = self.gl.uniform1f!(uniform("sigma"), sigma)
                 _ = self.gl.uniform1i!(uniform("alphaOnly"), alpha ? 1 : 0)
@@ -211,7 +211,7 @@ final class CanvasGlass {
     /// `local`, into a target as big as the area alone.
     private func pass(
         _ name: String, into target: String?, local: Bool = false, _ inputs: [String: String],
-        uniforms: (JSObject) -> Void = { _ in }
+        uniforms: (Program) -> Void = { _ in }
     ) throws(JSException) {
         let program = try self.program(name)
         if let target {
@@ -226,21 +226,36 @@ final class CanvasGlass {
         let corner =
             local ? (x: 0, y: 0) : (x: area.x, y: target == nil ? height - area.y - area.height : area.y)
         _ = gl.viewport!(Double(corner.x), Double(corner.y), Double(area.width), Double(area.height))
-        _ = gl.useProgram!(program)
+        _ = gl.useProgram!(program.object)
         let reach = local ? (x: 0, y: 0) : (x: area.x, y: area.y)
         _ = gl.uniform4i!(
-            gl.getUniformLocation!(program, "area"), Double(reach.x), Double(reach.y),
+            program.uniform("area", gl), Double(reach.x), Double(reach.y),
             Double(reach.x + area.width - 1), Double(reach.y + area.height - 1))
         for (unit, (uniform, texture)) in inputs.sorted(by: { $0.key < $1.key }).enumerated() {
             _ = gl.activeTexture!(GL.texture0 + Double(unit))
             _ = gl.bindTexture!(GL.texture2D, textures[texture].map { JSValue.object($0.texture) } ?? .null)
-            _ = gl.uniform1i!(gl.getUniformLocation!(program, uniform), Double(unit))
+            _ = gl.uniform1i!(program.uniform(uniform, gl), Double(unit))
         }
         uniforms(program)
         _ = gl.drawArrays!(GL.triangles, 0, 3)
     }
 
-    private func program(_ name: String) throws(JSException) -> JSObject {
+    /// A linked program, and where its uniforms are: asked for once each, as they never move.
+    private final class Program {
+        let object: JSObject
+        private var uniforms: [String: JSValue] = [:]
+
+        init(_ object: JSObject) { self.object = object }
+
+        func uniform(_ name: String, _ gl: JSObject) -> JSValue {
+            if let known = uniforms[name] { return known }
+            let found = gl.getUniformLocation!(object, name)
+            uniforms[name] = found
+            return found
+        }
+    }
+
+    private func program(_ name: String) throws(JSException) -> Program {
         if let made = programs[name] { return made }
         func shader(_ kind: Double, _ source: String) throws(JSException) -> JSObject {
             guard let shader = gl.createShader!(kind).object else { throw JSException(message: "no shader") }
@@ -260,8 +275,9 @@ final class CanvasGlass {
         guard gl.getProgramParameter!(program, GL.linkStatus).boolean == true else {
             throw JSException(message: gl.getProgramInfoLog!(program).string ?? "a program didn't link")
         }
-        programs[name] = program
-        return program
+        let made = Program(program)
+        programs[name] = made
+        return made
     }
 
     // MARK: Shaders
@@ -287,8 +303,8 @@ final class CanvasGlass {
         """
 
     /// A row of weights as GLSL writes three numbers.
-    private static func row(_ weights: [Double]) -> String {
-        "vec3(" + weights.map { literal($0) }.joined(separator: ", ") + ")"
+    private static func row(_ weights: ColorSpace.Weights) -> String {
+        "vec3(" + literal(weights[0]) + ", " + literal(weights[1]) + ", " + literal(weights[2]) + ")"
     }
 
     /// A number as GLSL writes one: always with a point.

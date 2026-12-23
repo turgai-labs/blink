@@ -149,17 +149,123 @@ extension Path {
     /// corner; and a closed one is turned to start where it's nearest the other. A piece with no pair grows from its
     /// middle, or shrinks to it.
     static func alike(_ from: Path, _ to: Path, in frame: Size) -> (Path, Path) {
-        if Segment.paired(from.segments, to.segments, { a, _ in a }) != nil { return (from, to) }
-        let pairs = Contour.paired(Contour.contours(of: from), Contour.contours(of: to))
-            .map { Contour.alike($0.0, $0.1) }
+        guard let pairs = matched(from, to) else { return (from, to) }
         func path(_ pieces: [Contour], from start: Point) -> Path {
-            guard let first = pieces.first else { return Path(start: start, segments: [], in: frame) }
-            return Path(
-                start: first.start,
-                segments: first.segments + pieces.dropFirst().flatMap { [.move(to: $0.start)] + $0.segments },
-                in: frame)
+            Path(pieces.map { ($0.curves, $0.isClosed) }, in: frame)
+                ?? Path(start: start, segments: [], in: frame)
         }
         return (path(pairs.map { $0.0 }, from: from.start), path(pairs.map { $0.1 }, from: to.start))
+    }
+
+    /// The pieces of two paths cut alike, in pairs; none when the paths are made of the same segments already.
+    fileprivate static func matched(_ from: Path, _ to: Path) -> [(Contour, Contour)]? {
+        if Segment.paired(from.segments, to.segments, { a, _ in a }) != nil { return nil }
+        return Contour.paired(Contour.contours(of: from), Contour.contours(of: to))
+            .map { Contour.alike($0.0, $0.1) }
+    }
+
+    /// A path of pieces, one after another; none of none.
+    fileprivate init?(_ pieces: [(curves: [Contour.Curve], isClosed: Bool)], in frame: Size) {
+        guard let start = pieces.first?.curves.first?.from else { return nil }
+        self.init(
+            start: start,
+            segments: pieces.enumerated().flatMap { index, piece in
+                (index == 0 ? [] : [.move(to: piece.curves.first?.from ?? .zero)])
+                    + piece.curves.map {
+                        $0.isLine ? .line(to: $0.to) : .cubic(control1: $0.control1, control2: $0.control2, to: $0.to)
+                    } + (piece.isClosed ? [.close] : [])
+            }, in: frame)
+    }
+}
+
+// MARK: Matching once
+
+extension Track where Value == Outline {
+    /// The same course with each move's two shapes matched here, once, instead of in every frame: which point of one goes
+    /// to which of the other, as they are halfway through the move. In a frame that keeps its size each is one path; in
+    /// one that changes, each is cut the same way at every size. Resting, a shape is what it was.
+    package func matched(in frame: Animated<Size>) -> Track {
+        var (from, begins, moves): (Outline, Moment, [Move]) = (start, .start, [])
+        for move in self.moves {
+            defer { (from, begins) = (move.to, begins + move.length) }
+            guard case .straight = move.route, move.curve != .hold,
+                let (a, b) = Outline.matched(
+                    from, move.to, in: frame.value(at: begins.advanced(by: move.length.duration.scaled(by: 0.5)), .none)
+                )
+            else {
+                moves.append(move)
+                continue
+            }
+            func kept(_ outline: Outline) -> Outline {
+                guard case .constant(let size) = frame else { return outline }
+                let path = outline.path(in: size)
+                return .path { _ in path }
+            }
+            moves += [
+                Move(to: kept(a), length: .zero, curve: .hold, route: .straight),
+                Move(to: kept(b), length: move.length, curve: move.curve, route: .straight),
+                Move(to: move.to, length: .zero, curve: .hold, route: .straight),
+            ]
+        }
+        return Track(start: start, moves: moves)
+    }
+}
+
+extension Outline {
+    /// Two outlines cut into the same segments, in any frame, as they match in one; none when they blend as they are.
+    fileprivate static func matched(_ from: Outline, _ to: Outline, in frame: Size) -> (Outline, Outline)? {
+        let (a, b) = (from.geometry(frame), to.geometry(frame))
+        if case .rect = a, case .rect = b { return nil }
+        let (one, other) = (a.path(in: frame), b.path(in: frame))
+        guard let pairs = Path.matched(one, other), !pairs.isEmpty else { return nil }
+        return (
+            from.cut(Cutting(pairs.map { $0.0 }, of: one), matching: to),
+            to.cut(Cutting(pairs.map { $0.1 }, of: other), matching: from)
+        )
+    }
+    private func cut(_ cutting: Cutting, matching other: Outline) -> Outline {
+        .path { frame in cutting.cut(path(in: frame), in: frame) { other.path(in: frame) } }
+    }
+}
+
+/// How a path is cut to match another: which part of which of its curves each of its new ones is. Kept by curve, not by
+/// length, so it cuts the same shape at another size alike, its corners still corners.
+private struct Cutting {
+    private let pieces: [(curves: [(part: Contour.Part, isLine: Bool)], isClosed: Bool)]
+    /// How many curves each piece of the path had.
+    private let counts: [Int]
+
+    init(_ pieces: [Contour], of path: Path) {
+        self.pieces = pieces.map { ($0.curves.map { ($0.part, $0.isLine) }, $0.isClosed) }
+        counts = Contour.curves(of: path).map { $0.curves.count }
+    }
+
+    /// The path cut; the path itself when it isn't made of the same curves as the one that was matched. A piece of the
+    /// `other` with no pair has here only its middle.
+    func cut(_ path: Path, in frame: Size, matching other: () -> Path) -> Path {
+        let own = Contour.curves(of: path)
+        guard own.map({ $0.curves.count }) == counts else { return path }
+        let others = pieces.contains { $0.curves.contains { $0.part.isMiddle } } ? Contour.curves(of: other()) : []
+        var cut: [(curves: [Contour.Curve], isClosed: Bool)] = []
+        for piece in pieces {
+            guard let first = piece.curves.first else { continue }
+            if first.part.isMiddle {
+                guard others.indices.contains(first.part.piece) else { return path }
+                let whole = others[first.part.piece]
+                let middle = Contour(whole.curves, isClosed: whole.isClosed).middle
+                cut.append(
+                    (
+                        piece.curves.map { Contour.Curve(middle, middle, middle, middle, isLine: $1, part: $0) },
+                        piece.isClosed
+                    ))
+            } else {
+                cut.append(
+                    (
+                        piece.curves.map { own[$0.piece].curves[$0.curve].cut(to: $0, isLine: $1) }, piece.isClosed
+                    ))
+            }
+        }
+        return Path(cut, in: frame) ?? path
     }
 }
 
@@ -186,22 +292,49 @@ extension Path.Segment {
 
 /// One piece of a path: cubics end to end.
 private struct Contour {
+    /// A part of one of a path's curves, from one fraction of it to another: backwards when it's drawn the other way.
+    struct Part {
+        let piece: Int
+        let curve: Int
+        let from: Double
+        let to: Double
+        /// Whether it's all at the middle of its piece, a piece of the other path that has no pair in this one.
+        var isMiddle = false
+
+        var reversed: Part { Part(piece: piece, curve: curve, from: to, to: from, isMiddle: isMiddle) }
+        var middle: Part { Part(piece: piece, curve: curve, from: from, to: to, isMiddle: true) }
+        func split(at t: Double) -> (Part, Part) {
+            let at = from + (to - from) * t
+            return (
+                Part(piece: piece, curve: curve, from: from, to: at, isMiddle: isMiddle),
+                Part(piece: piece, curve: curve, from: at, to: to, isMiddle: isMiddle)
+            )
+        }
+    }
+
     struct Curve {
         let from: Point
         let control1: Point
         let control2: Point
         let to: Point
         let isLine: Bool
+        /// Where in its path it's cut from.
+        let part: Part
 
-        init(_ from: Point, _ control1: Point, _ control2: Point, _ to: Point, isLine: Bool = false) {
-            (self.from, self.control1, self.control2, self.to, self.isLine) = (from, control1, control2, to, isLine)
+        init(
+            _ from: Point, _ control1: Point, _ control2: Point, _ to: Point, isLine: Bool = false, part: Part
+        ) {
+            (self.from, self.control1, self.control2, self.to, self.isLine, self.part) = (
+                from, control1, control2, to, isLine, part
+            )
         }
-        init(line from: Point, _ to: Point) {
+        init(line from: Point, _ to: Point, part: Part) {
             self.init(
-                from, Point.interpolate(from, to, 1.0 / 3), Point.interpolate(from, to, 2.0 / 3), to, isLine: true)
+                from, Point.interpolate(from, to, 1.0 / 3), Point.interpolate(from, to, 2.0 / 3), to, isLine: true,
+                part: part)
         }
 
-        var reversed: Curve { Curve(to, control2, control1, from, isLine: isLine) }
+        var reversed: Curve { Curve(to, control2, control1, from, isLine: isLine, part: part.reversed) }
 
         /// The curve's halves either side of a fraction, by De Casteljau's construction.
         func split(at t: Double) -> (Curve, Curve) {
@@ -211,54 +344,70 @@ private struct Contour {
             )
             let (d, e) = (Point.interpolate(a, b, t), Point.interpolate(b, c, t))
             let middle = Point.interpolate(d, e, t)
-            return (Curve(from, a, d, middle, isLine: isLine), Curve(middle, e, c, to, isLine: isLine))
+            let (before, after) = part.split(at: t)
+            return (
+                Curve(from, a, d, middle, isLine: isLine, part: before),
+                Curve(middle, e, c, to, isLine: isLine, part: after)
+            )
         }
         func part(from start: Double, to end: Double) -> Curve {
             let rest = start > 0 ? split(at: start).1 : self
             return end < 1 ? rest.split(at: (end - start) / (1 - start)).0 : rest
         }
 
+        /// A whole curve's part, drawn the way the part goes.
+        func cut(to part: Part, isLine: Bool) -> Curve {
+            let cut = self.part(from: min(part.from, part.to), to: max(part.from, part.to))
+            let curve = part.from > part.to ? cut.reversed : cut
+            return Curve(curve.from, curve.control1, curve.control2, curve.to, isLine: isLine, part: part)
+        }
+
         /// How far along it is at each of evenly spaced fractions of it.
-        var lengths: [Double] {
-            var (all, last) = ([0.0], from)
+        typealias Lengths = InlineArray<25, Double>
+        static var steps: Int { Lengths.count - 1 }
+        var lengths: Lengths {
+            var (all, last) = (Lengths(repeating: 0), from)
             for step in 1...Self.steps {
                 let point = split(at: Double(step) / Double(Self.steps)).0.to
-                all.append(all[step - 1] + last.distance(to: point))
+                all[step] = all[step - 1] + last.distance(to: point)
                 last = point
             }
             return all
         }
-        static var steps: Int { 24 }
     }
 
     let curves: [Curve]
     let isClosed: Bool
     /// How far along the piece each curve starts, and the whole length after them, as shares of the whole.
     let shares: [Double]
-    private let lengths: [[Double]]
+    /// Each curve's lengths. Read in place, `lengths[curve][step]`: a curve's own, taken out, is a copy of them all.
+    private let lengths: [Curve.Lengths]
 
     init(_ curves: [Curve], isClosed: Bool) {
         (self.curves, self.isClosed) = (curves, isClosed)
         lengths = curves.map { $0.lengths }
-        let ends = lengths.reduce(into: [0.0]) { $0.append($0[$0.count - 1] + $1[$1.count - 1]) }
-        let whole = ends[ends.count - 1]
+        var (ends, whole) = ([0.0], 0.0)
+        ends.reserveCapacity(curves.count + 1)
+        for curve in lengths.indices {
+            whole += lengths[curve][Curve.steps]
+            ends.append(whole)
+        }
         shares = ends.map { whole > 0 ? $0 / whole : 0 }
-    }
-
-    var start: Point { curves.first?.from ?? .zero }
-
-    var segments: [Path.Segment] {
-        curves.map { $0.isLine ? .line(to: $0.to) : .cubic(control1: $0.control1, control2: $0.control2, to: $0.to) }
-            + (isClosed ? [.close] : [])
     }
 
     /// The pieces of a path that have any length.
     static func contours(of path: Path) -> [Contour] {
-        var (all, curves, start, at): ([Contour], [Curve], Point, Point) = ([], [], path.start, path.start)
+        curves(of: path).map { Contour($0.curves, isClosed: $0.isClosed) }.filter { $0.shares.last == 1 }
+    }
+    /// Every piece of a path, as its curves.
+    static func curves(of path: Path) -> [(curves: [Curve], isClosed: Bool)] {
+        var (all, curves, start, at): ([(curves: [Curve], isClosed: Bool)], [Curve], Point, Point) = (
+            [], [], path.start, path.start
+        )
+        var part: Part { Part(piece: all.count, curve: curves.count, from: 0, to: 1) }
         func finish(closed: Bool) {
-            if closed, at.distance(to: start) > 1e-9 { curves.append(Curve(line: at, start)) }
-            let contour = Contour(curves, isClosed: closed)
-            if contour.shares.last == 1 { all.append(contour) }
+            if closed, at.distance(to: start) > 1e-9 { curves.append(Curve(line: at, start, part: part)) }
+            all.append((curves, closed))
             curves = []
         }
         for segment in path.segments {
@@ -267,15 +416,16 @@ private struct Contour {
                 finish(closed: false)
                 (start, at) = (to, to)
             case .line(let to):
-                curves.append(Curve(line: at, to))
+                curves.append(Curve(line: at, to, part: part))
                 at = to
             case .quadratic(let control, let to):
                 curves.append(
                     Curve(
-                        at, Point.interpolate(at, control, 2.0 / 3), Point.interpolate(to, control, 2.0 / 3), to))
+                        at, Point.interpolate(at, control, 2.0 / 3), Point.interpolate(to, control, 2.0 / 3), to,
+                        part: part))
                 at = to
             case .cubic(let control1, let control2, let to):
-                curves.append(Curve(at, control1, control2, to))
+                curves.append(Curve(at, control1, control2, to, part: part))
                 at = to
             case .close:
                 finish(closed: true)
@@ -291,11 +441,10 @@ private struct Contour {
         let curve = max(0, (shares.dropLast().lastIndex { $0 <= share }) ?? 0)
         let (start, end) = (shares[curve], shares[curve + 1])
         guard end > start else { return (curve, 0) }
-        let lengths = lengths[curve]
-        let along = min(1, max(0, (share - start) / (end - start))) * lengths[lengths.count - 1]
-        let step = min(lengths.count - 2, lengths.lastIndex { $0 <= along } ?? 0)
-        let between = lengths[step + 1] - lengths[step]
-        let fraction = (Double(step) + (between > 0 ? (along - lengths[step]) / between : 0)) / Double(Curve.steps)
+        let along = min(1, max(0, (share - start) / (end - start))) * lengths[curve][Curve.steps]
+        let step = min(Curve.steps - 1, (0...Curve.steps).last { lengths[curve][$0] <= along } ?? 0)
+        let (before, after) = (lengths[curve][step], lengths[curve][step + 1])
+        let fraction = (Double(step) + (after > before ? (along - before) / (after - before) : 0)) / Double(Curve.steps)
         return (curve, min(1, fraction))
     }
     func point(at share: Double) -> Point {
@@ -316,6 +465,8 @@ private struct Contour {
         return (Point(x: sum.x / Double(samples.count), y: sum.y / Double(samples.count)), area)
     }
 
+    var middle: Point { measured.middle }
+
     private var reversed: Contour { Contour(curves.reversed().map { $0.reversed }, isClosed: isClosed) }
     /// Drawn from another point of it, a share of the way along: only a closed one can be.
     private func starting(at share: Double) -> Contour {
@@ -332,7 +483,8 @@ private struct Contour {
     private var vanished: Contour {
         let middle = measured.middle
         return Contour(
-            curves.map { Curve(middle, middle, middle, middle, isLine: $0.isLine) }, isClosed: isClosed, like: self)
+            curves.map { Curve(middle, middle, middle, middle, isLine: $0.isLine, part: $0.part.middle) },
+            isClosed: isClosed, like: self)
     }
     private init(_ curves: [Curve], isClosed: Bool, like other: Contour) {
         (self.curves, self.isClosed, shares, lengths) = (curves, isClosed, other.shares, other.lengths)
@@ -381,7 +533,7 @@ private struct Contour {
         let isClosed = a.isClosed && b.isClosed
         func piece(_ curves: [Curve]) -> Contour {
             Contour(
-                zip(curves, lines).map { Curve($0.from, $0.control1, $0.control2, $0.to, isLine: $1) },
+                zip(curves, lines).map { Curve($0.from, $0.control1, $0.control2, $0.to, isLine: $1, part: $0.part) },
                 isClosed: isClosed)
         }
         return (piece(one), piece(other))

@@ -47,9 +47,11 @@
                 .float(2 * GlassMap.reach * scale),
                 .float4(lift.base, lift.slope, optics.saturation, 0),
                 .floatArray(
-                    (ColorSpace.sRGBToP3 + ColorSpace.p3ToSRGB + [ColorSpace.p3Lightness]).flatMap {
-                        $0.map(Float.init)
-                    }),
+                    [
+                        ColorSpace.sRGBToP3[0], ColorSpace.sRGBToP3[1], ColorSpace.sRGBToP3[2],
+                        ColorSpace.p3ToSRGB[0], ColorSpace.p3ToSRGB[1], ColorSpace.p3ToSRGB[2],
+                        ColorSpace.p3Lightness,
+                    ].flatMap { [Float($0[0]), Float($0[1]), Float($0[2])] }),
                 .floatArray(table), .float2(tinting?.amount ?? 0, tinting?.reads == .channels ? 0 : 1))
             // Clipped to the glass's own drawing: what's behind, softened, then bent, coloured and lit.
             var glass = context

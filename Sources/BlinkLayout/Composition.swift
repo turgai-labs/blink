@@ -202,7 +202,7 @@ public struct Layer {
         windows.reversed().reduce(holder) { moment, window in moment.flatMap { window.moment(at: $0, inputs) } }
     }
 
-    public enum Content {
+    public indirect enum Content {
         case text(Text)
         case line(Line)
         case shape(Shape)
@@ -239,6 +239,8 @@ public struct Layer {
     public struct Shape {
         public let outline: Animated<Outline>
         public let coats: [Drawn.Coat]
+        /// The same outline, its moves' ends matched already, as each frame draws it.
+        private var drawn: Animated<Outline>
 
         public typealias Outline = Blink.Outline
 
@@ -246,7 +248,21 @@ public struct Layer {
         init(_ drawn: Drawn, setBy typesetter: Typesetter) {
             self.init(outline: drawn.outline.mapLinearly { $0.set(by: typesetter) }, coats: drawn.coats)
         }
-        init(outline: Animated<Outline>, coats: [Drawn.Coat]) { (self.outline, self.coats) = (outline, coats) }
+        init(outline: Animated<Outline>, coats: [Drawn.Coat]) {
+            (self.outline, self.coats, drawn) = (outline, coats, outline)
+        }
+
+        /// Its moves' ends matched, in the frame it moves in: once, rather than in every frame it's drawn in.
+        func matched(in frame: Animated<Size>) -> Shape {
+            guard case .track(let track) = outline else { return self }
+            var shape = self
+            shape.drawn = .track(track.matched(in: frame))
+            return shape
+        }
+        /// Its geometry at a moment of its own time, in the frame it's in then.
+        func geometry(at moment: Moment, _ inputs: Inputs, in frame: Size) -> Outline.Geometry {
+            drawn.value(at: moment, inputs).geometry(in: frame)
+        }
 
         /// How one of its coats is known apart: the first as the shape is.
         package static func identity(_ identity: Identity, coat index: Int) -> Identity {
@@ -902,7 +918,7 @@ public struct Picture {
                 return [path(drawing.path, stroke: edge, coat: 0)]
                     + (drawing.heads.map { [path($0, stroke: nil, coat: 1)] } ?? [])
             case .shape(let shape):
-                let geometry = value(shape.outline).geometry(in: size)
+                let geometry = shape.geometry(at: moment, inputs, in: size)
                 return shape.coats.enumerated().map { index, coat in
                     let identity = Layer.Shape.identity(layer.identity, coat: index)
                     func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }

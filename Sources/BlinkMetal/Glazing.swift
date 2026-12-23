@@ -235,8 +235,8 @@
 
         private static let last = GlassOptics.Tinting.steps - 1
         /// A row of weights as Metal writes three numbers.
-        private static func row(_ weights: [Double]) -> String {
-            "float3(" + weights.map { "\(Float($0))" }.joined(separator: ", ") + ")"
+        private static func row(_ weights: ColorSpace.Weights) -> String {
+            "float3(\(Float(weights[0])), \(Float(weights[1])), \(Float(weights[2])))"
         }
         private static let source = """
             #include <metal_stdlib>
