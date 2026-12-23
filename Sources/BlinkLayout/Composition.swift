@@ -176,13 +176,14 @@ public struct Composition {
                 font: .system(size: 17), measure,
                 &tree)
         }
-        var tree = LayerTree()
+        let end = Moment.start + scene.length
+        var tree = LayerTree(until: end)
         var placed = place(in: &tree)
         // Matched elements take each other's frames, which are known once everything is laid out in its own: then it's
         // laid out again, with each moving between them.
         let moves = tree.matchedMoves()
         if !moves.isEmpty {
-            tree = LayerTree(moves: moves)
+            tree = LayerTree(until: end, moves: moves)
             placed = place(in: &tree)
         }
         layers = placed.map { $0.positioned(in: &tree) }

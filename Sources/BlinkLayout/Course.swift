@@ -7,13 +7,13 @@ public enum Course<Value: Interpolatable> {
     /// Over the layer's own time.
     case own(Animated<Value>)
     /// At a moment of the scene's: it follows things elsewhere in it.
-    case following((_ scene: Moment) -> Value)
+    case following(_ scene: Animated<Value>)
 
     /// Its value when the layer's own time and the scene's are at these moments.
     @inlinable public func value(own: Moment, scene: Moment, _ inputs: Inputs) -> Value {
         switch self {
         case .own(let animated): animated.value(at: own, inputs)
-        case .following(let follow): follow(scene)
+        case .following(let followed): followed.value(at: scene, inputs)
         }
     }
 
@@ -26,7 +26,7 @@ public enum Course<Value: Interpolatable> {
     @inlinable public func map<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Course<Other> {
         switch self {
         case .own(let animated): .own(animated.map(transform))
-        case .following(let follow): .following { transform(follow($0)) }
+        case .following(let followed): .following(followed.map(transform))
         }
     }
 
@@ -36,15 +36,23 @@ public enum Course<Value: Interpolatable> {
     {
         switch self {
         case .own(let animated): .own(animated.mapLinearly(transform))
-        case .following(let follow): .following { transform(follow($0)) }
+        case .following(let followed): .following(followed.map(transform))
         }
     }
 
     /// The course on scene time, read through its layer's timing.
-    func onScene(_ timing: Timing) -> Animated<Value> {
+    func onScene(_ timing: Timing, until end: Moment) -> Animated<Value> {
         switch self {
-        case .own(let animated): animated.onScene(timing)
-        case .following(let follow): .function(follow)
+        case .own(let animated): animated.onScene(timing, until: end)
+        case .following(let followed): followed
+        }
+    }
+
+    /// Where it changes in the scene, until a moment, for a layer with a timing.
+    public func changes(_ timing: Timing, until end: Moment) -> Changes {
+        switch self {
+        case .own(let animated): timing.onScene(animated.changes, until: end)
+        case .following(let followed): followed.changes
         }
     }
 }

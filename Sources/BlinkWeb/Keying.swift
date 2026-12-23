@@ -66,12 +66,16 @@ struct Keying {
         case .constant(let value): return .constant(value)
         case .input(let key): return .constant(inputs[key])
         case .derived(let derived):
-            return sampled { derived.value(at: timing.own($0), inputs) }
+            return sampled(at: timing.onScene(derived.changes, until: end)) {
+                derived.value(at: timing.own($0), inputs)
+            }
         case .track(let track):
             // A track is written as it is while its layer's time is only shifted; otherwise it's read moment by
             // moment through the timing.
             guard let start = timing.shift else {
-                return sampled { (drawn ?? animated).value(at: timing.own($0), inputs) }
+                return sampled(at: timing.onScene(animated.changes, until: end)) {
+                    (drawn ?? animated).value(at: timing.own($0), inputs)
+                }
             }
             var keys = Keys.constant(track.start)
             if start > .start { keys.add(start, track.start, .linear) }
@@ -116,11 +120,32 @@ struct Keying {
         }
     }
 
-    /// A value read moment by moment over the whole scene.
-    func sampled<Value>(_ value: (Moment) -> Value) -> Keys<Value> {
+    /// A value read moment by moment over the whole scene: as often as it's sampled, and where it changes besides; just
+    /// before a jump too, unless nothing jumps there, as at the end of a hold that keeps its value.
+    func sampled<Value>(at changes: Changes, _ value: (Moment) -> Value) -> Keys<Value> {
         if let still { return .constant(value(still)) }
-        let moments = (0...pieces(from: .start, to: end)).map { sampledMoment($0, from: .start, to: end) }
-        return .even(moments, moments.map(value))
+        let evenly = (0...pieces(from: .start, to: end)).map { sampledMoment($0, from: .start, to: end) }
+        let step = Self.instant.duration
+        // One a sample is as good as at needs none of its own.
+        let changes = changes.filter { .start < $0 && !(end < $0) }
+        let turns = changes.moments.filter { turn in
+            !evenly.contains { $0.since(turn) < step && turn.since($0) < step }
+        }
+        let kept = changes.jumps.filter { jump in
+            !Self.isSame(value(jump.advanced(by: .zero - step)), value(jump))
+        }
+        guard !turns.isEmpty || !kept.isEmpty else { return .even(evenly, evenly.map(value)) }
+        let before = kept.map { $0.advanced(by: .zero - step) }.filter { .start < $0 }
+        let all = Changes(moments: evenly + turns + kept + before).moments
+        var keys = Keys.constant(value(all[0]))
+        for moment in all.dropFirst() { keys.add(moment, value(moment), .linear) }
+        return keys
+    }
+
+    /// Whether two values are known to be the same.
+    private static func isSame<Value>(_ a: Value, _ b: Value) -> Bool {
+        func same<Known: Equatable>(_ a: Known) -> Bool { a == (b as? Known) }
+        return (a as? any Equatable).map { same($0) } ?? false
     }
 
     private func pieces(from: Moment, to: Moment) -> Int {

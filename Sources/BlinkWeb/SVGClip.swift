@@ -91,7 +91,9 @@ extension SVGRenderer.Drawing {
         func opacities(at moment: Moment) -> [Opacity] {
             cut.opacities.map { $0.value(at: timing.own(moment), inputs) }
         }
-        let shown = isStill ? .constant(opacities(at: .start)) : sampled(opacities)
+        let shown =
+            isStill
+            ? .constant(opacities(at: .start)) : sampled(at: cut.opacities.map(\.changes), on: timing, opacities)
         return shown.moments.indices.dropLast(shown.moments.count > 1 ? 1 : 0).reduce(into: []) { maskings, index in
             let opacities = shown.values[index] + shown.values[min(index + 1, shown.values.count - 1)]
             let masking: Masking =

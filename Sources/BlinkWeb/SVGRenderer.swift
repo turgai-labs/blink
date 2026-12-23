@@ -371,7 +371,10 @@ extension SVGRenderer {
             return Area(
                 frame: keys(size, timing: timing).map { Rect(origin: .zero, size: $0) },
                 drawn: isStill || !isPicture
-                    ? .constant(drawn(.start)) : sampled { drawn(timing.own($0)) })
+                    ? .constant(drawn(.start))
+                    : sampled(at: [size.changes, coat.stroke?.width.changes ?? .none], on: timing) {
+                        drawn(timing.own($0))
+                    })
         }
 
         /// How a shape in a frame is painted, inside or along all of its edge: its gradient or picture, defined beside it,
@@ -561,7 +564,7 @@ extension SVGRenderer {
                     attribute(
                         "fill-opacity",
                         keys(
-                            Animated<Opacity>.function { moment in
+                            Animated<Opacity>.function(changing: reveal.fraction.changes) { moment, _ in
                                 Layer.Text.opacity(
                                     ofPieceAt: piece.place, of: text.revealedPieces,
                                     showing: reveal.fraction.value(at: moment, inputs))
@@ -617,7 +620,7 @@ extension SVGRenderer {
                     if case .constant(let start) = start {
                         .constant(text.placed(piece, startingAt: start))
                     } else {
-                        sampled {
+                        sampled(at: [start.changes], on: timing) {
                             text.placed(piece, startingAt: start.value(at: timing.own($0), inputs))
                         }
                     }
@@ -634,7 +637,7 @@ extension SVGRenderer {
                     attribute(
                         "fill-opacity",
                         keys(
-                            Animated<Opacity>.function { moment in
+                            Animated<Opacity>.function(changing: reveal.fraction.changes) { moment, _ in
                                 Layer.Text.opacity(
                                     ofPieceAt: piece.place, of: text.revealedPieces,
                                     showing: reveal.fraction.value(at: moment, inputs))
@@ -676,11 +679,11 @@ extension SVGRenderer {
             }
             // Cheaply, before working out every moment: whether it's a rounded rectangle wherever its course changes.
             guard
-                ([.start] + outline.moments).allSatisfy({
+                ([.start] + outline.changes.moments).allSatisfy({
                     rounded(outline.value(at: $0, inputs), sizes.values[0]) != nil
                 })
             else { return nil }
-            let all = sampled { moment in
+            let all = sampled(at: [outline.changes, size.changes], on: timing) { moment in
                 rounded(
                     outline.value(at: timing.own(moment), inputs), size.value(at: timing.own(moment), inputs))
             }
@@ -739,7 +742,7 @@ extension SVGRenderer {
             let outlines =
                 size.isConstant
                 ? keys(shape.outline, sampling: shape.drawn, timing: timing)
-                : sampled { moment in
+                : sampled(at: [shape.outline.changes, size.changes], on: timing) { moment in
                     let own = timing.own(moment)
                     let geometry = shape.geometry(at: own, inputs, in: size.value(at: own, inputs))
                     return Outline { _ in geometry }
@@ -808,7 +811,8 @@ extension SVGRenderer {
             let pieces = paths.map(\.subpaths)
             let count = pieces.values.map(\.count).max() ?? 0
             // The part of each subpath the trim shows, as fractions of it: all of them at once at each moment.
-            let parts = sampled { scene -> [(from: Double, to: Double)] in
+            let trimmed = [trim.from.changes, trim.to.changes, shape.outline.changes, size.changes]
+            let parts = sampled(at: trimmed, on: timing) { scene -> [(from: Double, to: Double)] in
                 let moment = timing.own(scene)
                 let (a, b) = (clamped(trim.from.value(at: moment, inputs)), clamped(trim.to.value(at: moment, inputs)))
                 let lengths = lengths(at: moment)
@@ -844,7 +848,7 @@ extension SVGRenderer {
             let drawings =
                 isStill && line.arrows == nil && line.coat.stroke?.width.isConstant ?? true
                 ? .constant(line.drawing(at: .start, scene: .start, inputs))
-                : sampled { moment in
+                : keying.sampled(at: line.changes(timing, until: end)) { moment in
                     line.drawing(at: timing.own(moment), scene: moment, inputs)
                 }
             let areas = drawings.map(\.area)
@@ -866,7 +870,9 @@ extension SVGRenderer {
                     } else if case .constant(let fixed) = to {
                         from.mapLinearly { fixed - $0 }
                     } else {
-                        .function { moment in to.value(at: moment, .none) - from.value(at: moment, .none) }
+                        .function(changing: to.changes.union(from.changes)) { moment, _ in
+                            to.value(at: moment, .none) - from.value(at: moment, .none)
+                        }
                     }
                 let shown = keys(dash, timing: timing)
                 return definition
@@ -947,7 +953,7 @@ extension SVGRenderer {
                 // A window that closes as the scene ends stays open, for a drawing that holds there.
                 let last = end.advanced(by: .zero - Keying.instant.duration)
                 return showing(
-                    sampled {
+                    sampled(at: [window.showing], on: holder) {
                         window.moment(at: holder.own(min($0, last)), inputs) == nil ? 0 : 1
                     })
             }
@@ -1027,8 +1033,11 @@ extension SVGRenderer {
             return " dur=\"\(Format.number(length.seconds))s\" \(ends)"
         }
 
+        /// A moment as a share of the scene, written finely enough to tell two an instant apart, however long it is.
         func keyTime(_ moment: Moment) -> String {
-            Format.number(length.seconds > 0 ? min(1, moment.seconds / length.seconds) : 0, decimals: 4)
+            var (decimals, shares) = (4, 10_000.0)
+            while shares < length.seconds / Keying.instant.seconds { (decimals, shares) = (decimals + 1, shares * 10) }
+            return Format.number(length.seconds > 0 ? min(1, moment.seconds / length.seconds) : 0, decimals: decimals)
         }
 
         /// A course that never changes, as its one value.
@@ -1043,14 +1052,17 @@ extension SVGRenderer {
         func keys<Value>(_ course: Course<Value>, timing: Timing) -> Keys<Value> {
             switch course {
             case .own(let animated): keys(animated, timing: timing)
-            case .following(let follow): sampled { follow($0) }
+            case .following(let followed): keys(followed, timing: .scene)
             }
         }
 
         func keys<Value>(_ animated: Animated<Value>, sampling drawn: Animated<Value>? = nil, timing: Timing) -> Keys<
             Value
         > { keying.keys(animated, sampling: drawn, timing: timing) }
-        func sampled<Value>(_ value: (Moment) -> Value) -> Keys<Value> { keying.sampled(value) }
+        /// Something made of courses on one layer's time, read moment by moment and where any of them changes.
+        func sampled<Value>(at changes: [Changes], on timing: Timing, _ value: (Moment) -> Value) -> Keys<Value> {
+            keying.sampled(at: timing.onScene(changes.reduce(.none) { $0.union($1) }, until: end), value)
+        }
     }
 
 }

@@ -1,6 +1,7 @@
 /// How a layer's own time is read from the scene's, as Core Animation's timing is of a layer's: every run it's in,
-/// applied going down. It isn't a clock, a source of now: the moment is always given. Time is only ever read this way,
+/// applied going down. It isn't a clock, a source of now: the moment is always given. A value is only ever read this way,
 /// from the scene's to a layer's, never back, so a time that's held, eased or run back is read as one that's shifted.
+/// Only where a course changes is found the other way, for an output to sample there too.
 public struct Timing {
     /// When its time starts in the scene's, while every run it's in only shifts it; none once one does more.
     public let shift: Moment?
@@ -8,25 +9,118 @@ public struct Timing {
     public let own: (_ scene: Moment) -> Moment
     /// Its own moment at a moment of the scene's, while every run it's in shows; none while one doesn't.
     public let shown: (_ scene: Moment, Inputs) -> Moment?
+    /// Where changes on its own time are on the scene's, up to a moment of the scene's.
+    private let onScene: (_ own: Changes, _ end: Moment) -> Changes
+    /// The latest its own time gets to by a moment of the scene's.
+    private let latest: (_ end: Moment) -> Moment
 
     /// The scene's own time, read as it is.
-    public static var scene: Timing { Timing(shift: .start, own: { $0 }, shown: { scene, _ in scene }) }
+    public static var scene: Timing {
+        Timing(
+            shift: .start, own: { $0 }, shown: { scene, _ in scene }, onScene: { own, _ in own }, latest: { $0 })
+    }
+
+    /// Where a course on its own time changes on the scene's, until a moment: each time its own time gets there, and
+    /// where that starts again.
+    public func onScene(_ own: Changes, until end: Moment) -> Changes { onScene(own, end) }
 
     /// The timing of what's in a run held by what has this timing.
     public func inside(_ window: Run.Window) -> Timing {
         let shown: (Moment, Inputs) -> Moment? = { [shown] scene, inputs in
             shown(scene, inputs).flatMap { window.moment(at: $0, inputs) }
         }
+        let onScene: (Changes, Moment) -> Changes = { [onScene, latest] own, end in
+            onScene(window.held(own, until: latest(end)), end)
+        }
+        let latest: (Moment) -> Moment = { [latest] end in window.latest(by: latest(end)) }
         if let shift, window.isShift {
             let start = shift.advanced(by: window.start.sinceStart)
-            return Timing(shift: start, own: { Moment(sinceStart: $0.since(start)) }, shown: shown)
+            return Timing(
+                shift: start, own: { Moment(sinceStart: $0.since(start)) }, shown: shown, onScene: onScene,
+                latest: latest)
         }
-        return Timing(shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) }, shown: shown)
+        return Timing(
+            shift: nil, own: { [own] scene in window.heldMoment(at: own(scene)) }, shown: shown, onScene: onScene,
+            latest: latest)
     }
 
     /// The scene's moment as what follows other elements reads them: for a layer whose time is only shifted, never
     /// before its time starts, where nothing of it shows.
     func following(_ scene: Moment) -> Moment { shift.map { max(scene, $0) } ?? scene }
+}
+
+extension Run.Window {
+    /// Where it starts and stops showing, on its holder's time.
+    package var showing: Changes {
+        let cut: [Moment] = if case .after(let length) = end { [start + length] } else { [] }
+        return Changes(jumps: [start] + cut)
+    }
+
+    /// A step past where its time gets to a moment, for a jump there to have been made however that's rounded.
+    private static var past: Duration { .microseconds(1) }
+
+    /// The latest its own time gets to by a moment of its holder's.
+    fileprivate func latest(by end: Moment) -> Moment {
+        let latest = paced(until: end).map { $0.own }.max() ?? .start
+        guard let loop, loop > .zero else { return latest }
+        return min(latest, .start + loop)
+    }
+
+    /// Its time before it starts again, at moments since it started: enough of them for it to go one way between two.
+    private func paced(until end: Moment) -> [(since: Moment, own: Moment)] {
+        let last = max(.start, Moment(sinceStart: end.since(start)))
+        switch pace {
+        case .rate(let rate): return [(.start, .start), (last, Moment(sinceStart: last.sinceStart.scaled(by: rate)))]
+        case .course(let course):
+            let turns = [.start] + course.changes.moments.filter { .start < $0 && $0 < last } + [last]
+            let between = zip(turns, turns.dropFirst()).flatMap { from, to in
+                (0..<32).map { from.advanced(by: to.since(from) * $0 / 32) }
+            }
+            return (between + [last]).map { ($0, course.value(at: $0, .none)) }
+        }
+    }
+
+    /// Where changes on its own time are on its holder's, up to a moment of the holder's: each time its time gets
+    /// there, whichever way it runs, and where its pace changes or it starts again.
+    fileprivate func held(_ own: Changes, until end: Moment) -> Changes {
+        func onHolder(_ since: Changes) -> Changes { since.map { $0.advanced(by: start.sinceStart) } }
+        guard !isShift else { return onHolder(own) }
+        let paced = paced(until: end)
+        let (first, last) = (paced.map { $0.own }.min() ?? .start, paced.map { $0.own }.max() ?? .start)
+        var goals = own
+        if let loop, loop > .zero {
+            // Each time round, every change again, and a jump back to its first moment.
+            func round(_ moment: Moment) -> Int { Int((moment.sinceStart / loop.duration).rounded(.down)) }
+            let rounds = round(first)...round(last)
+            let once = own.filter { !($0 < .start) && $0 < .start + loop }.union(Changes(jumps: [.start]))
+            goals = rounds.reduce(.none) { all, round in
+                all.union(once.map { $0.advanced(by: loop.duration * round) })
+            }
+        }
+        /// Every moment since it started that its time gets to one, found between two where it's on either side.
+        func reached(_ goal: Moment) -> [Moment] {
+            zip(paced, paced.dropFirst()).compactMap { from, to in
+                let isForward = from.own < goal && !(to.own < goal)
+                guard isForward || to.own < goal && !(from.own < goal) else { return nil }
+                switch pace {
+                case .rate(let rate): return Moment(sinceStart: goal.sinceStart.scaled(by: 1 / rate))
+                case .course(let course):
+                    var (low, high) = (from.since, to.since)
+                    while high.since(low) > .nanoseconds(1) {
+                        let middle = low.advanced(by: high.since(low) / 2)
+                        if (course.value(at: middle, .none) < goal) == isForward { low = middle } else { high = middle }
+                    }
+                    return high
+                }
+            }
+        }
+        let paces: Changes = if case .course(let course) = pace { course.changes } else { .none }
+        return onHolder(
+            paces.union(
+                Changes(
+                    moments: goals.moments.flatMap(reached),
+                    jumps: goals.jumps.flatMap(reached).map { $0.advanced(by: Self.past) })))
+    }
 }
 
 /// How loud the sound in a layer is, read at a moment of the scene's: every volume given to it and to what holds it,
@@ -74,7 +168,10 @@ struct LayerTree {
     /// the scene's, starting later.
     private(set) var runs: [Identity: (start: Moment, cut: Moment?, change: Run.Change?)] = [:]
 
-    init(moves: [Identity: MatchedMove] = [:]) { self.moves = moves }
+    /// The scene's last moment.
+    let end: Moment
+
+    init(until end: Moment, moves: [Identity: MatchedMove] = [:]) { (self.end, self.moves) = (end, moves) }
 
     /// Notes what matching needs to know of an element.
     mutating func note(_ node: Node, _ identity: Identity, _ content: Layer.Content, timing: Timing) {
@@ -102,9 +199,11 @@ struct LayerTree {
     mutating func frame(of identity: Identity, at moment: Moment) -> MatchedMove.Frame {
         let place = place(of: identity)
         let laid = layers[place.index]
-        let size = laid.size.onScene(laid.timing).value(at: moment, .none)
+        let size = laid.size.onScene(laid.timing, until: end).value(at: moment, .none)
         let scale = ancestors(of: place).reduce(1.0) { scale, holder in
-            scale * layers[holder.index].scale.onScene(layers[holder.index].timing).value(at: moment, .none).factor
+            scale
+                * layers[holder.index].scale.onScene(layers[holder.index].timing, until: end).value(at: moment, .none)
+                .factor
         }
         func corner(_ x: Double, _ y: Double) -> Point {
             convert(
@@ -188,7 +287,8 @@ struct LayerTree {
         precondition(!layer.isResolving, "\(layer.identity) is placed relative to where it is itself")
         layers[place.index].isResolving = true
         let position = Self.course(
-            placement, of: references(placement, slot: layer.slot, in: layer.parent, of: place), layer.timing)
+            placement, of: references(placement, slot: layer.slot, in: layer.parent, of: place), layer.timing,
+            until: end)
         layers[place.index].isResolving = false
         layers[place.index].position = position
         return position
@@ -214,7 +314,7 @@ struct LayerTree {
                 of: references(
                     placement, slot: Point(x: middle.width.points / 2, y: middle.height.points / 2), in: place,
                     of: place),
-                layer.timing)
+                layer.timing, until: end)
             layers[place.index].isResolving = false
         }
         layers[place.index].anchor = anchor
@@ -227,7 +327,7 @@ struct LayerTree {
         return Self.course(
             .constant(placement),
             of: references(.constant(placement), slot: .zero, in: layer.parent, of: place),
-            layer.timing)
+            layer.timing, until: end)
     }
 
     /// Where everything a placement refers to is, in a space: the scene's corner and a step across and down from it,
@@ -286,7 +386,7 @@ struct LayerTree {
                 }
             }
         case .derived(let derived):
-            let moments = [.start] + derived.moments
+            let moments = [.start] + derived.changes.moments
             let between = zip(moments, moments.dropFirst()).flatMap { from, to in
                 (1...3).map { from.advanced(by: to.since(from) * $0 / 4) }
             }
@@ -299,7 +399,7 @@ struct LayerTree {
     /// track read at the layer's moment then: the scene's timing is read, never worked back from the layer's.
     /// Before the layer's time starts, it's as at its start.
     private static func course(
-        _ placement: Animated<Placement>, of known: Known<Animated<Point>>, _ timing: Timing
+        _ placement: Animated<Placement>, of known: Known<Animated<Point>>, _ timing: Timing, until end: Moment
     ) -> Course<Point> {
         let isStill =
             known.points.values.allSatisfy { $0.isConstant }
@@ -308,11 +408,16 @@ struct LayerTree {
             let still = known.map { $0.value(at: .start, .none) }
             return .own(placement.mapLinearly { sum($0, still) })
         }
-        return .following { scene in
-            sum(
-                placement.value(at: timing.own(scene), .none),
-                known.map { $0.value(at: timing.following(scene), .none) })
-        }
+        let others =
+            known.points.values.map { $0.changes }
+            + (known.scene.map { [$0.corner.changes, $0.across.changes, $0.down.changes] } ?? [])
+        return .following(
+            .function(changing: others.reduce(timing.onScene(placement.changes, until: end)) { $0.union($1) }) {
+                scene, _ in
+                sum(
+                    placement.value(at: timing.own(scene), .none),
+                    known.map { $0.value(at: timing.following(scene), .none) })
+            })
     }
 
     private static func sum(_ placement: Placement, _ known: Known<Point>) -> Point {
@@ -354,17 +459,17 @@ struct LayerTree {
         let own = layers[place.index]
         switch reference {
         case .slot: return .constant(slot)
-        case .width: return own.size.onScene(own.timing).mapLinearly { Point(x: $0.width.points, y: 0) }
-        case .height: return own.size.onScene(own.timing).mapLinearly { Point(x: 0, y: $0.height.points) }
+        case .width: return own.size.onScene(own.timing, until: end).mapLinearly { Point(x: $0.width.points, y: 0) }
+        case .height: return own.size.onScene(own.timing, until: end).mapLinearly { Point(x: 0, y: $0.height.points) }
         case .place(let name, let at):
             guard let other = names[name] else { preconditionFailure("no element is named \"\(name)\"") }
             let named = layers[other.index]
             // Its position is its own anchor's point, in its parent's space; another point of its frame is in its own.
             guard let at else {
-                return convert(position(of: other).onScene(named.timing), from: named.parent, to: space)
+                return convert(position(of: other).onScene(named.timing, until: end), from: named.parent, to: space)
             }
             return convert(
-                named.size.onScene(named.timing).map {
+                named.size.onScene(named.timing, until: end).map {
                     Point(x: at.x * $0.width.points, y: at.y * $0.height.points)
                 }, from: other, to: space)
         case .character(let index, let name, let at):
@@ -384,7 +489,7 @@ struct LayerTree {
             }
             let timing = layers[drawn.index].timing
             return convert(
-                .function { scene in
+                .function(changing: timing.onScene(path.start.changes, until: end)) { scene, _ in
                     text.character(index, at: at, startingAt: path.start.value(at: timing.own(scene), .none))
                 }, from: drawn, to: space)
         }
@@ -423,15 +528,18 @@ struct LayerTree {
         _ place: Place, _ point: Animated<Point>, _ carry: @escaping (Transform, Point) -> Point
     ) -> Animated<Point> {
         let layer = layers[place.index]
-        let (scale, rotation) = (layer.scale.onScene(layer.timing), layer.rotation.onScene(layer.timing))
-        let position = position(of: place).onScene(layer.timing)
-        let anchor = anchor(of: place).onScene(layer.timing)
+        let (scale, rotation) = (
+            layer.scale.onScene(layer.timing, until: end), layer.rotation.onScene(layer.timing, until: end)
+        )
+        let position = position(of: place).onScene(layer.timing, until: end)
+        let anchor = anchor(of: place).onScene(layer.timing, until: end)
         if let point = point.constant, let at = position.constant, let anchor = anchor.constant,
             let scale = scale.constant, let rotation = rotation.constant
         {
             return .constant(carry(Transform(position: at, anchor: anchor, scale: scale, rotation: rotation), point))
         }
-        return .function { moment in
+        let changes = [scale.changes, rotation.changes, position.changes, anchor.changes, point.changes]
+        return .function(changing: changes.reduce(.none) { $0.union($1) }) { moment, _ in
             carry(
                 Transform(
                     position: position.value(at: moment, .none), anchor: anchor.value(at: moment, .none),
@@ -476,8 +584,10 @@ extension Animated {
     }
 
     /// A layer's value on scene time, read through the layer's timing; before its time starts, as at its start.
-    func onScene(_ timing: Timing) -> Animated {
+    func onScene(_ timing: Timing, until end: Moment) -> Animated {
         if constant != nil || timing.shift == .start { return self }
-        return .function { scene, inputs in value(at: timing.own(scene), inputs) }
+        return .function(changing: timing.onScene(changes, until: end)) { scene, inputs in
+            value(at: timing.own(scene), inputs)
+        }
     }
 }

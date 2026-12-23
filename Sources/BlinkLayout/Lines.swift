@@ -35,6 +35,14 @@ extension Layer {
         /// The line with its points worked out.
         func resolved(_ points: [Course<Point>]) -> Line { Line(self, points: points) }
 
+        /// Where anything that makes its drawing changes in the scene, until a moment, for a layer with a timing.
+        public func changes(_ timing: Timing, until end: Moment) -> Changes {
+            let own = [trim.from.changes, trim.to.changes, coat.stroke?.width.changes, arrows?.size.changes]
+            return points.map { $0.changes(timing, until: end) }.reduce(
+                timing.onScene(own.reduce(.none) { $0.union($1 ?? .none) }, until: end)
+            ) { $0.union($1) }
+        }
+
         /// Its path and what of it shows at a moment of its own time, which is a moment of the scene's, in the space
         /// its points are in.
         public func drawing(at moment: Moment, scene: Moment, _ inputs: Inputs) -> Drawing {

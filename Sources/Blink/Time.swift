@@ -154,6 +154,10 @@ extension Moment: Interpolatable {
     public static func interpolate(_ from: Moment, _ to: Moment, _ progress: Double) -> Moment {
         progress == 0 ? from : progress == 1 ? to : from.advanced(by: to.since(from).scaled(by: progress))
     }
+    public static func preservesInterpolation(_ from: Moment, _ to: Moment, within reach: ClosedRange<Double>?) -> Bool
+    {
+        true
+    }
 }
 
 extension Moment: AnimatedConvertible { public var animated: Animated<Moment> { .constant(self) } }

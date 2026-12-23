@@ -21,12 +21,18 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// Any value at all, from a moment measured from the start of what holds it and the values given with the frame.
-    /// `moments` are where it changes course, if it knows: an output that samples it samples there, and layout reads it
-    /// there for the elements a placement refers to.
-    @inlinable public static func function(moments: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value)
+    /// `moments` are where it changes course, if it knows, and `jumps` where it's one value just before and another from
+    /// then on: an output that samples it samples there too, and layout reads it there for the elements a placement
+    /// refers to.
+    @inlinable public static func function(
+        moments: [Moment] = [], jumps: [Moment] = [], _ read: @escaping (Moment, Inputs) -> Value
+    ) -> Animated {
+        function(changing: Changes(moments: moments, jumps: jumps), read)
+    }
+    @inlinable public static func function(changing changes: Changes, _ read: @escaping (Moment, Inputs) -> Value)
         -> Animated
     {
-        .derived(Derived(moments: moments, read: read))
+        .derived(Derived(changes: changes, read: read))
     }
 
     /// Any value at all, from a moment measured from the start of what holds it.
@@ -39,13 +45,20 @@ public enum Animated<Value: Interpolatable> {
         if case .constant = self { true } else { false }
     }
 
-    /// Where its course changes, from its own start: a track's keys, and those of the values it's made of; none for a
-    /// constant or an input.
-    @inlinable public var moments: [Moment] {
+    /// Where its course changes, from its own start: a track's keys, its holds' ends and moves that take no time jumps;
+    /// and where the values it's made of do; nowhere for a constant or an input.
+    public var changes: Changes {
         switch self {
-        case .constant, .input: []
-        case .track(let track): track.moves.reduce(into: [Moment.start]) { $0.append($0[$0.count - 1] + $1.length) }
-        case .derived(let derived): derived.moments
+        case .constant, .input: return .none
+        case .track(let track):
+            var (at, moments, jumps) = (Moment.start, [Moment.start], [Moment]())
+            for move in track.moves {
+                at = at + move.length
+                moments.append(at)
+                if move.curve == .hold || move.length == .zero { jumps.append(at) }
+            }
+            return Changes(moments: moments, jumps: jumps)
+        case .derived(let derived): return derived.changes
         }
     }
 
@@ -60,7 +73,7 @@ public enum Animated<Value: Interpolatable> {
         case .track, .derived:
             .derived(
                 Derived(
-                    moments: moments,
+                    changes: changes,
                     read: { transform(value(at: $0, $1)) }))
         }
     }
@@ -70,7 +83,7 @@ public enum Animated<Value: Interpolatable> {
     /// stops on the way, as a spring past an opacity of 1, is transformed as `map` does, after it's stopped.
     @inlinable public func mapLinearly<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
         switch self {
-        case .track(let track) where track.isFree: .track(track.map(transform))
+        case .track(let track) where track.preservesInterpolation: .track(track.map(transform))
         default: map(transform)
         }
     }
@@ -82,7 +95,7 @@ public enum Animated<Value: Interpolatable> {
         if case .constant(let x) = a, case .constant(let y) = b { return .constant(combined(x, y)) }
         return .derived(
             Derived(
-                moments: Derived<Value>.union(a.moments, b.moments),
+                changes: a.changes.union(b.changes),
                 read: { combined(a.value(at: $0, $1), b.value(at: $0, $1)) }))
     }
 
@@ -122,7 +135,7 @@ public enum Animated<Value: Interpolatable> {
         case .derived(let derived):
             .derived(
                 Derived(
-                    moments: [.start] + derived.moments.map { $0 + length },
+                    changes: Changes(moments: [.start]).union(derived.changes.map { $0 + length }),
                     read: { moment, inputs in
                         derived.read(moment < .start + length ? .start : moment - length, inputs)
                     }))
@@ -133,8 +146,8 @@ public enum Animated<Value: Interpolatable> {
     @inlinable public func switching(at moment: Moment, to other: Animated) -> Animated {
         .derived(
             Derived(
-                moments: Derived<Value>.union(
-                    moments.filter { $0 < moment } + [moment], other.moments.filter { moment < $0 }),
+                changes: changes.filter { $0 < moment }.union(other.changes.filter { moment < $0 })
+                    .union(Changes(jumps: [moment])),
                 read: { $0 < moment ? value(at: $0, $1) : other.value(at: $0, $1) }))
     }
 
@@ -146,7 +159,7 @@ public enum Animated<Value: Interpolatable> {
         }
         return .derived(
             Derived(
-                moments: Derived<Value>.union(Derived<Value>.union(moments, other.moments), progress.moments),
+                changes: changes.union(other.changes).union(progress.changes),
                 read: { Value.interpolate(value(at: $0, $1), other.value(at: $0, $1), progress.value(at: $0, $1)) }))
     }
 }
@@ -154,22 +167,15 @@ public enum Animated<Value: Interpolatable> {
 /// A value made from others, or any function of time: how to read it at a moment with the frame's inputs, and
 /// where its course changes.
 public struct Derived<Value> {
-    public let moments: [Moment]
+    public let changes: Changes
     @usableFromInline let read: (Moment, Inputs) -> Value
 
     @usableFromInline
-    init(moments: [Moment], read: @escaping (Moment, Inputs) -> Value) {
-        (self.moments, self.read) = (moments, read)
+    init(changes: Changes, read: @escaping (Moment, Inputs) -> Value) {
+        (self.changes, self.read) = (changes, read)
     }
 
     @inlinable public func value(at moment: Moment, _ inputs: Inputs) -> Value { read(moment, inputs) }
-
-    /// Two lists of moments as one, in order, each once.
-    @usableFromInline static func union(_ a: [Moment], _ b: [Moment]) -> [Moment] {
-        (a + b).sorted(by: <).reduce(into: [Moment]()) { all, moment in
-            if all.last.map({ $0 < moment }) ?? true { all.append(moment) }
-        }
-    }
 }
 
 /// Two values held together, so `combine` can make three of two: interpolated part by part.

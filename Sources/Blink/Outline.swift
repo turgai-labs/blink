@@ -87,6 +87,13 @@ public struct Outline: Interpolatable {
         }
     }
 
+    /// What's asked of it is only its letters to be set, which each end is before the two are blended.
+    public static func preservesInterpolation(_ from: Outline, _ to: Outline, within reach: ClosedRange<Double>?)
+        -> Bool
+    {
+        true
+    }
+
     /// Two outlines blended are, in every frame, what each is there blended.
     public static func interpolate(_ from: Outline, _ to: Outline, _ progress: Double) -> Outline {
         if from.setting != nil || to.setting != nil {

@@ -125,6 +125,9 @@ extension SVGRenderer.Drawing {
     }
 
     /// A box's radius, or a rounded rectangle's, at a moment of its own.
+    private func outline(of layer: Layer) -> Changes {
+        if case .shape(let shape) = layer.content { shape.outline.changes } else { .none }
+    }
     private func radius(of layer: Layer, at own: Moment) -> Distance {
         switch layer.content {
         case .shape(let shape):
@@ -161,7 +164,7 @@ extension SVGRenderer.Drawing {
                     && Set(sizes.values.map { min($0.width.points, $0.height.points) }).count == 1
                 return fixed
                     ? .constant(Measures(size: sizes.values[0], radius: box.values[0]))
-                    : sampled { moment in
+                    : sampled(at: [layer.size.changes, outline(of: layer)], on: timing) { moment in
                         Measures(
                             size: layer.size.value(at: timing.own(moment), inputs),
                             radius: radius(of: layer, at: timing.own(moment)))
@@ -376,7 +379,13 @@ extension SVGRenderer.Drawing {
             }
         }
         typealias Sides = (left: Double, top: Double, right: Double, bottom: Double)
-        let sides = sampled { moment -> Sides in
+        let changes = zip(chain, timings).reduce(Changes.none) { all, link in
+            let (layer, timing) = link
+            let own = layer.rotation.changes.union(layer.scale.changes).union(layer.size.changes)
+            return all.union(timing.onScene(own, until: end)).union(layer.position.changes(timing, until: end))
+                .union(layer.anchor.changes(timing, until: end))
+        }
+        let sides = keying.sampled(at: changes) { moment -> Sides in
             let size = glass.size.value(at: timings[timings.count - 1].own(moment), inputs)
             let (width, height) = (scene.size.width.points, scene.size.height.points)
             let corners = [(0, 0), (width, 0), (0, height), (width, height)].map {
@@ -463,7 +472,15 @@ extension SVGRenderer.Drawing {
     private func firstShown(_ layer: Layer) -> (own: Moment, scene: Moment)? {
         let chain = backdrops[layer.identity]?.chain ?? [layer]
         let count = max(1, Int((length.seconds * Double(sampling.count)).rounded(.up)))
-        for scene in still.map({ [$0] }) ?? (0...count).map({ .seconds(Double($0) / Double(sampling.count)) }) {
+        let evenly = (0...count).map { Moment.seconds(Double($0) / Double(sampling.count)) }
+        // Where the runs it's in start, too: one can come and go between two samples.
+        var holder = Timing.scene
+        var starts = Changes.none
+        for window in chain.flatMap({ $0.windows.reversed() }) {
+            starts = starts.union(holder.onScene(window.showing, until: end))
+            holder = holder.inside(window)
+        }
+        for scene in still.map({ [$0] }) ?? Changes(moments: evenly).union(starts).moments {
             if let own = chain.reduce(
                 Optional(scene), { holder, link in holder.flatMap { link.moment(at: $0, inputs) } })
             {
@@ -552,7 +569,8 @@ extension SVGRenderer.Drawing {
             scale.values.count == 1
             ? .constant(Format.number(1 / scale.values[0].factor, decimals: 6))
             : keys(
-                Animated<Double>.function { 1 / layer.scale.value(at: $0, inputs).factor }, timing: timing
+                Animated<Double>.function(changing: layer.scale.changes) { 1 / layer.scale.value(at: $0, $1).factor },
+                timing: timing
             ).map { Format.number($0, decimals: 6) }
         let parts: [(String, Keys<String>, String)] = [
             ("translate", keys(layer.anchor, timing: timing).map(Format.point), "0,0"),

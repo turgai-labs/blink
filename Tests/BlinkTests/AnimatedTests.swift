@@ -112,7 +112,7 @@ struct AnimatedTests {
         let stepped = Self.kinds[0].switching(at: .seconds(1), to: Self.kinds[1])
         #expect(stepped.value(at: .seconds(0.5), .none) == 2)
         #expect(stepped.value(at: .seconds(1.5), .none) == Self.kinds[1].value(at: .seconds(1.5), .none))
-        #expect(stepped.moments.contains(.seconds(1)))
+        #expect(stepped.changes.moments.contains(.seconds(1)))
     }
 
     /// A blend is all of one at 0 and all of the other at 1; between constants, along a track, it's still a track.

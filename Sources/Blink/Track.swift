@@ -2,14 +2,17 @@
 public protocol Interpolatable {
     /// The value a fraction of the way between two: 0 is `from`, 1 is `to`; a spring may go past either end.
     static func interpolate(_ from: Self, _ to: Self, _ progress: Double) -> Self
-    /// Whether everything between two values, as far as a move reaches, is where it would be without a limit: false when
-    /// one stops it, as an opacity stops at 1 while a spring goes past it. A reach of none is anywhere at all. True for
-    /// what has no limits, unless a type says otherwise.
-    static func isFree(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool
+    /// Whether every value between two, as far as a move reaches, is the plain in-between of them: false when a limit
+    /// stops one, as an opacity stops at 1 while a spring goes past it. A reach of none is anywhere at all. It says
+    /// nothing of what the values are then made into, which `mapLinearly` asks of its transform. False unless a type
+    /// says otherwise: then a course is worked out at each moment, which is always right, and never written as keys.
+    static func preservesInterpolation(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool
 }
 
 extension Interpolatable {
-    public static func isFree(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool { true }
+    public static func preservesInterpolation(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool {
+        false
+    }
 }
 
 extension ClosedRange<Double> {
@@ -24,17 +27,26 @@ extension Double: Interpolatable {
     public static func interpolate(_ from: Double, _ to: Double, _ progress: Double) -> Double {
         from + (to - from) * progress
     }
+    public static func preservesInterpolation(_ from: Double, _ to: Double, within reach: ClosedRange<Double>?) -> Bool
+    {
+        true
+    }
 }
 extension Point: Interpolatable {
     public static func interpolate(_ from: Point, _ to: Point, _ progress: Double) -> Point {
         Point(x: .interpolate(from.x, to.x, progress), y: .interpolate(from.y, to.y, progress))
+    }
+    public static func preservesInterpolation(_ from: Point, _ to: Point, within reach: ClosedRange<Double>?) -> Bool {
+        true
     }
 }
 extension Distance: Interpolatable {
     public static func interpolate(_ from: Distance, _ to: Distance, _ progress: Double) -> Distance {
         Distance(clamping: .interpolate(from.points, to.points, progress))
     }
-    public static func isFree(_ from: Distance, _ to: Distance, within reach: ClosedRange<Double>?) -> Bool {
+    public static func preservesInterpolation(_ from: Distance, _ to: Distance, within reach: ClosedRange<Double>?)
+        -> Bool
+    {
         (0...Double.greatestFiniteMagnitude).holds(from.points, to.points, within: reach)
     }
 }
@@ -43,15 +55,16 @@ extension Size: Interpolatable {
         Size(
             width: .interpolate(from.width, to.width, progress), height: .interpolate(from.height, to.height, progress))
     }
-    public static func isFree(_ from: Size, _ to: Size, within reach: ClosedRange<Double>?) -> Bool {
-        Distance.isFree(from.width, to.width, within: reach) && Distance.isFree(from.height, to.height, within: reach)
+    public static func preservesInterpolation(_ from: Size, _ to: Size, within reach: ClosedRange<Double>?) -> Bool {
+        Distance.preservesInterpolation(from.width, to.width, within: reach)
+            && Distance.preservesInterpolation(from.height, to.height, within: reach)
     }
 }
 extension Scale: Interpolatable {
     public static func interpolate(_ from: Scale, _ to: Scale, _ progress: Double) -> Scale {
         Scale(clamping: .interpolate(from.factor, to.factor, progress))
     }
-    public static func isFree(_ from: Scale, _ to: Scale, within reach: ClosedRange<Double>?) -> Bool {
+    public static func preservesInterpolation(_ from: Scale, _ to: Scale, within reach: ClosedRange<Double>?) -> Bool {
         (0...Double.greatestFiniteMagnitude).holds(from.factor, to.factor, within: reach)
     }
 }
@@ -59,7 +72,9 @@ extension Opacity: Interpolatable {
     public static func interpolate(_ from: Opacity, _ to: Opacity, _ progress: Double) -> Opacity {
         Opacity(clamping: .interpolate(from.value, to.value, progress))
     }
-    public static func isFree(_ from: Opacity, _ to: Opacity, within reach: ClosedRange<Double>?) -> Bool {
+    public static func preservesInterpolation(_ from: Opacity, _ to: Opacity, within reach: ClosedRange<Double>?)
+        -> Bool
+    {
         (0...1).holds(from.value, to.value, within: reach)
     }
 }
@@ -69,9 +84,10 @@ extension Color: Interpolatable {
             displayP3: .interpolate(from.red, to.red, progress), .interpolate(from.green, to.green, progress),
             .interpolate(from.blue, to.blue, progress), alpha: .interpolate(from.alpha, to.alpha, progress))
     }
-    public static func isFree(_ from: Color, _ to: Color, within reach: ClosedRange<Double>?) -> Bool {
+    public static func preservesInterpolation(_ from: Color, _ to: Color, within reach: ClosedRange<Double>?) -> Bool {
         (0...1).holds(from.red, to.red, within: reach) && (0...1).holds(from.green, to.green, within: reach)
-            && (0...1).holds(from.blue, to.blue, within: reach) && Opacity.isFree(from.alpha, to.alpha, within: reach)
+            && (0...1).holds(from.blue, to.blue, within: reach)
+            && Opacity.preservesInterpolation(from.alpha, to.alpha, within: reach)
     }
 }
 
@@ -79,19 +95,28 @@ extension Angle: Interpolatable {
     public static func interpolate(_ from: Angle, _ to: Angle, _ progress: Double) -> Angle {
         .radians(.interpolate(from.radians, to.radians, progress))
     }
+    public static func preservesInterpolation(_ from: Angle, _ to: Angle, within reach: ClosedRange<Double>?) -> Bool {
+        true
+    }
 }
 extension Placement: Interpolatable {
     public static func interpolate(_ from: Placement, _ to: Placement, _ progress: Double) -> Placement {
         .combined(from, 1 - progress, to, progress)
+    }
+    public static func preservesInterpolation(_ from: Placement, _ to: Placement, within reach: ClosedRange<Double>?)
+        -> Bool
+    {
+        true
     }
 }
 extension Extent: Interpolatable {
     public static func interpolate(_ from: Extent, _ to: Extent, _ progress: Double) -> Extent {
         Extent(share: .interpolate(from.share, to.share, progress), fixed: .interpolate(from.fixed, to.fixed, progress))
     }
-    public static func isFree(_ from: Extent, _ to: Extent, within reach: ClosedRange<Double>?) -> Bool {
+    public static func preservesInterpolation(_ from: Extent, _ to: Extent, within reach: ClosedRange<Double>?) -> Bool
+    {
         (0...Double.greatestFiniteMagnitude).holds(from.share, to.share, within: reach)
-            && Size.isFree(from.fixed, to.fixed, within: reach)
+            && Size.preservesInterpolation(from.fixed, to.fixed, within: reach)
     }
 }
 
@@ -285,17 +310,17 @@ public struct Track<Value: Interpolatable> {
     }
 
     /// Whether no limit stops its value on the way, so its values transformed are its course transformed.
-    @usableFromInline var isFree: Bool {
+    @usableFromInline var preservesInterpolation: Bool {
         var from = start
         for move in moves {
-            let isFree: Bool =
+            let isPreserved: Bool =
                 switch (move.route, move.curve.reach) {
-                case (.straight, let reach): Value.isFree(from, move.to, within: reach)
+                case (.straight, let reach): Value.preservesInterpolation(from, move.to, within: reach)
                 // Bent, it stays between its three values while its curve does.
                 case (.through, let reach?) where reach == 0...1: true
-                case (.through, _), (.smooth, _): Value.isFree(from, move.to, within: nil)
+                case (.through, _), (.smooth, _): Value.preservesInterpolation(from, move.to, within: nil)
                 }
-            guard isFree else { return false }
+            guard isPreserved else { return false }
             from = move.to
         }
         return true

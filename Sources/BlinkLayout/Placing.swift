@@ -413,7 +413,10 @@ extension Composition {
         switch (extent, frame) {
         case (.constant(let extent), _): frame.mapLinearly { extent.size(filling: $0) }
         case (_, .constant(let frame)): extent.mapLinearly { $0.size(filling: frame) }
-        default: .function { extent.value(at: $0, .none).size(filling: frame.value(at: $0, .none)) }
+        default:
+            .function(changing: extent.changes.union(frame.changes)) { moment, _ in
+                extent.value(at: moment, .none).size(filling: frame.value(at: moment, .none))
+            }
         }
     }
 }

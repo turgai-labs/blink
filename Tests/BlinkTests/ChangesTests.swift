@@ -1,0 +1,143 @@
+import Blink
+import Testing
+
+@testable import BlinkLayout
+@testable import BlinkWeb
+
+/// Where courses change, and that what's sampled keeps it.
+struct ChangesTests {
+    static var keying: Keying { Keying(length: .seconds(4), sampling: 30, inputs: .none) }
+    static func ms(_ count: Int64) -> Moment { .start + .milliseconds(count) }
+
+    /// On for 10 ms, between two samples, which are 33 ms apart.
+    static var blink: Animated<Double> {
+        .function(jumps: [ms(1010), ms(1020)]) { moment, _ in
+            !(moment < ms(1010)) && moment < ms(1020) ? 1 : 0
+        }
+    }
+    static func window(from start: Moment = .start, _ pace: Run.Pace = .rate(1), loop: Length? = nil) -> Run.Window {
+        Run.Window(start: start, end: .withHolder, pace: pace, loop: loop)
+    }
+    /// When keys go up from 0 to 1 and down again, each in a step too short to see.
+    static func steps(_ keys: Keys<Double>) -> [Int] {
+        zip(keys.values, keys.values.dropFirst()).enumerated().compactMap { index, pair in
+            guard pair.0 != pair.1 else { return nil }
+            let (from, to) = (keys.moments[index], keys.moments[index + 1])
+            #expect(to.since(from) < .milliseconds(1))
+            return Int((to.seconds * 1000).rounded())
+        }
+    }
+
+    @Test func anEventBetweenSamplesIsKept() {
+        #expect(Self.steps(Self.keying.keys(Self.blink, timing: .scene)) == [1010, 1020])
+    }
+
+    /// Wherever its layer's time takes it: started later, twice as fast, in both, run back, and each time round.
+    @Test func anEventIsKeptOnAnyTime() {
+        func steps(_ windows: Run.Window...) -> [Int] {
+            Self.steps(Self.keying.keys(Self.blink, timing: windows.reduce(.scene) { $0.inside($1) }))
+        }
+        #expect(steps(Self.window(from: Self.ms(500))) == [1510, 1520])
+        #expect(steps(Self.window(.rate(2))) == [505, 510])
+        #expect(steps(Self.window(from: Self.ms(500)), Self.window(from: Self.ms(100), .rate(2))) == [1105, 1110])
+        #expect(steps(Self.window(loop: .milliseconds(1500))) == [1010, 1020, 2510, 2520])
+        let back = Animated<Moment>.track(Track(Self.ms(2000)).linear(to: .start, over: .seconds(2)))
+        #expect(steps(Self.window(.course(back))) == [980, 990])
+        // Run back past its first moment, it goes round: at 0.48 s its time is -0.48 s, 1.02 s into a round.
+        let under = Animated<Moment>.track(
+            Track(.start).linear(to: Moment(sinceStart: .seconds(-4)), over: .seconds(4)))
+        #expect(steps(Self.window(.course(under), loop: .milliseconds(1500))) == [480, 490, 1980, 1990, 3480, 3490])
+    }
+
+    /// Several at one moment, at the start and as the scene ends.
+    @Test func eventsMeetAtAMomentAndAtTheEnds() {
+        let end = Self.keying.end
+        let starts = Animated<Double>.constant(5).switching(at: .start, to: .constant(0))
+        let ends = Animated<Double>.constant(0).switching(at: end, to: .constant(1))
+        let twice = Animated<Double>.combine(Self.blink, Self.blink) { min($0, $1) }
+        #expect(Self.steps(Self.keying.keys(starts, timing: .scene)) == [])
+        #expect(Self.steps(Self.keying.keys(ends, timing: .scene)) == [4000])
+        let keys = Self.keying.keys(twice, timing: .scene)
+        #expect(Self.steps(keys) == [1010, 1020])
+        #expect(zip(keys.moments, keys.moments.dropFirst()).allSatisfy { $0 < $1 })
+    }
+
+    /// A turn gets a key; only a jump gets one before it, and a hold that keeps its value isn't one.
+    @Test func onlyAJumpNeedsAKeyBefore() {
+        func added(_ track: Track<Double>) -> Int {
+            Self.keying.keys(Animated.track(track).map { $0 * $0 }, timing: .scene).moments.count - 121
+        }
+        #expect(added(Track(0).linear(to: 1, over: .milliseconds(1010))) == 1)
+        #expect(added(Track(0).hold(for: .milliseconds(1010)).linear(to: 1, over: .milliseconds(1000))) == 2)
+        #expect(added(Track(0).move(to: 1, over: .milliseconds(1010), .hold)) == 2)
+        #expect(added(Track(0).linear(to: 1, over: .seconds(1))) == 0)
+    }
+
+    /// What follows another element is drawn where it is through the other's short move.
+    @Test func whatFollowsKeepsWhatItFollowsDoes() {
+        let hops = Track(Point(x: 100, y: 100)).move(to: Point(x: 300, y: 100), over: .milliseconds(1010), .hold)
+            .move(to: Point(x: 100, y: 100), over: .milliseconds(10), .hold)
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(4)) {
+            let dot = Circle().size(Size(width: 20, height: 20)).fill(.white)
+            Run(from: Self.ms(500)) { dot.named("lead").at(hops) }
+            dot.at(.place(of: "lead") + .offset(y: 40))
+        }
+        let follower = Composition(scene, measure: CompositionTests.measure).layers[1]
+        guard case .following(let followed) = follower.position else {
+            Issue.record("it doesn't follow")
+            return
+        }
+        let across = Self.keying.keys(followed.map(\.x), timing: .scene)
+        // The run is a layer 20 wide in the middle of the scene, and the points are in its space.
+        #expect(Set(across.values) == [290, 490])
+        #expect(followed.changes.jumps.contains(Self.ms(1510)) && followed.changes.jumps.contains(Self.ms(1520)))
+    }
+
+    /// However long the scene, an event's keys are written at times of their own.
+    @Test func aShortEventIsWrittenInALongScene() throws {
+        let scene = Scene(size: Size(width: 100, height: 100), length: .seconds(300)) {
+            Circle().size(Size(width: 20, height: 20)).fill(.white).opacity(
+                Self.blink.mapLinearly { Opacity(clamping: $0) })
+        }
+        let page = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
+        let opacity = try #require(
+            page.matches(of: /<animate attributeName="opacity" values="([^"]*)" keyTimes="([^"]*)"/).first)
+        let (values, times) = (
+            opacity.1.split(separator: ";"), opacity.2.split(separator: ";").compactMap { Double($0) }
+        )
+        #expect(values.count == times.count && zip(times, times.dropFirst()).allSatisfy { $0 < $1 })
+        let shown = zip(times, values).filter { $0.1 == "1" }.map(\.0)
+        let (first, last) = try (#require(shown.first), #require(shown.last))
+        #expect(shown.count == 2 && abs((last - first) * 300 - 0.0099) < 0.0002)
+    }
+
+    /// A glass in a run that comes and goes between two samples, still has its map.
+    @Test func aGlassShownBetweenSamplesIsDrawn() {
+        func maps(from start: Moment) -> Int {
+            let scene = Scene(size: Size(width: 200, height: 200), length: .seconds(1)) {
+                Rectangle().fill(.white)
+                Run(from: start, end: .after(.milliseconds(10))) {
+                    Circle().size(Size(width: 80, height: 80)).glass()
+                }
+            }
+            let page = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure), sampling: 30)
+            return page.matches(of: /<feImage/).count
+        }
+        let (on, between) = (maps(from: .start), maps(from: Self.ms(510)))
+        #expect(on > 0 && between == on)
+    }
+
+    /// A type that says nothing of its limits is worked out at each moment, as its own limits have it.
+    @Test func aTypeOfYourOwnIsNeverAssumedToHaveNoLimits() {
+        struct Level: Interpolatable {
+            let value: Double
+            static func interpolate(_ from: Level, _ to: Level, _ progress: Double) -> Level {
+                Level(value: min(1, from.value + (to.value - from.value) * progress))
+            }
+        }
+        let sprung = Track(Level(value: 0)).spring(to: Level(value: 1), over: .seconds(1))
+        let halved = Animated.track(sprung).mapLinearly { $0.value / 2 }
+        if case .track = halved { Issue.record("its limit is lost") }
+        #expect((0...100).allSatisfy { halved.value(at: Self.ms(Int64($0) * 10), .none) <= 0.5 })
+    }
+}
