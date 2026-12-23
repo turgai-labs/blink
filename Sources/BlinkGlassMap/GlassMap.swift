@@ -41,37 +41,42 @@ public struct GlassMap {
         let (columns, rows, inside, pixels) = (coverage.columns, coverage.rows, coverage.covered, coverage.pixels)
         guard columns > 2, rows > 2, inside.contains(true) else { return nil }
         // Distance in pixels from each inside pixel to the nearest outside one, squared; outside, none.
-        let squared = Self.transformed(inside.map { $0 ? Double.infinity : 0 }, columns: columns, rows: rows)
-        let inner = (squared.max() ?? 0).squareRoot() / pixels
+        let squared = Self.distances(inside, columns: columns, rows: rows)
+        let farthest = squared.biggest
+        let inner = farthest.squareRoot() / pixels
         // How deep it is: from the pixel's middle to the edge, exactly, as the measured tables are; the smoothed
         // distance only says which way the edge faces. Squared, a distance is a whole number, so the few there are
         // before the map is flat are looked up once each.
         let deepest = GlassOptics.bendingDepth * pixels + 0.5
-        let depths = (0...Int(min(deepest * deepest, squared.max() ?? 0))).map { squared in
+        let depths = (0...Int(min(deepest * deepest, farthest))).map { squared in
             let depth = max(0, Double(squared).squareRoot() - 0.5) / pixels
             return (shift: optics.shift(depth: depth, inner: inner), light: optics.rimLight(depth: depth))
         }
-        let smooth = Self.blurred(squared.map { $0.squareRoot() }, columns: columns, rows: rows, sigma: 2 * pixels)
-        func at(_ column: Int, _ row: Int) -> Double {
-            smooth[min(rows - 1, max(0, row)) * columns + min(columns - 1, max(0, column))]
-        }
+        let smooth = Self.softened(squared, below: Double(depths.count), columns: columns, sigma: 2 * pixels)
         func byte(_ value: Double) -> UInt8 { UInt8(max(0, min(255, (value * 255).rounded()))) }
         let reach = Self.reach
         var bending = [UInt8](repeating: 0, count: columns * rows * 3)
         var outline = [UInt8](repeating: 0, count: columns * rows)
+        var near = [Bool](repeating: false, count: columns)
         for row in 0..<rows {
+            let (above, below) = (max(0, row - 1), min(rows - 1, row + 1))
+            // Whether each column is covered in this row or the ones beside it.
+            for column in 0..<columns {
+                near[column] =
+                    inside[above * columns + column] || inside[row * columns + column]
+                    || inside[below * columns + column]
+            }
             for column in 0..<columns {
                 let index = row * columns + column
+                let (left, right) = (max(0, column - 1), min(columns - 1, column + 1))
+                (bending[index * 3], bending[index * 3 + 1]) = (128, 128)
                 guard inside[index] else {
-                    (bending[index * 3], bending[index * 3 + 1]) = (128, 128)
+                    guard near[left] || near[column] || near[right] else { continue }
                     // The dark line just outside its edge, by which way the edge facing it faces.
                     var inward = (x: 0.0, y: 0.0)
-                    for dy in -1...1 {
-                        for dx in -1...1 {
-                            let (c, r) = (column + dx, row + dy)
-                            if c >= 0, r >= 0, c < columns, r < rows, inside[r * columns + c] {
-                                inward = (inward.x + Double(dx), inward.y + Double(dy))
-                            }
+                    for r in above...below {
+                        for c in left...right where inside[r * columns + c] {
+                            inward = (inward.x + Double(c - column), inward.y + Double(r - row))
                         }
                     }
                     let length = (inward.x * inward.x + inward.y * inward.y).squareRoot()
@@ -80,13 +85,11 @@ public struct GlassMap {
                     }
                     continue
                 }
-                guard squared[index] < Double(depths.count) else {
-                    (bending[index * 3], bending[index * 3 + 1]) = (128, 128)
-                    continue
-                }
-                let (shift, light) = depths[Int(squared[index])]
+                let distance = squared[row, column]
+                guard distance < Double(depths.count) else { continue }
+                let (shift, light) = depths[Int(distance)]
                 let rising = (
-                    x: at(column + 1, row) - at(column - 1, row), y: at(column, row + 1) - at(column, row - 1)
+                    x: smooth[row, right] - smooth[row, left], y: smooth[below, column] - smooth[above, column]
                 )
                 let length = (rising.x * rising.x + rising.y * rising.y).squareRoot()
                 let out = length > 1e-4 ? (x: -rising.x / length, y: -rising.y / length) : (x: 0.0, y: 0.0)
@@ -100,24 +103,80 @@ public struct GlassMap {
         )
     }
 
-    /// Squared distances to the nearest zero, exactly, by Felzenszwalb and Huttenlocher's transform: down each
-    /// column, then along each row.
-    private static func transformed(_ values: [Double], columns: Int, rows: Int) -> [Double] {
-        let longest = max(columns, rows)
-        var (f, result) = ([Double](repeating: 0, count: longest), [Double](repeating: 0, count: longest))
-        var (v, z) = ([Int](repeating: 0, count: longest), [Double](repeating: 0, count: longest + 1))
-        var grid = values
-        for column in 0..<columns {
-            for row in 0..<rows { f[row] = grid[row * columns + column] }
-            line(f, rows, into: &result, &v, &z)
-            for row in 0..<rows { grid[row * columns + column] = result[row] }
+    /// Numbers over a map's pixels, row by row, each row filled up to whole eights: eight neighbours are worked on at
+    /// once.
+    private struct Grid {
+        typealias Eight = SIMD8<Double>
+
+        let rows: Int
+        /// How many eights a row takes.
+        let stride: Int
+        private(set) var eights: [Eight]
+
+        init(columns: Int, rows: Int) {
+            (self.rows, stride) = (rows, (columns + 7) / 8)
+            eights = Array(repeating: .zero, count: stride * rows)
         }
+
+        /// The biggest of them.
+        var biggest: Double { eights.reduce(Eight.zero, pointwiseMax).max() }
+
+        subscript(row: Int, column: Int) -> Double {
+            get { eights[row * stride + column >> 3][column & 7] }
+            set { eights[row * stride + column >> 3][column & 7] = newValue }
+        }
+        /// Goes through rows in order, making each eight from what it is and the one in the row so far from it.
+        mutating func update(
+            _ rows: some Sequence<Int>, from step: Int, _ made: (_ here: Eight, _ there: Eight) -> Eight
+        ) {
+            let stride = stride
+            var all = eights.mutableSpan
+            for row in rows {
+                for at in row * stride..<(row + 1) * stride { all[at] = made(all[at], all[at + step * stride]) }
+            }
+        }
+
+        subscript(row: Int, eight eight: Int) -> Eight {
+            get { eights[row * stride + eight] }
+            set { eights[row * stride + eight] = newValue }
+        }
+    }
+
+    /// Squared distances to the nearest uncovered pixel, exactly, by Felzenszwalb and Huttenlocher's transform: down
+    /// each column, then along each row.
+    private static func distances(_ inside: [Bool], columns: Int, rows: Int) -> Grid {
+        // Down a column it's a count of pixels: from the last uncovered one above, or below. None is farther than any.
+        let none = 1e9
+        var down = Grid(columns: columns, rows: rows)
         for row in 0..<rows {
-            for column in 0..<columns { f[column] = grid[row * columns + column] }
-            line(f, columns, into: &result, &v, &z)
-            for column in 0..<columns { grid[row * columns + column] = result[column] }
+            for column in 0..<columns where inside[row * columns + column] { down[row, column] = none }
         }
-        return grid
+        down.update(1..<rows, from: -1) { here, above in pointwiseMin(here, above + 1) }
+        down.update((0..<(rows - 1)).reversed(), from: 1) { here, below in pointwiseMin(here, below + 1) }
+        // Along a row, each covered run with the uncovered pixels beside it, which are nearer than any past them.
+        var squared = Grid(columns: columns, rows: rows)
+        var (f, result) = ([Double](repeating: 0, count: columns), [Double](repeating: 0, count: columns))
+        var (v, z) = ([Int](repeating: 0, count: columns), [Double](repeating: 0, count: columns + 1))
+        for row in 0..<rows {
+            var column = 0
+            while column < columns {
+                guard inside[row * columns + column] else {
+                    column += 1
+                    continue
+                }
+                var end = column
+                while end < columns, inside[row * columns + end] { end += 1 }
+                let run = max(0, column - 1)..<min(columns, end + 1)
+                for at in run {
+                    let distance = down[row, at]
+                    f[at - run.lowerBound] = distance < none ? distance * distance : .infinity
+                }
+                line(f, run.count, into: &result, &v, &z)
+                for at in column..<end { squared[row, at] = result[at - run.lowerBound] }
+                column = end
+            }
+        }
+        return squared
     }
 
     /// One line's, of the first `n` of `f` into `result`, in room each line uses again.
@@ -162,33 +221,55 @@ public struct GlassMap {
         return value
     }
 
-    /// Softened as a Gaussian of a deviation in pixels, across then down, its edges held.
-    private static func blurred(_ values: [Double], columns: Int, rows: Int, sigma: Double) -> [Double] {
+    /// Distances, from squared ones, softened as a Gaussian of a deviation in pixels, across then down, the edges held:
+    /// where a squared one is below a limit, and right beside there, which is where it's read.
+    private static func softened(_ squared: Grid, below limit: Double, columns: Int, sigma: Double) -> Grid {
         let reach = Int((3 * sigma).rounded(.up))
         let raw = (-reach...reach).map { falling(Double($0 * $0) / (2 * sigma * sigma)) }
         let total = raw.reduce(0, +)
         let weights = raw.map { $0 / total }
-        // Each line copied with its ends held out past it, so no tap needs a check.
-        func pass(_ input: [Double], count: Int, lines: Int, at: (Int, Int) -> Int) -> [Double] {
-            var output = input
-            var line = [Double](repeating: 0, count: count + 2 * reach)
-            for index in 0..<lines {
-                for position in 0..<line.count {
-                    line[position] = input[at(index, min(count - 1, max(0, position - reach)))]
-                }
-                line.withUnsafeBufferPointer { line in
-                    weights.withUnsafeBufferPointer { weights in
-                        for position in 0..<count {
-                            var sum = 0.0
-                            for tap in 0..<weights.count { sum += weights[tap] * line[position + tap] }
-                            output[at(index, position)] = sum
-                        }
-                    }
-                }
+        var (across, smooth) = (Grid(columns: columns, rows: squared.rows), Grid(columns: columns, rows: squared.rows))
+        // Each row copied with its ends held out past it, so no tap needs a check.
+        var line = [Double](repeating: 0, count: squared.stride * 8 + 2 * reach)
+        for row in 0..<squared.rows {
+            for at in 0..<squared.stride {
+                let distances = squared[row, eight: at].squareRoot()
+                for index in 0..<8 { line[reach + at * 8 + index] = distances[index] }
             }
-            return output
+            for at in 0..<reach { line[at] = line[reach] }
+            for at in (reach + columns)..<line.count { line[at] = line[reach + columns - 1] }
+            for at in 0..<across.stride {
+                let near = line.span.extracting(at * 8..<at * 8 + 8 + 2 * reach)
+                var sum = Grid.Eight.zero
+                for tap in weights.indices { sum += weights[tap] * near.eight(at: tap) }
+                across[row, eight: at] = sum
+            }
         }
-        let across = pass(values, count: columns, lines: rows) { row, column in row * columns + column }
-        return pass(across, count: rows, lines: columns) { column, row in row * columns + column }
+        func isRead(_ row: Int, _ at: Int) -> Bool {
+            guard row >= 0, row < squared.rows, at >= 0, at < squared.stride else { return false }
+            let distances = squared[row, eight: at]
+            return any((distances .> 0) .& (distances .< limit))
+        }
+        for row in 0..<squared.rows {
+            for at in 0..<smooth.stride
+            where isRead(row, at) || isRead(row - 1, at) || isRead(row + 1, at) || isRead(row, at - 1)
+                || isRead(row, at + 1)
+            {
+                var sum = Grid.Eight.zero
+                for tap in weights.indices {
+                    sum += weights[tap] * across[min(squared.rows - 1, max(0, row + tap - reach)), eight: at]
+                }
+                smooth[row, eight: at] = sum
+            }
+        }
+        return smooth
+    }
+}
+
+extension Span<Double> {
+    /// Eight in a row, from one of them.
+    fileprivate func eight(at start: Int) -> SIMD8<Double> {
+        let eight = extracting(start..<start + 8)
+        return SIMD8(eight[0], eight[1], eight[2], eight[3], eight[4], eight[5], eight[6], eight[7])
     }
 }
