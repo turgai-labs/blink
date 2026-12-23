@@ -22,6 +22,18 @@ struct SVGPlayingTests {
         return Composition(scene, measure: CompositionTests.measure)
     }
 
+    /// The dot and the square alone.
+    static var moving: Composition {
+        let scene = Scene(size: Size(width: 200, height: 200), length: .seconds(1)) {
+            Circle().size(Size(width: 20, height: 20)).fill(.white)
+                .at(Track(Point(x: 0, y: 100)).linear(to: Point(x: 200, y: 100), over: .seconds(1)))
+            Run(from: .start + .milliseconds(500), end: .after(.milliseconds(500))) {
+                Rectangle().size(Size(width: 30, height: 30)).fill(Color(sRGB: 0x123456)).named("late")
+            }
+        }
+        return Composition(scene, measure: CompositionTests.measure)
+    }
+
     @Test func aLoopStartsAgainAndOnceHoldsItsEnd() {
         let (loop, once) = (
             SVGRenderer.drawing(of: Self.composition), SVGRenderer.drawing(of: Self.composition, playing: .once)
@@ -29,7 +41,7 @@ struct SVGPlayingTests {
         #expect(loop.contains("repeatCount=\"indefinite\"") && !loop.contains("fill=\"freeze\""))
         #expect(once.contains("fill=\"freeze\"") && !once.contains("repeatCount"))
         // Nothing else differs.
-        #expect(once.replacing("fill=\"freeze\"", with: "repeatCount=\"indefinite\"") == loop)
+        #expect(once.nameless.replacing("fill=\"freeze\"", with: "repeatCount=\"indefinite\"") == loop.nameless)
     }
 
     /// What lasts as long as the scene is there in the end that's held.
@@ -62,4 +74,9 @@ struct SVGPlayingTests {
     func numbersAreAsShortAsTheyCanBe(value: Double, text: String) {
         #expect(SVGRenderer.Format.number(value) == text)
     }
+}
+
+extension String {
+    /// A drawing without its own name in its ids, which is made from all that's in it.
+    var nameless: String { replacing(/blink-([a-z]+)-[0-9a-z]+-/) { "blink-\($0.output.1)-" } }
 }

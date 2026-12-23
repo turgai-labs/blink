@@ -54,6 +54,19 @@ extension SVGRenderer.Drawing {
         }
     }
 
+    /// What a mask cuts by in this drawing: one that follows scrolling blends one that moves or changes, as Safari
+    /// doesn't move what's in a clip with CSS.
+    private func cut(_ mask: [Layer], timing: Timing) -> Cut? {
+        guard let cut = cut(mask) else { return nil }
+        guard section != nil else { return cut }
+        let isStill = cut.layers.allSatisfy { layer in
+            layer.size.isConstant && moves(of: layer, timing: timing).allSatisfy { $0.keys.values.count == 1 }
+        }
+        guard isStill else { return nil }
+        if case .shape(let shape) = cut.outline, !shape.outline.isConstant { return nil }
+        return cut
+    }
+
     private static func isSolid(_ shape: Layer.Shape) -> Bool {
         shape.coats.allSatisfy { $0.stroke == nil }
             && shape.coats.contains { coat in
@@ -89,7 +102,7 @@ extension SVGRenderer.Drawing {
 
     /// What's drawn through a layer's mask, drawn so.
     func masked(_ drawn: String, through mask: [Layer], of identity: Identity, timing: Timing) -> String {
-        let maskings = maskings(of: cut(mask), timing: timing)
+        let maskings = maskings(of: cut(mask, timing: timing), timing: timing)
         func attribute(_ name: String, _ value: (Masking) -> String, none: String) -> [SVGRenderer.Attribute] {
             let steps = maskings.reduce(into: [(Moment, String)]()) { steps, masking in
                 if steps.last?.1 != value(masking.1) { steps.append((masking.from, value(masking.1))) }
@@ -107,7 +120,7 @@ extension SVGRenderer.Drawing {
 
     /// The mask and the clip that's drawn through, those of them it ever is.
     func definitions(of mask: [Layer], of identity: Identity, timing: Timing) -> String {
-        let cut = cut(mask)
+        let cut = cut(mask, timing: timing)
         let maskings = maskings(of: cut, timing: timing).map(\.1)
         // An alpha mask in the layer's own space, reaching past any frame: what it holds shows through it.
         let blended = SVGRenderer.element(
@@ -174,6 +187,6 @@ extension SVGRenderer.Drawing {
         }
         let fixed = still.map { "\($0.type)(\($0.keys.values[0]))" }.joined(separator: " ")
         return SVGRenderer.Attribute(
-            fixed: "transform=\"\(fixed)\"", animation: changing.isEmpty ? nil : changing.joined())
+            fixed: "transform=\"\(fixed)\"", animation: changing.isEmpty ? nil : .element(changing.joined()))
     }
 }

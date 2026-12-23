@@ -646,9 +646,10 @@ extension SVGRenderer.Drawing {
                 ? .plain("href=\"\(hrefs.values[0])\"")
                 : SVGRenderer.Attribute(
                     fixed: "href=\"\(hrefs.values[0])\"",
-                    animation: "<animate attributeName=\"href\" values=\"\(hrefs.values.joined(separator: ";"))\" "
-                        + "keyTimes=\"\(hrefs.moments.map(keyTime).joined(separator: ";"))\" calcMode=\"discrete\""
-                        + duration + "/>")
+                    animation: .element(
+                        "<animate attributeName=\"href\" values=\"\(hrefs.values.joined(separator: ";"))\" "
+                            + "keyTimes=\"\(hrefs.moments.map(keyTime).joined(separator: ";"))\" calcMode=\"discrete\""
+                            + duration + "/>"))
             return SVGRenderer.element(
                 "feImage",
                 [

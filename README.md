@@ -43,6 +43,26 @@ let svg = SVGRenderer.drawing(of: Composition(scene, measure: .coreText))       
 The words sit in a row, each in its chip, as big as its text; at the cue each leaves its place and flies to the object.
 Nothing in the scene says where a word is or how wide it is: Blink lays the scene out.
 
+On a page, a scene plays by itself or follows a section as it's scrolled, forwards and back, with CSS and no script:
+
+```swift
+let opening = ScrollSection("opening")
+section(.follows(opening)) {                              // taller than the window
+    div(.class("stage")) {                                // held in place: position: sticky
+        SceneSVG(composition, playing: .scrolling(opening))
+    }
+}
+```
+
+What not every browser can move with CSS (a line whose path changes, text sliding along a path, glass or blur that
+changes) stops the drawing with a message naming the element.
+
+A `Video` in such a scene, or a shape filled with one, is the page's own `<video>`, between a drawing of what's behind it
+and one of what's before it. Scrolling moves, cuts and fades it with the rest, while it plays by itself, looping and
+silent. The scene is as wide as what holds it; to cover a window instead, size it by its class:
+`.blink-scene { width: max(100vw, 160vh) }`. Glass over a video, a mask on one, and a video in a scene that plays by
+itself aren't drawn in a page.
+
 ## How it fits together
 
 ```

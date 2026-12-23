@@ -28,7 +28,7 @@ struct SVGGlassTests {
     }
 
     @Test func glassCopiesOnlyWhatPassesUnderIt() {
-        let copies = Self.drawing.matches(of: /<use href="#blink-layer-([^"]+)"/).map { String($0.output.1) }
+        let copies = Self.drawing.nameless.matches(of: /<use href="#blink-layer-([^"]+)"/).map { String($0.output.1) }
         #expect(copies == ["shape_2d_0"])
     }
 
@@ -39,7 +39,7 @@ struct SVGGlassTests {
             Text("Glass").font(.system(size: 60)).glass(.clear).at(Point(x: 300, y: 100))
         }
         let drawing = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
-        #expect(drawing.contains("<use href=\"#blink-layer-shape_2d_0\""))
+        #expect(drawing.nameless.contains("<use href=\"#blink-layer-shape_2d_0\""))
     }
 
     /// Glass over a group sees what the group draws, as one: its two circles covered together, its see-through frame

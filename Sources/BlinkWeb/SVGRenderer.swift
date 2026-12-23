@@ -36,7 +36,8 @@ public enum SVGRenderer {
         }
     }
 
-    /// A laid-out scene's drawing, as SVG markup, which plays from when it's loaded, looping or once.
+    /// A laid-out scene's drawing, as SVG markup, which plays from when it's loaded, looping or once, or with a section
+    /// of the page as it's scrolled. With a video in it, it's HTML: the page's own video between two drawings.
     public static func drawing(
         of composition: Composition, playing: Playing = .loop, inputs: Inputs = .none, sampling: SamplesPerSecond = 30,
         glass: GlassDrawing = .exact
@@ -56,12 +57,10 @@ public enum SVGRenderer {
         glass: GlassDrawing
     ) -> String {
         let scene = composition.scene
-        precondition(
-            composition.videos.isEmpty,
-            "BlinkWeb doesn't draw video yet: how a page holds and times one is being researched")
         // Each picture once, embedded or by its address, in the order of its name, and drawn where it's used.
         let assets = composition.images.sorted { ($0.name, Format.reference($0)) < ($1.name, Format.reference($1)) }
-        let imageIDs = Dictionary(uniqueKeysWithValues: assets.enumerated().map { ($1, "blink-image-\($0)") })
+        let imageIDs = Dictionary(
+            uniqueKeysWithValues: assets.enumerated().map { ($1, "blink-image-\(Format.drawingName)-\($0)") })
         let pictures = assets.map { asset in
             "<image id=\"\(imageIDs[asset]!)\" width=\"\(asset.pixels.width)\" height=\"\(asset.pixels.height)\" "
                 + "preserveAspectRatio=\"none\" href=\"\(Format.reference(asset))\"/>"
@@ -71,14 +70,24 @@ public enum SVGRenderer {
             length: scene.length, showing: showing, sampling: sampling, inputs: inputs, imageIDs: imageIDs,
             backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
-            scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass)
+            scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass, layer: nil)
         let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
-        let style = faces.isEmpty ? "" : "<style>\(faces.joined())</style>"
+        let rules = faces + (drawing.section.map { [Drawing.style(following: $0)] } ?? [])
+        let style = rules.isEmpty ? "" : "<style>\(rules.joined())</style>"
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
-        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">"
-            + "<defs>\(style)\(pictures.joined())</defs>"
+        let behind =
+            "<defs>\(style)\(pictures.joined())</defs>"
             + "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
-            + composition.layers.map { drawing.layer($0, timing: .scene) }.joined() + "</svg>"
+        let markup: String
+        if composition.videos.isEmpty {
+            markup =
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">" + behind
+                + composition.layers.map { drawing.layer($0, timing: .scene) }.joined() + "</svg>"
+        } else {
+            drawing.checkVideos()
+            markup = drawing.page(drawing.pieces(of: composition.layers, timing: .scene), definitions: behind)
+        }
+        return markup.replacing(Format.drawingName, with: Format.hash(markup))
     }
 }
 
@@ -87,10 +96,10 @@ public struct SceneSVG: HTML {
     public let composition: Composition
     public let inputs: Inputs
     public let glass: SVGRenderer.GlassDrawing
-    public let playing: Playing
+    public let playing: SVGRenderer.Playing
 
     public init(
-        _ composition: Composition, playing: Playing = .loop, inputs: Inputs = .none,
+        _ composition: Composition, playing: SVGRenderer.Playing = .loop, inputs: Inputs = .none,
         glass: SVGRenderer.GlassDrawing = .exact
     ) {
         self.playing = playing
@@ -137,14 +146,37 @@ extension SVGRenderer {
     /// An attribute as its element starts with it, and the animation it carries inside the element when it changes.
     struct Attribute {
         let fixed: String
-        let animation: String?
+        let animation: Animation?
+
+        enum Animation {
+            /// SVG's own, an element inside the one it moves.
+            case element(String)
+            /// CSS that follows a page's scrolling.
+            case scrolled(ScrolledCourse, in: ScrollSection)
+        }
 
         static func plain(_ fixed: String) -> Attribute { Attribute(fixed: fixed, animation: nil) }
     }
 
     /// An element with its attributes, the animations they carry, then what it holds.
     static func element(_ tag: String, _ attributes: [Attribute], holding content: String = "") -> String {
-        "<\(tag)\(attributes.map { " " + $0.fixed }.joined())>\(attributes.compactMap(\.animation).joined())\(content)</\(tag)>"
+        var (names, rules, animations) = ([String](), "", "")
+        var section: ScrollSection?
+        for attribute in attributes {
+            switch attribute.animation {
+            case .element(let animation): animations += animation
+            case .scrolled(let course, let followed):
+                let keyframes = course.keyframes(on: tag)
+                names.append(keyframes.name)
+                rules += keyframes.rule
+                section = followed
+            case nil: break
+            }
+        }
+        let fixed = attributes.map { $0.fixed.isEmpty ? "" : " " + $0.fixed }.joined()
+        guard let section else { return "<\(tag)\(fixed)>\(animations)\(content)</\(tag)>" }
+        return "<\(tag)\(fixed) class=\"\(Drawing.className(section))\" "
+            + "style=\"animation-name:\(names.joined(separator: ","))\"><style>\(rules)</style>\(content)</\(tag)>"
     }
 
     /// Writes layers as SVG for one scene: how long it lasts, how finely to sample, and the inputs.
@@ -174,24 +206,46 @@ extension SVGRenderer {
         let outlines: [Measure.Glyph.Shape: Layer.Path]
         /// How faithfully glass is drawn.
         let glassDrawing: GlassDrawing
+        /// The layer being drawn.
+        var layer: Identity?
         /// A step too short to see, to put two values at one moment: a jump.
         static var instant: Length { .microseconds(100) }
 
         /// A layer, whose own time is read through `timing`: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
-        func layer(_ layer: Layer, timing holder: Timing) -> String {
-            // Its own time, read through each of its windows from the outermost, and when each shows.
+        func layer(_ layer: Layer, timing: Timing) -> String {
+            var drawing = self
+            drawing.layer = layer.identity
+            return drawing.drawn(layer, in: timing)
+        }
+
+        private func drawn(_ layer: Layer, in holder: Timing) -> String {
+            let (timing, shows, isShown) = shown(layer, in: holder)
+            guard isShown else { return "" }
+            // What it holds shows only while every window does, the nearest innermost.
+            let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
+            let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
+            let drawn = placed(
+                filtered(held, by: layer, timing: timing), by: moves(of: layer, timing: timing), opacity: opacity)
+            // A layer glass copies, under an id to copy it by.
+            return copied.contains(layer.identity)
+                ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
+        }
+
+        /// A layer's own time, read through each of its windows from the outermost, when each shows, and whether a still
+        /// shows it: what it doesn't isn't in it.
+        func shown(_ layer: Layer, in holder: Timing) -> (timing: Timing, shows: [[Attribute]], isShown: Bool) {
             var (timing, shows) = (holder, [[Attribute]]())
             for window in layer.windows.reversed() {
-                // What a still doesn't show isn't in it.
-                if let still, window.moment(at: timing.own(still), inputs) == nil { return "" }
+                if let still, window.moment(at: timing.own(still), inputs) == nil { return (timing, [], false) }
                 shows.append(visibility(of: window, in: timing))
                 timing = timing.inside(window)
             }
-            let parts = moves(of: layer, timing: timing)
-            // What it holds shows only while every window does, the nearest innermost.
-            let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
-            let inner = filtered(held, by: layer, timing: timing)
+            return (timing, shows, true)
+        }
+
+        /// What a layer draws, moved and faded as the layer is.
+        func placed(_ inner: String, by parts: [Move], opacity: Keys<String>) -> String {
             let placed: String
             if parts.allSatisfy({ $0.keys.values.count == 1 }) {
                 let fixed = parts.map { "\($0.type)(\($0.keys.values[0]))" }
@@ -203,12 +257,7 @@ extension SVGRenderer {
                     element("g", [transform(part.type, part.keys)], holding: inner)
                 }
             }
-            let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
-            let drawn =
-                opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
-            // A layer glass copies, under an id to copy it by.
-            return copied.contains(layer.identity)
-                ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
+            return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
         }
 
         /// One of a layer's moves, as SVG names it.
@@ -302,13 +351,13 @@ extension SVGRenderer {
         }
 
         /// Where a paint is over the scene, in its layer's space: a gradient's rectangle, and the one a picture covers.
-        private struct Area {
+        struct Area {
             let frame: Keys<Rect>
             let drawn: Keys<Rect>
         }
 
         /// A shape's: its frame, and all of its edge that's drawn past it.
-        private func area(of coat: Drawn.Coat, in size: Animated<Size>, timing: Timing) -> Area {
+        func area(of coat: Drawn.Coat, in size: Animated<Size>, timing: Timing) -> Area {
             func drawn(_ own: Moment) -> Rect {
                 Rect(origin: .zero, size: size.value(at: own, inputs))
                     .outset(coat.stroke.map { $0.width.value(at: own, inputs).points / 2 } ?? 0)
@@ -402,28 +451,36 @@ extension SVGRenderer {
         /// corner.
         private func picture(_ picture: PicturePaint, over area: Keys<Rect>, from corner: Point = .zero) -> String {
             guard case .image(let asset) = picture.source else {
-                preconditionFailure("BlinkWeb doesn't draw video yet")
-            }
-            func move(_ place: Rect) -> String {
-                Format.point(Point(x: place.origin.x - corner.x, y: place.origin.y - corner.y))
-            }
-            func scale(_ place: Rect) -> String {
-                Format.number(place.size.width.points / Double(asset.pixels.width), decimals: 6) + ","
-                    + Format.number(place.size.height.points / Double(asset.pixels.height), decimals: 6)
+                preconditionFailure(
+                    "\(layer.map { "\($0): " } ?? "")a video in a mask or along an edge can't be drawn in a page")
             }
             let href = "href=\"#\(imageIDs[asset]!)\""
-            let places = area.map { picture.place(over: $0) }
-            guard places.values.count > 1 else {
-                let place = places.values[0]
-                return "<use \(href) transform=\"translate(\(move(place))) scale(\(scale(place)))\"/>"
+            let (move, scale) = placement(of: picture, over: area, from: corner)
+            guard move.values.count > 1 else {
+                return "<use \(href) transform=\"translate(\(move.values[0])) scale(\(scale.values[0]))\"/>"
             }
             return element(
-                "g", [transform("translate", places.map(move))],
-                holding: element("g", [transform("scale", places.map(scale))], holding: "<use \(href)/>"))
+                "g", [transform("translate", move)],
+                holding: element("g", [transform("scale", scale)], holding: "<use \(href)/>"))
+        }
+
+        /// How a picture a pixel a point is moved and scaled to cover a rectangle, counted from a corner.
+        func placement(of picture: PicturePaint, over area: Keys<Rect>, from corner: Point = .zero)
+            -> (move: Keys<String>, scale: Keys<String>)
+        {
+            let (width, height) = picture.pixels
+            let places = area.map { picture.place(over: $0) }
+            return (
+                places.map { Format.point(Point(x: $0.origin.x - corner.x, y: $0.origin.y - corner.y)) },
+                places.map {
+                    Format.number($0.size.width.points / Double(width), decimals: 6) + ","
+                        + Format.number($0.size.height.points / Double(height), decimals: 6)
+                }
+            )
         }
 
         /// Whether a coat is a picture and nothing of it is cut off, in a rectangle that holds its size.
-        private func whole(_ outline: Animated<Outline>, _ coat: Drawn.Coat, size: Animated<Size>) -> PicturePaint? {
+        func whole(_ outline: Animated<Outline>, _ coat: Drawn.Coat, size: Animated<Size>) -> PicturePaint? {
             guard case .picture(let picture) = coat.paint, coat.stroke == nil, outline.isConstant, size.isConstant
             else {
                 return nil
@@ -669,7 +726,7 @@ extension SVGRenderer {
         /// A shape's outline over the scene. SVG blends two paths of the same segments point by point, as outlines blend,
         /// so each move is its two ends made alike and its curve. An outline whose next move takes other segments is
         /// there twice at that moment, as each move has it.
-        private func paths(_ shape: Layer.Shape, size: Animated<Size>, timing: Timing) -> Keys<Layer.Path> {
+        func paths(_ shape: Layer.Shape, size: Animated<Size>, timing: Timing) -> Keys<Layer.Path> {
             let still = size.value(at: timing.own(.start), inputs)
             // In a frame that changes too, what it is there moment by moment.
             let outlines =
@@ -720,9 +777,12 @@ extension SVGRenderer {
                 return rect
             }
             let paths = paths(shape, size: size, timing: timing)
-            let d = attribute("d", collapsed(paths.map(Format.path)))
             let (definition, look) = painted(
                 coat, identity: identity, area: area(of: coat, in: size, timing: timing), timing: timing)
+            if section != nil, coat.stroke == nil, collapsed(paths.map(Format.path)).values.count > 1 {
+                return definition + clipped(to: paths, look + moved)
+            }
+            let d = attribute("d", collapsed(paths.map(Format.path)))
             guard let trim = coat.stroke?.trim else { return definition + element("path", [d] + look + moved) }
             if case .constant(let from) = trim.from, case .constant(let to) = trim.to, from <= 0, to >= 1 {
                 return definition + element("path", look + [d])
@@ -849,7 +909,8 @@ extension SVGRenderer {
             let keys = collapsed(course)
             return Attribute(
                 fixed: "\(name)=\"\(keys.values[0])\"",
-                animation: keys.values.count > 1 ? "<animate attributeName=\"\(name)\"\(timing(keys))/>" : nil)
+                animation: keys.values.count > 1
+                    ? moving(name, keys) { "<animate attributeName=\"\(name)\"\(timing(keys))/>" } : nil)
         }
 
         func transform(_ type: String, _ course: Keys<String>) -> Attribute {
@@ -857,7 +918,18 @@ extension SVGRenderer {
             return Attribute(
                 fixed: "transform=\"\(type)(\(keys.values[0]))\"",
                 animation: keys.values.count > 1
-                    ? "<animateTransform attributeName=\"transform\" type=\"\(type)\"\(timing(keys))/>" : nil)
+                    ? moving("transform", as: type, keys) {
+                        "<animateTransform attributeName=\"transform\" type=\"\(type)\"\(timing(keys))/>"
+                    } : nil)
+        }
+
+        /// A course as SVG's own animation, or as CSS when it follows a page's scrolling.
+        private func moving(
+            _ name: String, as transform: String? = nil, _ keys: Keys<String>, element: () -> String
+        ) -> Attribute.Animation {
+            guard let section else { return .element(element()) }
+            return .scrolled(
+                ScrolledCourse(name, transform: transform, keys, length: length, layer: layer), in: section)
         }
 
         /// When a window shows, for what's held by something with a timing. While that's only shifted, it shows from
@@ -892,13 +964,22 @@ extension SVGRenderer {
 
         /// An attribute that has each value from its moment on.
         func stepping(_ name: String, _ steps: [(Moment, String)]) -> Attribute {
-            Attribute(
+            if let section, steps.count > 1 {
+                // Browsers don't run the animation of an element that says itself it isn't displayed, so it would never
+                // show: only its keyframes, which hold from the start, say so.
+                return Attribute(
+                    fixed: name == "display" ? "" : "\(name)=\"\(steps[0].1)\"",
+                    animation: .scrolled(
+                        ScrolledCourse(stepping: name, steps, length: length, layer: layer), in: section))
+            }
+            return Attribute(
                 fixed: "\(name)=\"\(steps[0].1)\"",
                 animation: steps.count == 1
                     ? nil
-                    : "<animate attributeName=\"\(name)\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
-                        + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\""
-                        + duration + "/>")
+                    : .element(
+                        "<animate attributeName=\"\(name)\" values=\"\(steps.map(\.1).joined(separator: ";"))\" "
+                            + "keyTimes=\"\(steps.map { keyTime($0.0) }.joined(separator: ";"))\" calcMode=\"discrete\""
+                            + duration + "/>"))
         }
 
         /// A line's stroke shown only while some of it shows: at each key, if some shows there or in the stretch
@@ -934,7 +1015,7 @@ extension SVGRenderer {
             let ends =
                 switch showing {
                 case .playing(.once): "fill=\"freeze\""
-                case .playing(.loop), .still: "repeatCount=\"indefinite\""
+                case .playing(.loop), .playing(.scrolling), .still: "repeatCount=\"indefinite\""
                 }
             return " dur=\"\(Format.number(length.seconds))s\" \(ends)"
         }
@@ -1105,10 +1186,19 @@ extension SVGRenderer {
 
         /// A colour in Display P3, as CSS writes it: browsers that show P3 show it exactly. Chromium draws a colour
         /// that animates in sRGB; one that doesn't change stays P3.
+        /// What stands in ids for the drawing's own name until it's all written: its name is made from what's in it, so
+        /// drawings on one page never take each other's definitions, and the same drawing is always written the same.
+        /// A character XML has no way to hold, so nothing else is taken for it.
+        static let drawingName = "\u{1}"
+        static func hash(_ text: String) -> String {
+            String(
+                text.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 36)
+        }
+
         /// An id for an element's definition, from its identity: every character not a letter or digit spelled out, so
         /// two identities never share one.
         static func id(_ kind: String, _ identity: Identity) -> String {
-            kind + "-"
+            kind + "-" + drawingName + "-"
                 + identity.description.unicodeScalars.map {
                     ($0.properties.isAlphabetic && $0.isASCII) || ("0"..."9").contains($0)
                         ? String($0) : "_\(String($0.value, radix: 16))_"
@@ -1135,19 +1225,23 @@ extension SVGRenderer {
 
         /// What a drawing refers to a picture by: its file as a data URL, or its address.
         static func reference(_ asset: ImageAsset) -> String {
-            let bytes: [UInt8]
-            switch asset.source {
-            case .file(let file): bytes = file
-            case .url(let url): return escaped(url.absoluteString)
-            }
-            let mime =
+            let kind =
                 switch asset.format {
                 case .png: "image/png"
                 case .jpeg: "image/jpeg"
                 case .webP: "image/webp"
                 case .avif: "image/avif"
                 }
-            return "data:\(mime);base64,\(base64(bytes))"
+            return reference(asset.source, kind: kind)
+        }
+        static func reference(_ asset: VideoAsset) -> String {
+            reference(asset.source, kind: asset.container == .mp4 ? "video/mp4" : "video/quicktime")
+        }
+        private static func reference(_ source: FileSource, kind: String) -> String {
+            switch source {
+            case .file(let bytes): "data:\(kind);base64,\(base64(bytes))"
+            case .url(let url): escaped(url.absoluteString)
+            }
         }
 
         /// Bytes as base64, as a data URL holds them.

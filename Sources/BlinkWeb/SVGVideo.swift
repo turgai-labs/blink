@@ -1,0 +1,185 @@
+import BlinkLayout
+
+/// A scene with a video in it, for a page: SVG has no video every browser draws in its place, so what's behind the video
+/// is one drawing, the video the page's own, and what's before it another, all of one size.
+///
+/// The page's scrolling moves the video, as it moves everything; the video plays by itself meanwhile, looping and
+/// silent, as a browser lets a video start on its own. What its element says of its time beyond when it's there, as its
+/// rate, isn't followed.
+extension SVGRenderer.Drawing {
+    /// What a page holds for a scene, from the back: a part of its drawing, or a video.
+    enum Piece {
+        case drawn(String)
+        case video(String)
+    }
+
+    /// Stops the drawing when a video is somewhere a page can't show it.
+    func checkVideos() {
+        guard section != nil else {
+            preconditionFailure(
+                "BlinkWeb draws a video in a scene that follows a page's scrolling, not in one by itself")
+        }
+        for backdrop in backdrops.values {
+            for copied in backdrop.levels.flatMap(\.copied) where copied.contains(where: Self.isVideo) {
+                preconditionFailure(
+                    "\(copied.identity): glass over a video can't be drawn in a page: it can't copy a video")
+            }
+        }
+    }
+
+    /// Whether a layer is itself painted with a video.
+    private static func isVideo(_ layer: Layer) -> Bool {
+        guard case .shape(let shape) = layer.content else { return false }
+        return shape.coats.contains { video(of: $0) != nil }
+    }
+    private static func video(of coat: Drawn.Coat) -> VideoAsset? {
+        if case .picture(let picture) = coat.paint, case .video(let asset) = picture.source { asset } else { nil }
+    }
+
+    /// Layers in pieces, cut where a video is.
+    func pieces(of layers: [Layer], timing: Timing) -> [Piece] {
+        layers.flatMap { layer in
+            layer.contains(where: Self.isVideo)
+                ? pieces(of: layer, in: timing) : [.drawn(self.layer(layer, timing: timing))]
+        }.reduce(into: []) { pieces, piece in
+            if case .drawn(let more) = piece, case .drawn(let drawn) = pieces.last {
+                pieces[pieces.count - 1] = .drawn(drawn + more)
+            } else {
+                pieces.append(piece)
+            }
+        }
+    }
+
+    /// A layer that holds a video: every piece of it moved, shown and faded as the layer is.
+    private func pieces(of layer: Layer, in holder: Timing) -> [Piece] {
+        func can(_ isFine: Bool, _ what: String) {
+            precondition(isFine, "\(layer.identity): \(what) can't be drawn in a page")
+        }
+        can(layer.filters.isEmpty, "a video that's blurred, shadowed or glass")
+        let (timing, shows, _) = shown(layer, in: holder)
+        let held: [Piece]
+        switch layer.content {
+        case .group(let layers): held = pieces(of: layers, timing: timing)
+        case .shape(let shape):
+            held = shape.coats.enumerated().map { index, coat in
+                let identity = Layer.Shape.identity(layer.identity, coat: index)
+                guard let video = Self.video(of: coat), case .picture(let picture) = coat.paint else {
+                    return .drawn(self.shape(shape, coat, identity: identity, size: layer.size, timing: timing))
+                }
+                can(coat.stroke == nil, "an edge painted with a video")
+                return .video(self.video(video, picture, in: shape, coat, size: layer.size, timing: timing))
+            }
+        case .masked:
+            can(false, "a video in a mask")
+            held = []
+        case .text, .line: held = []
+        }
+        let opacity = collapsed(keys(layer.opacity, timing: timing).map { SVGRenderer.Format.number($0.value) })
+        can(opacity.values == ["1"] || held.count == 1, "a video that fades together with what's before or behind it")
+        let moves = moves(of: layer, timing: timing)
+        return held.map { piece in
+            switch piece {
+            case .drawn(let drawn):
+                .drawn(
+                    placed(
+                        shows.reversed().reduce(drawn) { SVGRenderer.element("g", $1, holding: $0) }, by: moves,
+                        opacity: opacity))
+            case .video(let video):
+                .video(
+                    box(
+                        "opacity", opacity, none: "1",
+                        holding: box(moves, holding: shows.reversed().reduce(video) { box($1, holding: $0) })))
+            }
+        }
+    }
+
+    /// A video in a shape's frame, all of it or cut to the shape.
+    private func video(
+        _ asset: VideoAsset, _ picture: PicturePaint, in shape: Layer.Shape, _ coat: Drawn.Coat,
+        size: Animated<Size>, timing: Timing
+    ) -> String {
+        let (width, height) = asset.pixels
+        let video =
+            "<video src=\"\(SVGRenderer.Format.reference(asset))\" muted autoplay loop playsinline style=\"\(Self.corner);"
+            + "width:\(width)px;height:\(height)px;max-width:none\"></video>"
+        let place = placement(of: picture, over: area(of: coat, in: size, timing: timing).drawn)
+        let placed = box([("translate", place.move), ("scale", place.scale)], holding: video)
+        guard whole(shape.outline, coat, size: size) == nil else { return placed }
+        let paths = paths(shape, size: size, timing: timing).map { path in
+            "path('\(SVGRenderer.Format.path(path).replacing(",", with: " "))')"
+        }
+        return box("clip-path", collapsed(paths), none: "none", holding: placed)
+    }
+
+    // MARK: Boxes
+
+    /// In the corner of what holds it, as a group is in SVG.
+    private static let corner = "position:absolute;left:0;top:0;transform-origin:0 0"
+    /// A box there. It clips nothing, but has the scene's size: Safari misses parts of what's in a box without one as the
+    /// box fades.
+    private static let boxed = corner + ";width:100%;height:100%"
+
+    /// What a page holds, moved as a layer is: at once when nothing moves, a box for each move when something does.
+    private func box(_ moves: [Move], holding content: String) -> String {
+        let courses = moves.map { course("transform", as: $0.type, $0.keys) }
+        guard courses.contains(where: { $0.steps.count > 1 }) else {
+            let still = courses.map { $0.value($0.steps[0].value, on: "div") }.joined(separator: " ")
+            return still.isEmpty ? content : "<div style=\"\(Self.boxed);transform:\(still)\">\(content)</div>"
+        }
+        return courses.reversed().reduce(content) { box($1, holding: $0) }
+    }
+    private func box(_ name: String, _ keys: SVGRenderer.Keys<String>, none: String, holding content: String) -> String
+    {
+        keys.values == [none] ? content : box(course(name, keys), holding: content)
+    }
+    /// What shows and hides it.
+    private func box(_ attributes: [SVGRenderer.Attribute], holding content: String) -> String {
+        attributes.reduce(content) { content, attribute in
+            guard case .scrolled(let course, _) = attribute.animation else { return content }
+            return box(course, holding: content)
+        }
+    }
+    private func box(_ course: SVGRenderer.ScrolledCourse, holding content: String) -> String {
+        guard let section, course.steps.count > 1 else {
+            return
+                "<div style=\"\(Self.boxed);\(course.name):\(course.value(course.steps[0].value, on: "div"))\">\(content)</div>"
+        }
+        let keyframes = course.keyframes(on: "div")
+        return "<div class=\"\(Self.className(section))\" style=\"\(Self.boxed);animation-name:\(keyframes.name)\">"
+            + "<style>\(keyframes.rule)</style>\(content)</div>"
+    }
+    private func course(
+        _ name: String, as transform: String? = nil, _ keys: SVGRenderer.Keys<String>
+    ) -> SVGRenderer.ScrolledCourse {
+        SVGRenderer.ScrolledCourse(name, transform: transform, keys, length: length, layer: layer)
+    }
+
+    // MARK: The page
+
+    /// The scene's pieces over each other, as wide as what holds them unless the page says otherwise by the class
+    /// `blink-scene`. A video's box is the scene's size in points, scaled to how wide the scene is, so what moves in it
+    /// moves as in the drawings.
+    func page(_ pieces: [Piece], definitions: String) -> String {
+        let f = { SVGRenderer.Format.number($0) }
+        let (width, height) = (f(scene.size.width.points), f(scene.size.height.points))
+        let style =
+            "<style>:where(.blink-scene){width:100%}.blink-scene>*{position:absolute;left:0;top:0;pointer-events:none}"
+            + ".blink-scene>svg{width:100%;height:100%}.blink-scene>svg>*{pointer-events:auto}</style>"
+        // The first drawing holds the definitions and the background, whatever is behind the video.
+        var (first, rest) = ("", pieces[...])
+        if case .drawn(let drawn) = pieces.first { (first, rest) = (drawn, pieces.dropFirst()) }
+        func svg(_ drawn: String) -> String {
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(drawn)</svg>"
+        }
+        return "<div class=\"blink-scene\" style=\"position:relative;overflow:hidden;container-type:inline-size;"
+            + "aspect-ratio:\(width)/\(height)\">\(style)\(svg(definitions + first))"
+            + rest.map { piece in
+                switch piece {
+                case .drawn(let drawn): svg(drawn)
+                case .video(let video):
+                    "<div style=\"width:\(width)px;height:\(height)px;transform-origin:0 0;"
+                        + "transform:scale(tan(atan2(100cqw,\(width)px)))\">\(video)</div>"
+                }
+            }.joined() + "</div>"
+    }
+}
