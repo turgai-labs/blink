@@ -56,7 +56,6 @@
                 destinationLevel: 0, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
             blit.endEncoding()
             buffer.commit()
-            buffer.waitUntilCompleted()
             return copy
         }
 

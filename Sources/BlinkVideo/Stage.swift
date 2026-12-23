@@ -125,7 +125,7 @@
             renderer.bounds = root.bounds
         }
 
-        /// Draws a picture into the target texture, and waits until it's there. Each glass in it is drawn first, in
+        /// Draws a picture into the target texture. Each glass in it is drawn first, in
         /// order, in its own area only: what's drawn before it, then its shape alone, then its picture made from both
         /// on the GPU.
         func draw(_ picture: Picture, frames: [Identity: CGImage] = [:]) throws {
@@ -172,7 +172,7 @@
             render(picture.items, on: ground)
         }
 
-        /// Draws items into the target texture, and waits until they're there; nothing else drawn before shows. Only
+        /// Draws items into the target texture, for whatever comes after it on the queue; nothing else drawn before shows. Only
         /// within a part of it, in pixels from its top left, when given one.
         private func render(
             _ items: [Picture.Item], on background: CGColor,
@@ -201,7 +201,11 @@
                 part.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) } ?? renderer.bounds)
             renderer.render()
             renderer.endFrame()
-            // The renderer draws on our queue, so a buffer committed after it completes after it.
+        }
+
+        /// Waits until all that's been drawn is there, for the CPU to read. The renderer draws on our queue, so a buffer
+        /// committed after it completes after it; what the GPU itself reads next needs no waiting for.
+        private func finish() {
             let done = commands.makeCommandBuffer()!
             done.commit()
             done.waitUntilCompleted()
@@ -226,6 +230,7 @@
         /// The last drawn frame as an image tagged with its colour space. 8-bit stages only.
         func image() throws -> CGImage {
             guard pixelFormat == .bgra8Unorm else { throw VideoRenderer.Failure.image }
+            finish()
             var bytes = [UInt8](repeating: 0, count: width * height * 4)
             target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
             let info = CGBitmapInfo(
