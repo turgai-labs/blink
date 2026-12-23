@@ -159,7 +159,7 @@ extension SVGRenderer {
             /// SVG's own, an element inside the one it moves.
             case element(String)
             /// CSS that follows a page's scrolling.
-            case scrolled(ScrolledCourse, with: Scrolling)
+            case scrolled(CSSCourse, with: Scrolling)
         }
 
         static func plain(_ fixed: String) -> Attribute { Attribute(fixed: fixed, animation: nil) }
@@ -283,10 +283,10 @@ extension SVGRenderer {
             guard let move = changing.first else { return faded + [.plain("transform=\"\(fixed)\"")] }
             guard changing.count == 1 else { return nil }
             guard let scrolling else { return moves.count == 1 ? faded + [transform(move.type, move.keys)] : nil }
-            let course = ScrolledCourse(
+            let course = CSSCourse(
                 "transform",
                 move.keys.map { value in
-                    moves.map { ScrolledCourse.function($0.type, $0.keys.values.count > 1 ? value : $0.keys.values[0]) }
+                    moves.map { CSSCourse.function($0.type, $0.keys.values.count > 1 ? value : $0.keys.values[0]) }
                         .joined(separator: " ")
                 }, length: length, layer: layer)
             return faded + [Attribute(fixed: "transform=\"\(fixed)\"", animation: .scrolled(course, with: scrolling))]
@@ -977,7 +977,7 @@ extension SVGRenderer {
         ) -> Attribute.Animation {
             guard let scrolling else { return .element(element()) }
             return .scrolled(
-                ScrolledCourse(name, transform: transform, keys, length: length, layer: layer), with: scrolling)
+                CSSCourse(name, transform: transform, keys, length: length, layer: layer), with: scrolling)
         }
 
         /// When a window shows, for what's held by something with a timing. While that's only shifted, it shows from
@@ -1018,7 +1018,7 @@ extension SVGRenderer {
                 return Attribute(
                     fixed: name == "display" ? "" : "\(name)=\"\(steps[0].1)\"",
                     animation: .scrolled(
-                        ScrolledCourse(stepping: name, steps, length: length, layer: layer), with: scrolling))
+                        CSSCourse(stepping: name, steps, length: length, layer: layer), with: scrolling))
             }
             return Attribute(
                 fixed: "\(name)=\"\(steps[0].1)\"",

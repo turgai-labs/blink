@@ -16,6 +16,11 @@ public struct ScrollSection: Hashable, Sendable {
     /// The timeline its scrolling is in CSS, for a page's own styles to follow too.
     public var timeline: String { "--\(name)" }
 
+    /// How what follows it is animated in CSS.
+    var animation: String {
+        "animation:linear both;animation-timeline:\(timeline);animation-range:contain 0% contain 100%"
+    }
+
     private static func isAllowed(_ scalar: Unicode.Scalar) -> Bool {
         scalar == "-" || scalar.isASCII && (scalar.properties.isAlphabetic || ("0"..."9").contains(scalar))
     }
@@ -40,8 +45,8 @@ extension SVGRenderer {
         case scrolling(ScrollSection)
     }
 
-    /// An attribute's course as CSS writes it: a property's values, each at a share of the section's scrolling.
-    struct ScrolledCourse {
+    /// An attribute's course as CSS writes it: a property's values, each at a share of the time or the scrolling it's over.
+    struct CSSCourse {
         struct Step {
             let percent: Double
             let value: String
@@ -172,7 +177,7 @@ extension SVGRenderer {
         var className: String { "blink-follows-\(section.name)" }
 
         /// A course's keyframes on an element, by name.
-        func name(of course: ScrolledCourse, on tag: String) -> String {
+        func name(of course: CSSCourse, on tag: String) -> String {
             let (name, rule) = course.keyframes(on: tag)
             if names.insert(name).inserted { keyframes.append(rule) }
             return name
@@ -180,10 +185,7 @@ extension SVGRenderer {
 
         /// The style of what it moves, then all the keyframes.
         var rules: [String] {
-            [
-                ".\(className){animation:linear both;animation-timeline:\(section.timeline);"
-                    + "animation-range:contain 0% contain 100%}"
-            ] + keyframes
+            [".\(className){\(section.animation)}"] + keyframes
         }
     }
 }

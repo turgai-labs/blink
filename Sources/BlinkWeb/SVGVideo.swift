@@ -151,7 +151,7 @@ extension SVGRenderer.Drawing {
             return box(course, holding: content)
         }
     }
-    private func box(_ course: SVGRenderer.ScrolledCourse, holding content: String) -> String {
+    private func box(_ course: SVGRenderer.CSSCourse, holding content: String) -> String {
         guard let scrolling, course.steps.count > 1 else {
             return
                 "<div style=\"\(Self.boxed);\(course.name):\(course.value(course.steps[0].value, on: "div"))\">\(content)</div>"
@@ -161,8 +161,8 @@ extension SVGRenderer.Drawing {
     }
     private func course(
         _ name: String, as transform: String? = nil, _ keys: SVGRenderer.Keys<String>
-    ) -> SVGRenderer.ScrolledCourse {
-        SVGRenderer.ScrolledCourse(name, transform: transform, keys, length: length, layer: layer)
+    ) -> SVGRenderer.CSSCourse {
+        SVGRenderer.CSSCourse(name, transform: transform, keys, length: length, layer: layer)
     }
 
     // MARK: The page

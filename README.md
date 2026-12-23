@@ -54,6 +54,20 @@ section(.follows(opening)) {                              // taller than the win
 }
 ```
 
+An element of the page itself, one the page lays out, is moved by the same modifiers a scene's elements are:
+
+```swift
+extension Element {
+    func arrives() -> some Element { offset(rise).opacity(fade) }
+}
+
+Circle().arrives()                                                                  // in a scene
+p { "Hello" }.animated(over: .seconds(8), playing: .loop) { $0.arrives() }          // in a page
+```
+
+It can be moved, scaled, turned and faded; anything else stops the page with a message. Any rule of the page's own wins
+over it, as one for `prefers-reduced-motion`.
+
 What not every browser can move with CSS (a line whose path changes, text sliding along a path, glass or blur that
 changes) stops the drawing with a message naming the element.
 
@@ -100,7 +114,7 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   move, and a camera can sit anywhere, even inside a mask. `Group` groups elements with no layout of its own and gives each of
   them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time. A part is a struct whose
   `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes before them, as SwiftUI's do:
-  `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.scale`, `.rotation`, `.opacity`.
+  `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.offset`, `.scale`, `.rotation`, `.opacity`.
   Text can `.reveal(by:)` its characters, words or lines, as After Effects'
   text animators do.
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the

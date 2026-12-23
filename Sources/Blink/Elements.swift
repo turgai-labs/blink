@@ -178,6 +178,32 @@ public struct Node: Element {
         return group
     }
 
+    /// The node moved from where it is, everything given before with it: its placement and the shift are one while either
+    /// holds still, and a node that's shifted in one that's placed when both move, so each keeps its own moves.
+    func shifted(by offset: Animated<Point>) -> Node {
+        guard !given.contains(where: { $0 > .placement }) else { return wrapped().shifted(by: offset) }
+        func shift(_ point: Point) -> Placement { .offset(x: point.x, y: point.y) }
+        switch (placement, offset) {
+        case (.constant(let place), _):
+            return changed {
+                $0.placement = offset.mapLinearly { place + shift($0) }
+                $0.given.insert(.placement)
+            }
+        case (_, .constant(let still)):
+            return changed { $0.placement = placement.mapLinearly { $0 + shift(still) } }
+        default:
+            var node = wrapped()
+            node.content = .group([
+                changed {
+                    ($0.placement, $0.anchor, $0.transition) = (
+                        offset.mapLinearly { .inLayout + shift($0) }, .center, nil
+                    )
+                }
+            ])
+            return node
+        }
+    }
+
     /// Whether it's still there after the run it's in is cut, going out as its transition says.
     var goesOut: Bool { transition.map { $0.removal != Transition.Look() } ?? false }
 
@@ -276,6 +302,11 @@ extension Element {
         at(point.animated.mapLinearly(Placement.init), anchor: anchor)
     }
     public func at(_ point: Point, anchor: Anchor = .center) -> some Element { at(Placement(point), anchor: anchor) }
+    /// Moved from where it is, to the right and down, as SwiftUI's `offset`: what's around it isn't moved.
+    public func offset(_ offset: some AnimatedConvertible<Point>) -> some Element {
+        eachNode { $0.shifted(by: offset.animated) }
+    }
+    public func offset(x: Double = 0, y: Double = 0) -> some Element { offset(Point(x: x, y: y)) }
     /// Turned around its anchor, as SwiftUI's `rotationEffect`: what's around it isn't moved.
     public func rotation(_ angle: Animated<Angle>) -> some Element {
         eachNode { $0.modified(.rotation) { $0.rotation = angle } }
