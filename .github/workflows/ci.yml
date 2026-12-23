@@ -57,8 +57,9 @@ jobs:
         timeout-minutes: 30
         run: swift build --swift-sdk swift-6.4.4-RELEASE_wasm-embedded --target BlinkGlassMap
       # BridgeJS, which writes the canvas player's calls into the browser, runs Node while it builds.
+      # curl fetches wasm-opt after.
       - name: Node
-        run: apt-get update && apt-get install -y --no-install-recommends nodejs
+        run: apt-get update && apt-get install -y --no-install-recommends nodejs curl ca-certificates
       # wasm-opt, which makes the player small.
       - name: Binaryen
         run: |
