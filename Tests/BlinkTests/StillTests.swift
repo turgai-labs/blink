@@ -97,6 +97,9 @@
                     drawing.setCurrentTime(seconds);
                     await document.fonts.ready;
                     """, arguments: ["seconds": moment.sinceStart / .seconds(1)], contentWorld: .page)
+                // The first one can be taken before WebKit has drawn the glass. It has by the next. Animation frames
+                // can't be waited for instead, as a page in no window has none.
+                _ = try await page.takeSnapshot(configuration: nil)
                 let shot = try await page.takeSnapshot(configuration: nil)
                 return try Pixels(#require(shot.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             }
