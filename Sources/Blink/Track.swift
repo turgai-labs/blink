@@ -2,6 +2,22 @@
 public protocol Interpolatable {
     /// The value a fraction of the way between two: 0 is `from`, 1 is `to`; a spring may go past either end.
     static func interpolate(_ from: Self, _ to: Self, _ progress: Double) -> Self
+    /// Whether everything between two values, as far as a move reaches, is where it would be without a limit: false when
+    /// one stops it, as an opacity stops at 1 while a spring goes past it. A reach of none is anywhere at all. True for
+    /// what has no limits, unless a type says otherwise.
+    static func isFree(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool
+}
+
+extension Interpolatable {
+    public static func isFree(_ from: Self, _ to: Self, within reach: ClosedRange<Double>?) -> Bool { true }
+}
+
+extension ClosedRange<Double> {
+    /// Whether numbers going from one to another stay in these limits, as far as a move reaches.
+    func holds(_ from: Double, _ to: Double, within reach: ClosedRange<Double>?) -> Bool {
+        guard let reach else { return false }
+        return contains(.interpolate(from, to, reach.lowerBound)) && contains(.interpolate(from, to, reach.upperBound))
+    }
 }
 
 extension Double: Interpolatable {
@@ -18,21 +34,33 @@ extension Distance: Interpolatable {
     public static func interpolate(_ from: Distance, _ to: Distance, _ progress: Double) -> Distance {
         Distance(clamping: .interpolate(from.points, to.points, progress))
     }
+    public static func isFree(_ from: Distance, _ to: Distance, within reach: ClosedRange<Double>?) -> Bool {
+        (0...Double.greatestFiniteMagnitude).holds(from.points, to.points, within: reach)
+    }
 }
 extension Size: Interpolatable {
     public static func interpolate(_ from: Size, _ to: Size, _ progress: Double) -> Size {
         Size(
             width: .interpolate(from.width, to.width, progress), height: .interpolate(from.height, to.height, progress))
     }
+    public static func isFree(_ from: Size, _ to: Size, within reach: ClosedRange<Double>?) -> Bool {
+        Distance.isFree(from.width, to.width, within: reach) && Distance.isFree(from.height, to.height, within: reach)
+    }
 }
 extension Scale: Interpolatable {
     public static func interpolate(_ from: Scale, _ to: Scale, _ progress: Double) -> Scale {
         Scale(clamping: .interpolate(from.factor, to.factor, progress))
     }
+    public static func isFree(_ from: Scale, _ to: Scale, within reach: ClosedRange<Double>?) -> Bool {
+        (0...Double.greatestFiniteMagnitude).holds(from.factor, to.factor, within: reach)
+    }
 }
 extension Opacity: Interpolatable {
     public static func interpolate(_ from: Opacity, _ to: Opacity, _ progress: Double) -> Opacity {
         Opacity(clamping: .interpolate(from.value, to.value, progress))
+    }
+    public static func isFree(_ from: Opacity, _ to: Opacity, within reach: ClosedRange<Double>?) -> Bool {
+        (0...1).holds(from.value, to.value, within: reach)
     }
 }
 extension Color: Interpolatable {
@@ -40,6 +68,10 @@ extension Color: Interpolatable {
         Color(
             displayP3: .interpolate(from.red, to.red, progress), .interpolate(from.green, to.green, progress),
             .interpolate(from.blue, to.blue, progress), alpha: .interpolate(from.alpha, to.alpha, progress))
+    }
+    public static func isFree(_ from: Color, _ to: Color, within reach: ClosedRange<Double>?) -> Bool {
+        (0...1).holds(from.red, to.red, within: reach) && (0...1).holds(from.green, to.green, within: reach)
+            && (0...1).holds(from.blue, to.blue, within: reach) && Opacity.isFree(from.alpha, to.alpha, within: reach)
     }
 }
 
@@ -56,6 +88,10 @@ extension Placement: Interpolatable {
 extension Extent: Interpolatable {
     public static func interpolate(_ from: Extent, _ to: Extent, _ progress: Double) -> Extent {
         Extent(share: .interpolate(from.share, to.share, progress), fixed: .interpolate(from.fixed, to.fixed, progress))
+    }
+    public static func isFree(_ from: Extent, _ to: Extent, within reach: ClosedRange<Double>?) -> Bool {
+        (0...Double.greatestFiniteMagnitude).holds(from.share, to.share, within: reach)
+            && Size.isFree(from.fixed, to.fixed, within: reach)
     }
 }
 
@@ -151,6 +187,25 @@ public enum Curve: Hashable {
         }
     }
 
+    /// How far it goes: from 0 to 1, further for one that overshoots; none when only running it would tell.
+    var reach: ClosedRange<Double>? {
+        switch self {
+        case .hold: 0...1
+        // A Bézier stays between its control points.
+        case .bezier(let curve): min(0, curve.y1, curve.y2)...max(1, curve.y1, curve.y2)
+        // Furthest at the first top of its swing.
+        case .spring(let bounce):
+            0...max(1, bounce.amount > 0 ? Self.spring(min(1, Self.firstTop(bounce)), bounce: bounce) : 1)
+        case .function: nil
+        }
+    }
+
+    /// When a spring that bounces is first at the top of its swing, as a share of its move.
+    private static func firstTop(_ bounce: Bounce) -> Double {
+        let damping = max(0.05, 1 - bounce.amount)
+        return Double.pi / (6.9 / damping * (1 - damping * damping).squareRoot())
+    }
+
     /// A damped spring, scaled so it has settled exactly at the end.
     private static func spring(_ u: Double, bounce: Bounce) -> Double {
         let damping = max(0.05, 1 - bounce.amount)
@@ -229,6 +284,23 @@ public struct Track<Value: Interpolatable> {
         }
     }
 
+    /// Whether no limit stops its value on the way, so its values transformed are its course transformed.
+    @usableFromInline var isFree: Bool {
+        var from = start
+        for move in moves {
+            let isFree: Bool =
+                switch (move.route, move.curve.reach) {
+                case (.straight, let reach): Value.isFree(from, move.to, within: reach)
+                // Bent, it stays between its three values while its curve does.
+                case (.through, let reach?) where reach == 0...1: true
+                case (.through, _), (.smooth, _): Value.isFree(from, move.to, within: nil)
+                }
+            guard isFree else { return false }
+            from = move.to
+        }
+        return true
+    }
+
     private func adding(_ move: Move) -> Track { Track(start: start, moves: moves + [move]) }
     public func hold(for length: Length) -> Track { move(to: end, over: length, .hold) }
     /// Holds until a cue. The cue can't come before the moves so far end: a track only runs forward.
@@ -302,7 +374,7 @@ extension Track {
 extension Track {
     /// The same track with every value it holds transformed: its start, where each move goes, and the values that bend
     /// or smooth its route; its timing stays. The course between values is the transformed course when the transform
-    /// keeps in-betweens, as scaling and shifting do: what layout's transforms are.
+    /// keeps in-betweens, as scaling and shifting do, and no limit stops a value on the way: `Animated.mapLinearly` asks.
     @inlinable public func map<Other>(_ transform: (Value) -> Other) -> Track<Other> {
         Track<Other>(
             start: transform(start),

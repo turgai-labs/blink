@@ -13,7 +13,7 @@ struct SVGVideoTests {
     }
 
     static func drawing(
-        playing: SVGRenderer.Playing = .scrolling(SVGScrollingTests.section), @ElementBuilder _ elements: () -> Elements
+        playing: Playback = .scrolling(SVGScrollingTests.section), @ElementBuilder _ elements: () -> Elements
     ) -> String {
         let scene = Scene(size: Size(width: 200, height: 100), length: .seconds(1), elements)
         return SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure), playing: playing)

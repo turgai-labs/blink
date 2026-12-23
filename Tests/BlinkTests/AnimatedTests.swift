@@ -50,6 +50,26 @@ struct AnimatedTests {
         #expect(Self.same(doubled, track.map { 2 * $0 + 1 }))
     }
 
+    /// A spring past an opacity of 1 is stopped there before it's halved, not after; one that isn't stopped, or a curve
+    /// that stays between its ends, keeps its track.
+    @Test func aLimitStopsAValueBeforeItsTransformed() {
+        func halved(_ track: Track<Opacity>) -> Animated<Opacity> {
+            Animated.track(track).mapLinearly { Opacity(clamping: $0.value / 2) }
+        }
+        func isTrack<Value>(_ value: Animated<Value>) -> Bool { if case .track = value { true } else { false } }
+        let sprung = Track<Opacity>(0).spring(to: 1, over: .seconds(1))
+        #expect(!isTrack(halved(sprung)))
+        for moment in stride(from: 0, through: 1, by: 0.01).map({ Moment.start + .seconds($0) }) {
+            #expect(abs(halved(sprung).value(at: moment, .none).value - sprung.value(at: moment).value / 2) < 1e-12)
+        }
+        #expect(isTrack(halved(Track<Opacity>(0).slowInOut(to: 1, over: .seconds(1)))))
+        #expect(isTrack(halved(Track<Opacity>(0).spring(to: 0.5, over: .seconds(1)))))
+        #expect(!isTrack(halved(Track<Opacity>(0).move(to: 1, over: .seconds(1), .function("own") { $0 }))))
+        let grows = Animated.track(Track(Distance(clamping: 0)).spring(to: 100, over: .seconds(1)))
+        let shrinks = Animated.track(Track(Distance(clamping: 100)).spring(to: 0, over: .seconds(1)))
+        #expect(isTrack(grows.mapLinearly { $0.points }) && !isTrack(shrinks.mapLinearly { $0.points }))
+    }
+
     @Test func constantsCombineIntoAConstant() {
         let sum = Animated<Double>.combine(Animated<Double>.constant(2), Animated<Double>.constant(3)) { $0 + $1 }
         guard case .constant(5) = sum else {

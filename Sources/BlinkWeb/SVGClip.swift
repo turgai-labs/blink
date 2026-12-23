@@ -138,7 +138,7 @@ extension SVGRenderer.Drawing {
     }
 
     private static func id(_ kind: String, _ identity: Identity) -> String {
-        SVGRenderer.Format.id("blink-\(kind)", identity)
+        Format.id("blink-\(kind)", identity)
     }
 
     /// A text's letters while they fade, by the outlines they're clipped to once they've come: a browser sets text a
@@ -152,9 +152,9 @@ extension SVGRenderer.Drawing {
             SVGRenderer.element(
                 "path",
                 [
-                    .plain("d=\"\(SVGRenderer.Format.path(letter))\""),
+                    .plain("d=\"\(Format.path(letter))\""),
                     attribute(
-                        "opacity", keys(opacity, timing: timing).map { SVGRenderer.Format.number($0.value) }),
+                        "opacity", keys(opacity, timing: timing).map { Format.number($0.value) }),
                 ])
         }
         return SVGRenderer.element("g", moves.isEmpty ? [] : [transform(moves)], holding: pieces.joined())
@@ -172,7 +172,7 @@ extension SVGRenderer.Drawing {
                 timing: timing, moved: moved)
         case .letters(let letters):
             SVGRenderer.element(
-                "path", [.plain("d=\"\(letters.map(SVGRenderer.Format.path).joined(separator: " "))\"")] + moved)
+                "path", [.plain("d=\"\(letters.map(Format.path).joined(separator: " "))\"")] + moved)
         }
     }
 

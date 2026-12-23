@@ -112,7 +112,7 @@ extension Rect {
 extension SVGRenderer.Drawing {
     /// The corners' radius of a shape over the scene, while it's a rounded rectangle filling its frame; none when it's
     /// ever anything else.
-    private func filling(_ shape: Layer.Shape, layer: Layer, timing: Timing) -> SVGRenderer.Keys<Distance>? {
+    private func filling(_ shape: Layer.Shape, layer: Layer, timing: Timing) -> Keys<Distance>? {
         guard shape.coats.count == 1, shape.coats[0].stroke == nil,
             let rects = rectangles(shape.outline, size: layer.size, timing: timing),
             rects.moments.indices.allSatisfy({ index in
@@ -141,10 +141,10 @@ extension SVGRenderer.Drawing {
     /// pieces, exact as it grows; any other's is made from what its drawing covers, as the pixel renderers make theirs.
     func glass(_ look: Glass, over shape: String, layer: Layer, filter index: Int, timing: Timing) -> String {
         let optics = GlassOptics(look.variant)
-        let name = "\(SVGRenderer.Format.id("blink-glass", layer.identity))-\(index)"
+        let name = "\(Format.id("blink-glass", layer.identity))-\(index)"
         let sizes = keys(layer.size, timing: timing)
         // The corners' radius of a box, or of a shape that's one: a rounded rectangle always filling its frame.
-        let box: SVGRenderer.Keys<Distance>? =
+        let box: Keys<Distance>? =
             switch layer.content {
             case .shape(let shape): filling(shape, layer: layer, timing: timing)
             default: nil
@@ -154,7 +154,7 @@ extension SVGRenderer.Drawing {
         )
         // Its shape's measures over time: one, or followed moment by moment while its corners or its size across
         // change, as its map changes with them.
-        let measures: SVGRenderer.Keys<Measures> =
+        let measures: Keys<Measures> =
             box.map { box in
                 let fixed =
                     box.values.count == 1
@@ -182,7 +182,7 @@ extension SVGRenderer.Drawing {
             SVGRenderer.element(
                 "feGaussianBlur",
                 [
-                    attribute("stdDeviation", softness.map { SVGRenderer.Format.number($0) }),
+                    attribute("stdDeviation", softness.map { Format.number($0) }),
                     .plain("in=\"SourceGraphic\" result=\"\(lightens ? "core" : "soft")\""),
                 ])
         ]
@@ -191,7 +191,7 @@ extension SVGRenderer.Drawing {
                 SVGRenderer.element(
                     "feGaussianBlur",
                     [
-                        attribute("stdDeviation", halo.map { SVGRenderer.Format.number($0.softness) }),
+                        attribute("stdDeviation", halo.map { Format.number($0.softness) }),
                         .plain("in=\"SourceGraphic\" result=\"halo\""),
                     ])
                     + "<feBlend in=\"halo\" in2=\"core\" mode=\"lighten\" result=\"lighter\"/>"
@@ -199,8 +199,8 @@ extension SVGRenderer.Drawing {
                         "feComposite",
                         [
                             .plain("in=\"core\" in2=\"lighter\" operator=\"arithmetic\" k1=\"0\" k4=\"0\""),
-                            attribute("k2", halo.map { SVGRenderer.Format.number(1 - $0.share) }),
-                            attribute("k3", halo.map { SVGRenderer.Format.number($0.share) }),
+                            attribute("k2", halo.map { Format.number(1 - $0.share) }),
+                            attribute("k3", halo.map { Format.number($0.share) }),
                             .plain("result=\"soft\""),
                         ]))
         }
@@ -209,7 +209,7 @@ extension SVGRenderer.Drawing {
         var drawnOutline = ""
         var drawnLight = ""
         let bend =
-            "<feDisplacementMap in=\"soft\" in2=\"map\" scale=\"\(SVGRenderer.Format.number(Map.reach * 2))\" "
+            "<feDisplacementMap in=\"soft\" in2=\"map\" scale=\"\(Format.number(Map.reach * 2))\" "
             + "xChannelSelector=\"R\" yChannelSelector=\"G\" result=\"seen\"/>"
         // A box whose size or corners move gets its map in nine pieces, which stay exact as it grows; any other glass
         // gets its whole map at once, one picture, made once: far less for a browser to do each frame.
@@ -227,7 +227,7 @@ extension SVGRenderer.Drawing {
         {
             let pictures = Self.pictures(of: built)
             // Its whole map at once, and its outline beside it unless it's a box, whose outline is drawn as a line.
-            let f = SVGRenderer.Format.number
+            let f = Format.number
             let place =
                 "x=\"\(f(pictures.origin.x, 3))\" y=\"\(f(pictures.origin.y, 3))\" "
                 + "width=\"\(f(pictures.size.width, 3))\" height=\"\(f(pictures.size.height, 3))\""
@@ -255,7 +255,7 @@ extension SVGRenderer.Drawing {
         // moves glass a third slower for them. A lightness, sRGB's, lifted on a line, each channel's distance from it
         // kept times a saturation, fitted to the same colours; for glass of each size it takes. It clamps, as a screen
         // does.
-        func n(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 5) }
+        func n(_ value: Double) -> String { Format.number(value, decimals: 5) }
         let weights = [0.2126, 0.7152, 0.0722]
         let luma = (0..<3).map { _ in weights.map(n).joined(separator: " ") + " 0 0" }.joined(separator: " ")
         func matrix(_ rows: [[Double]], plus offset: Double = 0) -> String {
@@ -345,7 +345,7 @@ extension SVGRenderer.Drawing {
     private func shadow(_ optics: GlassOptics, of layer: Layer, over shape: String, name: String) -> String {
         let (darkness, softness, drop) = optics.shadow
         guard darkness > 0 else { return "" }
-        let f = SVGRenderer.Format.number
+        let f = Format.number
         return SVGRenderer.element(
             "filter",
             [.plain("id=\"\(name)-shadow\"")] + region(of: layer, reading: 0) { _ in 3 * softness + drop },
@@ -404,7 +404,7 @@ extension SVGRenderer.Drawing {
             stepping(
                 name,
                 zip(sides.moments, held).reduce(into: []) { steps, side in
-                    let value = SVGRenderer.Format.number(value(side.1))
+                    let value = Format.number(value(side.1))
                     if steps.last?.1 != value { steps.append((side.0, value)) }
                 })
         }
@@ -418,11 +418,11 @@ extension SVGRenderer.Drawing {
     /// at its sides, lighter at its top and bottom. Along a rounded box's edge the way it faces up or down follows
     /// only how high the edge is, so a gradient top to bottom draws it.
     private func outline(
-        name: String, measures: SVGRenderer.Keys<Measures>, sizes: SVGRenderer.Keys<Size>, timing: Timing
+        name: String, measures: Keys<Measures>, sizes: Keys<Size>, timing: Timing
     ) -> String {
         let first = measures.values[0]
         let (h, r) = (first.size.height.points, first.corner)
-        func n(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 4) }
+        func n(_ value: Double) -> String { Format.number(value, decimals: 4) }
         var stops: [(Double, Double)] = []
         if r < 0.5 {
             stops = [
@@ -493,7 +493,7 @@ extension SVGRenderer.Drawing {
             pixels[index * 4 + 3] = UInt8(min(255, (Double(map.bending[index * 3 + 2]) / 2).rounded()))
         }
         return "data:image/png;base64,"
-            + SVGRenderer.Format.base64(
+            + Format.base64(
                 SVGRenderer.PNG.file(width: map.columns, height: map.rows, channels: 4, pixels: pixels))
     }
 
@@ -504,7 +504,7 @@ extension SVGRenderer.Drawing {
     ) {
         var outline = [UInt8](repeating: 0, count: map.columns * map.rows * 4)
         for (index, darkness) in map.outline.enumerated() { outline[index * 4 + 3] = darkness }
-        func url(_ file: [UInt8]) -> String { "data:image/png;base64," + SVGRenderer.Format.base64(file) }
+        func url(_ file: [UInt8]) -> String { "data:image/png;base64," + Format.base64(file) }
         return (
             url(SVGRenderer.PNG.file(width: map.columns, height: map.rows, pixels: map.bending)),
             url(SVGRenderer.PNG.file(width: map.columns, height: map.rows, channels: 4, pixels: outline)), map.origin,
@@ -528,13 +528,13 @@ extension SVGRenderer.Drawing {
         let timings = timings(along: backdrop.chain)
         func copies(_ level: Int) -> String {
             backdrop.levels[level].copied.map {
-                "<use href=\"#\(SVGRenderer.Format.id("blink-layer", $0.identity))\"/>"
+                "<use href=\"#\(Format.id("blink-layer", $0.identity))\"/>"
             }.joined()
         }
-        let f = SVGRenderer.Format.number
+        let f = Format.number
         var context =
             "<rect width=\"\(f(scene.size.width.points, 2))\" height=\"\(f(scene.size.height.points, 2))\" "
-            + "fill=\"\(SVGRenderer.Format.color(scene.background))\"/>" + copies(0)
+            + "fill=\"\(Format.color(scene.background))\"/>" + copies(0)
         for level in 1..<backdrop.chain.count {
             let holder = backdrop.chain[level - 1]
             context =
@@ -548,22 +548,22 @@ extension SVGRenderer.Drawing {
     /// as exact as it is, its scale's inverse followed sample by sample, as 1/s isn't a curve between keys.
     private func inverse(_ layer: Layer, timing: Timing, holding content: String) -> String {
         let scale = keys(layer.scale, timing: timing)
-        let inverseScale: SVGRenderer.Keys<String> =
+        let inverseScale: Keys<String> =
             scale.values.count == 1
-            ? .constant(SVGRenderer.Format.number(1 / scale.values[0].factor, decimals: 6))
+            ? .constant(Format.number(1 / scale.values[0].factor, decimals: 6))
             : keys(
                 Animated<Double>.function { 1 / layer.scale.value(at: $0, inputs).factor }, timing: timing
-            ).map { SVGRenderer.Format.number($0, decimals: 6) }
-        let parts: [(String, SVGRenderer.Keys<String>, String)] = [
-            ("translate", keys(layer.anchor, timing: timing).map(SVGRenderer.Format.point), "0,0"),
+            ).map { Format.number($0, decimals: 6) }
+        let parts: [(String, Keys<String>, String)] = [
+            ("translate", keys(layer.anchor, timing: timing).map(Format.point), "0,0"),
             ("scale", inverseScale, "1"),
             (
                 "rotate",
-                keys(layer.rotation, timing: timing).map { SVGRenderer.Format.number(-$0.degrees, decimals: 3) }, "0"
+                keys(layer.rotation, timing: timing).map { Format.number(-$0.degrees, decimals: 3) }, "0"
             ),
             (
                 "translate",
-                keys(layer.position, timing: timing).map { SVGRenderer.Format.point(Point(x: -$0.x, y: -$0.y)) },
+                keys(layer.position, timing: timing).map { Format.point(Point(x: -$0.x, y: -$0.y)) },
                 "0,0"
             ),
         ]
@@ -584,10 +584,10 @@ extension SVGRenderer.Drawing {
         for (offset, filter) in holder.filters.enumerated() {
             if case .glass = filter { continue }
             drawn = SVGRenderer.element(
-                "g", [.plain("filter=\"url(#\(SVGRenderer.Format.id("blink-filter", holder.identity))-\(offset))\"")],
+                "g", [.plain("filter=\"url(#\(Format.id("blink-filter", holder.identity))-\(offset))\"")],
                 holding: drawn)
         }
-        let opacity = collapsed(keys(holder.opacity, timing: timing).map { SVGRenderer.Format.number($0.value) })
+        let opacity = collapsed(keys(holder.opacity, timing: timing).map { Format.number($0.value) })
         return opacity.values == ["1"]
             ? drawn : SVGRenderer.element("g", [attribute("opacity", opacity)], holding: drawn)
     }
@@ -610,15 +610,14 @@ extension SVGRenderer.Drawing {
     /// The map of a box's bending and light, in nine pieces, so it stays exact while the box grows: four corners
     /// that keep their size, four edges that stretch along themselves, as bending across an edge doesn't change along
     /// it, and a middle that doesn't bend.
-    private func map(measures: SVGRenderer.Keys<Measures>, sizes: SVGRenderer.Keys<Size>, optics: GlassOptics) -> String
-    {
+    private func map(measures: Keys<Measures>, sizes: Keys<Size>, optics: GlassOptics) -> String {
         // While the pieces hold, they're placed by the box's size as it moves; else moment by moment.
         let pieces = measures.map(\.pieces)
         let steady = Set(pieces.values).count == 1
-        let places: SVGRenderer.Keys<Size> = steady ? sizes : measures.map(\.size)
+        let places: Keys<Size> = steady ? sizes : measures.map(\.size)
         let made = Dictionary(Set(pieces.values).map { ($0, Map.Rim($0, optics: optics)) }) { first, _ in first }
-        func number(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 3) }
-        func place(_ piece: Map.Piece, _ part: (Size, Map.Pieces) -> Double) -> SVGRenderer.Keys<String> {
+        func number(_ value: Double) -> String { Format.number(value, decimals: 3) }
+        func place(_ piece: Map.Piece, _ part: (Size, Map.Pieces) -> Double) -> Keys<String> {
             if steady { return places.map { number(part($0, pieces.values[0])) } }
             return measures.map { number(part($0.size, $0.pieces)) }
         }

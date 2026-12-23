@@ -19,7 +19,7 @@ extension Movable {
 
 struct PageAnimationTests {
     static func css(
-        playing: SVGRenderer.Playing = .loop, _ motion: (PageElement) -> PageElement
+        playing: Playback = .loop, _ motion: (PageElement) -> PageElement
     ) -> String {
         PageAnimation(over: .seconds(8), playing: playing, motion).css
     }
@@ -54,6 +54,15 @@ struct PageAnimationTests {
         #expect(
             drawing.contains(fade)
                 && drawing.contains("32%{transform:translate(0px,8px)}38%{transform:translate(0px,0px)}"))
+    }
+
+    /// A spring past an opacity of 1 is stopped there before another opacity takes its share of it, as a scene's is.
+    @Test func opacitiesMultiplyAsAScenesDo() {
+        func both<Value: Movable>(_ element: Value) -> Value.Moved {
+            element.opacity(Track(0).spring(to: 1, over: .seconds(8))).opacity(0.5)
+        }
+        let values = Self.css { both($0) }.matches(of: /opacity:([0-9.]+)/).compactMap { Double($0.output.1) }
+        #expect(values.max() == 0.5 && values.contains { 0 < $0 && $0 < 0.5 })
     }
 
     @Test func motionsAddUp() {
@@ -104,6 +113,12 @@ struct OffsetTests {
         #expect(Self.center(dot.at(across).offset(x: 10), at: half) == Point(x: 160, y: 100))
         #expect(Self.center(dot.at(Point(x: 100, y: 100)).offset(down), at: half) == Point(x: 100, y: 120))
         #expect(Self.center(dot.at(across).offset(down), at: half) == Point(x: 150, y: 120))
+        // However many of them move, each is only one more to add.
+        let steps = (1...10).reduce(Track(Point.zero)) {
+            $0.linear(to: Point(x: Double($1), y: 0), over: .milliseconds(100))
+        }
+        let all = (1...8).reduce(dot.at(across).offset(x: 0)) { element, _ in element.offset(steps) }
+        #expect(Self.center(all, at: half).map { abs($0.x - 190) < 1e-9 } == true)
         // Scaled and turned around where it is by then, both its moves as they were.
         #expect(
             Self.center(dot.at(across).offset(down).scale(2).rotation(.degrees(90)), at: half)

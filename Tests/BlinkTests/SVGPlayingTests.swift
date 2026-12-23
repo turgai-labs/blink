@@ -72,7 +72,7 @@ struct SVGPlayingTests {
         (1200.456, "1200.46"), (-99.999, "-100"), (.infinity, "0"),
     ])
     func numbersAreAsShortAsTheyCanBe(value: Double, text: String) {
-        #expect(SVGRenderer.Format.number(value) == text)
+        #expect(Format.number(value) == text)
     }
 }
 

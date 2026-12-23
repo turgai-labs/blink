@@ -9,6 +9,10 @@ public import Elementary
 ///     style { arrives }
 ///     p(.class("bubble"), .animated(arrives)) { reply }
 ///
+/// Its styles are written by the page: once, as writing them again only repeats them, and without them nothing moves. An
+/// element has one animation, as CSS gives an element one list of them: two motions at once are one `PageAnimation`,
+/// its modifiers those of both.
+///
 /// Any rule of the page's own for the element's `animation` wins over it. While it plays, the element's `translate`,
 /// `scale`, `rotate` and `opacity` are the animation's; its `transform` is still the page's.
 public struct PageAnimation: HTML, Sendable {
@@ -17,19 +21,19 @@ public struct PageAnimation: HTML, Sendable {
     let css: String
 
     public init(
-        over length: Length, playing: SVGRenderer.Playing = .loop, _ motion: (PageElement) -> PageElement
+        over length: Length, playing: Playback = .loop, _ motion: (PageElement) -> PageElement
     ) {
-        let keying = SVGRenderer.Keying(length: length, sampling: 30, inputs: .none)
+        let keying = Keying(length: length, sampling: 30, inputs: .none)
         let keyframes = motion(PageElement()).courses(by: keying).map { $0.keyframes(on: "*") }
         let animation =
             switch playing {
-            case .loop: "animation:\(SVGRenderer.Format.number(length.seconds))s linear infinite both"
-            case .once: "animation:\(SVGRenderer.Format.number(length.seconds))s linear both"
+            case .loop: "animation:\(Format.number(length.seconds))s linear infinite both"
+            case .once: "animation:\(Format.number(length.seconds))s linear both"
             case .scrolling(let section): section.animation
             }
         let names = keyframes.isEmpty ? "none" : keyframes.map { $0.name }.joined(separator: ",")
         let style = "\(animation);animation-name:\(names)"
-        name = "blink-\(SVGRenderer.Format.hash(style))"
+        name = "blink-\(Format.hash(style))"
         css = ":where(.\(name)){\(style)}" + keyframes.map { $0.rule }.joined()
     }
 
@@ -73,9 +77,8 @@ public struct PageElement: Movable {
 
     /// Each CSS property that changes it, on its own, so each keeps its own moments and curves. CSS moves an element,
     /// then turns it, then scales it, as a layer is.
-    func courses(by keying: SVGRenderer.Keying) -> [SVGRenderer.CSSCourse] {
-        typealias Format = SVGRenderer.Format
-        let all: [(property: String, keys: SVGRenderer.Keys<String>, none: String)] = [
+    func courses(by keying: Keying) -> [CSSCourse] {
+        let all: [(property: String, keys: Keys<String>, none: String)] = [
             (
                 "translate",
                 keying.keys(offset, timing: .scene).map { "\(Format.number($0.x))px \(Format.number($0.y))px" },
@@ -89,6 +92,6 @@ public struct PageElement: Movable {
             ("opacity", keying.keys(opacity, timing: .scene).map { Format.number($0.value) }, "1"),
         ]
         return all.map { ($0.property, $0.keys.collapsed, $0.none) }.filter { $0.1.values != [$0.2] }
-            .map { SVGRenderer.CSSCourse($0.0, $0.1, length: keying.length, layer: nil) }
+            .map { CSSCourse($0.0, $0.1, length: keying.length, layer: nil) }
     }
 }

@@ -129,6 +129,9 @@ extension Volume: Interpolatable {
     public static func interpolate(_ from: Volume, _ to: Volume, _ progress: Double) -> Volume {
         Volume(clamping: .interpolate(from.value, to.value, progress))
     }
+    public static func isFree(_ from: Volume, _ to: Volume, within reach: ClosedRange<Double>?) -> Bool {
+        (0...1).holds(from.value, to.value, within: reach)
+    }
 }
 
 extension Volume: AnimatedConvertible { public var animated: Animated<Volume> { .constant(self) } }

@@ -74,7 +74,7 @@ extension SVGRenderer.Drawing {
             held = []
         case .text, .line: held = []
         }
-        let opacity = collapsed(keys(layer.opacity, timing: timing).map { SVGRenderer.Format.number($0.value) })
+        let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
         can(opacity.values == ["1"] || held.count == 1, "a video that fades together with what's before or behind it")
         let moves = moves(of: layer, timing: timing)
         return held.map { piece in
@@ -100,14 +100,14 @@ extension SVGRenderer.Drawing {
     ) -> String {
         let (width, height) = asset.pixels
         let video =
-            "<video\(asset.preferred.isEmpty ? " src=\"\(SVGRenderer.Format.reference(asset))\"" : "") "
+            "<video\(asset.preferred.isEmpty ? " src=\"\(Format.reference(asset))\"" : "") "
             + "muted autoplay loop playsinline style=\"\(Self.corner);width:\(width)px;height:\(height)px;"
             + "max-width:none\">\(Self.sources(of: asset))</video>"
         let place = placement(of: picture, over: area(of: coat, in: size, timing: timing).drawn)
         let placed = box([("translate", place.move), ("scale", place.scale)], holding: video)
         guard whole(shape.outline, coat, size: size) == nil else { return placed }
         let paths = paths(shape, size: size, timing: timing).map { path in
-            "path('\(SVGRenderer.Format.path(path).replacing(",", with: " "))')"
+            "path('\(Format.path(path).replacing(",", with: " "))')"
         }
         return box("clip-path", collapsed(paths), none: "none", holding: placed)
     }
@@ -117,10 +117,10 @@ extension SVGRenderer.Drawing {
     private static func sources(of asset: VideoAsset) -> String {
         guard !asset.preferred.isEmpty else { return "" }
         return asset.preferred.map { file in
-            let kind = SVGRenderer.Format.kind(of: file.container)
+            let kind = Format.kind(of: file.container)
             let codec = file.codec.map { "; codecs=&quot;\($0)&quot;" } ?? ""
-            return "<source src=\"\(SVGRenderer.Format.reference(file.file, kind: kind))\" type=\"\(kind)\(codec)\">"
-        }.joined() + "<source src=\"\(SVGRenderer.Format.reference(asset))\">"
+            return "<source src=\"\(Format.reference(file.file, kind: kind))\" type=\"\(kind)\(codec)\">"
+        }.joined() + "<source src=\"\(Format.reference(asset))\">"
     }
 
     // MARK: Boxes
@@ -140,8 +140,7 @@ extension SVGRenderer.Drawing {
         }
         return courses.reversed().reduce(content) { box($1, holding: $0) }
     }
-    private func box(_ name: String, _ keys: SVGRenderer.Keys<String>, none: String, holding content: String) -> String
-    {
+    private func box(_ name: String, _ keys: Keys<String>, none: String, holding content: String) -> String {
         keys.values == [none] ? content : box(course(name, keys), holding: content)
     }
     /// What shows and hides it.
@@ -151,7 +150,7 @@ extension SVGRenderer.Drawing {
             return box(course, holding: content)
         }
     }
-    private func box(_ course: SVGRenderer.CSSCourse, holding content: String) -> String {
+    private func box(_ course: CSSCourse, holding content: String) -> String {
         guard let scrolling, course.steps.count > 1 else {
             return
                 "<div style=\"\(Self.boxed);\(course.name):\(course.value(course.steps[0].value, on: "div"))\">\(content)</div>"
@@ -160,9 +159,9 @@ extension SVGRenderer.Drawing {
             + "style=\"\(Self.boxed);animation-name:\(scrolling.name(of: course, on: "div"))\">\(content)</div>"
     }
     private func course(
-        _ name: String, as transform: String? = nil, _ keys: SVGRenderer.Keys<String>
-    ) -> SVGRenderer.CSSCourse {
-        SVGRenderer.CSSCourse(name, transform: transform, keys, length: length, layer: layer)
+        _ name: String, as transform: String? = nil, _ keys: Keys<String>
+    ) -> CSSCourse {
+        CSSCourse(name, transform: transform, keys, length: length, layer: layer)
     }
 
     // MARK: The page
@@ -171,7 +170,7 @@ extension SVGRenderer.Drawing {
     /// `blink-scene`. A video's box is the scene's size in points, scaled to how wide the scene is, so what moves in it
     /// moves as in the drawings.
     func page(_ pieces: [Piece], definitions: String) -> String {
-        let f = { SVGRenderer.Format.number($0) }
+        let f = { Format.number($0) }
         let (width, height) = (f(scene.size.width.points), f(scene.size.height.points))
         let style =
             "<style>:where(.blink-scene){width:100%}.blink-scene>*{position:absolute;left:0;top:0;pointer-events:none}"

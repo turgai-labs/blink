@@ -122,6 +122,6 @@ extension SVGRenderer.Drawing.Map {
                 + "</linearGradient>"
         }
 
-        private func n(_ value: Double) -> String { SVGRenderer.Format.number(value, decimals: 5) }
+        private func n(_ value: Double) -> String { Format.number(value, decimals: 5) }
     }
 }

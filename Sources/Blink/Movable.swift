@@ -4,6 +4,12 @@
 ///     extension Movable {
 ///         func arrives() -> Moved { offset(rise).opacity(fade) }
 ///     }
+///
+/// Whatever is `Movable` moves alike:
+/// - An offset is in the space of what holds it, never scaled or turned by its own scale and turn, and offsets add up.
+/// - Scales and turns are around its anchor, which they leave where it is; scales multiply, and turns add up.
+/// - Opacities multiply, each between 0 and 1 at every moment, even while a spring goes past its end.
+/// - So those given in another order do the same, and none of them changes the layout around it.
 public protocol Movable {
     /// It, moved: what can be moved again.
     associatedtype Moved: Movable where Moved.Moved == Moved

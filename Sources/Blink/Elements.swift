@@ -183,7 +183,7 @@ public struct Node: Element {
     func shifted(by offset: Animated<Point>) -> Node {
         guard !given.contains(where: { $0 > .placement }) else { return wrapped().shifted(by: offset) }
         return changed {
-            $0.placement = .combineLinearly(placement, offset) { $0 + .offset(x: $1.x, y: $1.y) }
+            $0.placement = placement.shifted(by: offset)
             $0.given.insert(.placement)
         }
     }

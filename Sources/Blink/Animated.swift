@@ -84,10 +84,11 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// Every value transformed by a transform that keeps in-betweens in between, as moving, scaling and adding do: a
-    /// track stays a track, its every value transformed, so an output can write it as keyframes.
+    /// track stays a track, its every value transformed, so an output can write it as keyframes. One whose value a limit
+    /// stops on the way, as a spring past an opacity of 1, is transformed as `map` does, after it's stopped.
     @inlinable public func mapLinearly<Other>(_ transform: @escaping (Value) -> Other) -> Animated<Other> {
         switch self {
-        case .track(let track): .track(track.map(transform))
+        case .track(let track) where track.isFree: .track(track.map(transform))
         default: map(transform)
         }
     }
@@ -105,8 +106,9 @@ public enum Animated<Value: Interpolatable> {
     }
 
     /// Two values made one by a function that keeps in-betweens of either in between, as adding and multiplying do: while
-    /// one of them holds still, the other's track stays a track.
-    @inlinable public static func combineLinearly<A, B>(
+    /// one of them holds still, the other's track stays a track where `mapLinearly` keeps one. For Blink's own modules,
+    /// as only who writes the function knows that it does.
+    package static func combineLinearly<A, B>(
         _ a: Animated<A>, _ b: Animated<B>, _ combined: @escaping (A, B) -> Value
     ) -> Animated {
         switch (a, b) {
@@ -167,6 +169,23 @@ public enum Animated<Value: Interpolatable> {
                 moments: Derived<Value>.union(Derived<Value>.union(moments, other.moments), progress.moments),
                 values: { values + other.values },
                 read: { Value.interpolate(value(at: $0, $1), other.value(at: $0, $1), progress.value(at: $0, $1)) }))
+    }
+}
+
+extension Animated<Placement> {
+    /// Moved by an offset, as it moves itself. An offset is only added, so what the placement refers to is all there is
+    /// to know of it: its values are the placement's, not each of them with each of the offset's.
+    func shifted(by offset: Animated<Point>) -> Animated {
+        func shift(_ placement: Placement, _ point: Point) -> Placement { placement + .offset(x: point.x, y: point.y) }
+        return switch (self, offset) {
+        case (.constant(let still), _): offset.mapLinearly { shift(still, $0) }
+        case (_, .constant(let still)): mapLinearly { shift($0, still) }
+        default:
+            .derived(
+                Derived(
+                    moments: Derived<Placement>.union(moments, offset.moments), values: { values },
+                    read: { shift(value(at: $0, $1), offset.value(at: $0, $1)) }))
+        }
     }
 }
 
