@@ -5,7 +5,7 @@ import PackageDescription
 /// own, so Blink's main package needs neither JavaScriptKit nor the macros it brings.
 let package = Package(
     name: "BlinkWebCanvas",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v27)],
     products: [.library(name: "BlinkWebCanvas", targets: ["BlinkWebCanvas"])],
     dependencies: [
         .package(name: "blink", path: ".."),

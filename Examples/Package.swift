@@ -5,7 +5,7 @@ import PackageDescription
 /// what runs lives here, and Blink's own package holds only its libraries.
 let package = Package(
     name: "BlinkExamples",
-    platforms: [.macOS(.v26)],
+    platforms: [.macOS(.v27)],
     products: [
         // The demo's scenes: a library, so Xcode can preview them, which it can't do in an executable.
         .library(name: "DemoScenes", targets: ["DemoScenes"])

@@ -13,8 +13,9 @@ extension SVGRenderer {
             header += [8, channels == 4 ? 6 : 2, 0, 0, 0]  // 8 bits, RGB(A), deflate, adaptive filters, no interlace
             let stride = width * channels
             let pixels = pixels.span
-            var rows = [UInt8](repeating: 0, count: height * (stride + 1))
-            var (sub, up) = ([UInt8](repeating: 0, count: stride), [UInt8](repeating: 0, count: stride))
+            var rows = UniqueArray<UInt8>(repeating: 0, count: height * (stride + 1))
+            var sub = UniqueArray<UInt8>(repeating: 0, count: stride)
+            var up = UniqueArray<UInt8>(repeating: 0, count: stride)
             for row in 0..<height {
                 let start = row * stride
                 // Each byte less the one a pixel before it, or the one above it: whichever leaves less, as flat
@@ -25,25 +26,26 @@ extension SVGRenderer {
                     let above = pixels.extracting(start - stride..<start)
                     for index in 0..<stride { up[index] = line[index] &- above[index] }
                 }
-                let useUp = row > 0 && cost(up) < cost(sub)
+                let useUp = row > 0 && cost(up.span) < cost(sub.span)
                 let at = row * (stride + 1)
                 rows[at] = useUp ? 2 : 1
-                rows.replaceSubrange((at + 1)..<(at + 1 + stride), with: useUp ? up : sub)
+                for index in 0..<stride { rows[at + 1 + index] = useUp ? up[index] : sub[index] }
             }
             return [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A] + chunk("IHDR", header)
-                + chunk("IDAT", zlib(rows)) + chunk("IEND", [])
+                + chunk("IDAT", zlib(rows.span)) + chunk("IEND", [])
         }
 
         /// How much a filtered row leaves: each byte by how far it is from none, either way.
-        private static func cost(_ row: [UInt8]) -> Int {
-            row.reduce(0) { $0 + Int(min($1, 0 &- $1)) }
+        private static func cost(_ row: Span<UInt8>) -> Int {
+            var cost = 0
+            for index in row.indices { cost += Int(min(row[index], 0 &- row[index])) }
+            return cost
         }
 
         /// Bytes as a zlib stream: one deflate block in its fixed codes, each run of a byte repeating the one before
         /// it written as a match one back.
-        private static func zlib(_ bytes: [UInt8]) -> [UInt8] {
+        private static func zlib(_ bytes: Span<UInt8>) -> [UInt8] {
             let (codes, lengths, bases, extras) = (Self.codes, Self.lengths, Self.bases, Self.extras)
-            let bytes = bytes.span
             var out: [UInt8] = [0x78, 0x01]
             out.reserveCapacity(bytes.count / 4 + 16)
             // Bits gathered in a word, the first in its lowest, written out a byte at a time.

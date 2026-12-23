@@ -57,7 +57,7 @@ public struct GlassMap {
         let reach = Self.reach
         var bending = [UInt8](repeating: 0, count: columns * rows * 3)
         var outline = [UInt8](repeating: 0, count: columns * rows)
-        var near = [Bool](repeating: false, count: columns)
+        var near = UniqueArray(repeating: false, count: columns)
         for row in 0..<rows {
             let (above, below) = (max(0, row - 1), min(rows - 1, row + 1))
             // Whether each column is covered in this row or the ones beside it.
@@ -104,22 +104,26 @@ public struct GlassMap {
     }
 
     /// Numbers over a map's pixels, row by row, each row filled up to whole eights: eight neighbours are worked on at
-    /// once.
-    private struct Grid {
+    /// once. There's only ever one of each, so it's written to without asking whether it's shared.
+    private struct Grid: ~Copyable {
         typealias Eight = SIMD8<Double>
 
         let rows: Int
         /// How many eights a row takes.
         let stride: Int
-        private(set) var eights: [Eight]
+        private(set) var eights: UniqueArray<Eight>
 
         init(columns: Int, rows: Int) {
             (self.rows, stride) = (rows, (columns + 7) / 8)
-            eights = Array(repeating: .zero, count: stride * rows)
+            eights = UniqueArray(repeating: .zero, count: stride * rows)
         }
 
         /// The biggest of them.
-        var biggest: Double { eights.reduce(Eight.zero, pointwiseMax).max() }
+        var biggest: Double {
+            var most = Eight.zero
+            for index in eights.indices { most = pointwiseMax(most, eights[index]) }
+            return most.max()
+        }
 
         subscript(row: Int, column: Int) -> Double {
             get { eights[row * stride + column >> 3][column & 7] }
@@ -155,8 +159,10 @@ public struct GlassMap {
         down.update((0..<(rows - 1)).reversed(), from: 1) { here, below in pointwiseMin(here, below + 1) }
         // Along a row, each covered run with the uncovered pixels beside it, which are nearer than any past them.
         var squared = Grid(columns: columns, rows: rows)
-        var (f, result) = ([Double](repeating: 0, count: columns), [Double](repeating: 0, count: columns))
-        var (v, z) = ([Int](repeating: 0, count: columns), [Double](repeating: 0, count: columns + 1))
+        var f = UniqueArray(repeating: 0.0, count: columns)
+        var result = UniqueArray(repeating: 0.0, count: columns)
+        var v = UniqueArray(repeating: 0, count: columns)
+        var z = UniqueArray(repeating: 0.0, count: columns + 1)
         for row in 0..<rows {
             var column = 0
             while column < columns {
@@ -181,10 +187,12 @@ public struct GlassMap {
 
     /// One line's, of the first `n` of `f` into `result`, in room each line uses again.
     private static func line(
-        _ f: [Double], _ n: Int, into result: inout [Double], _ v: inout [Int], _ z: inout [Double]
+        _ f: borrowing UniqueArray<Double>, _ n: Int, into result: inout UniqueArray<Double>,
+        _ v: inout UniqueArray<Int>, _ z: inout UniqueArray<Double>
     ) {
         var k = 0
-        (z[0], z[1]) = (-.infinity, .infinity)
+        z[0] = -.infinity
+        z[1] = .infinity
         var first = 0
         while first < n, f[first] == .infinity { first += 1 }
         guard first < n else {
@@ -199,7 +207,9 @@ public struct GlassMap {
                 s = ((f[q] + Double(q * q)) - (f[v[k]] + Double(v[k] * v[k]))) / Double(2 * q - 2 * v[k])
             }
             k += 1
-            (v[k], z[k], z[k + 1]) = (q, s, .infinity)
+            v[k] = q
+            z[k] = s
+            z[k + 1] = .infinity
         }
         k = 0
         for q in 0..<n {
@@ -223,14 +233,15 @@ public struct GlassMap {
 
     /// Distances, from squared ones, softened as a Gaussian of a deviation in pixels, across then down, the edges held:
     /// where a squared one is below a limit, and right beside there, which is where it's read.
-    private static func softened(_ squared: Grid, below limit: Double, columns: Int, sigma: Double) -> Grid {
+    private static func softened(_ squared: borrowing Grid, below limit: Double, columns: Int, sigma: Double) -> Grid {
         let reach = Int((3 * sigma).rounded(.up))
         let raw = (-reach...reach).map { falling(Double($0 * $0) / (2 * sigma * sigma)) }
         let total = raw.reduce(0, +)
         let weights = raw.map { $0 / total }
-        var (across, smooth) = (Grid(columns: columns, rows: squared.rows), Grid(columns: columns, rows: squared.rows))
+        var across = Grid(columns: columns, rows: squared.rows)
+        var smooth = Grid(columns: columns, rows: squared.rows)
         // Each row copied with its ends held out past it, so no tap needs a check.
-        var line = [Double](repeating: 0, count: squared.stride * 8 + 2 * reach)
+        var line = UniqueArray(repeating: 0.0, count: squared.stride * 8 + 2 * reach)
         for row in 0..<squared.rows {
             for at in 0..<squared.stride {
                 let distances = squared[row, eight: at].squareRoot()
@@ -245,15 +256,15 @@ public struct GlassMap {
                 across[row, eight: at] = sum
             }
         }
-        func isRead(_ row: Int, _ at: Int) -> Bool {
+        func isRead(_ squared: borrowing Grid, _ row: Int, _ at: Int) -> Bool {
             guard row >= 0, row < squared.rows, at >= 0, at < squared.stride else { return false }
             let distances = squared[row, eight: at]
             return any((distances .> 0) .& (distances .< limit))
         }
         for row in 0..<squared.rows {
             for at in 0..<smooth.stride
-            where isRead(row, at) || isRead(row - 1, at) || isRead(row + 1, at) || isRead(row, at - 1)
-                || isRead(row, at + 1)
+            where isRead(squared, row, at) || isRead(squared, row - 1, at) || isRead(squared, row + 1, at)
+                || isRead(squared, row, at - 1) || isRead(squared, row, at + 1)
             {
                 var sum = Grid.Eight.zero
                 for tap in weights.indices {

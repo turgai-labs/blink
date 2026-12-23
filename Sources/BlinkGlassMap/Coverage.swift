@@ -33,9 +33,11 @@ public struct Coverage {
     /// wherever they've wound round.
     public mutating func fill(_ paths: [Layer.Path], _ place: Layer.Transform) {
         let edges = paths.flatMap { Self.edges(of: $0, place) }
+        // One list, for each row again.
+        var crossings: [(x: Double, winding: Int)] = []
         for row in 0..<rows {
             let y = middle(0, row).y
-            var crossings: [(x: Double, winding: Int)] = []
+            crossings.removeAll(keepingCapacity: true)
             for (a, b) in edges where (a.y <= y) != (b.y <= y) {
                 crossings.append((a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y), b.y > a.y ? 1 : -1))
             }
