@@ -11,6 +11,16 @@ struct Space {
     let names: [String: Place]
     /// The scene's last moment.
     let end: Moment
+    /// Whether each position and anchor worked out from others holds still.
+    private var still: [Part: Bool] = [:]
+
+    init(layers: [Laid], places: [Identity: Place], names: [String: Place], end: Moment) {
+        (self.layers, self.places, self.names, self.end) = (layers, places, names, end)
+        for index in layers.indices where layers[index].placement != nil {
+            findStill(.position(Place(index: index)))
+            findStill(.anchor(Place(index: index)))
+        }
+    }
 
     /// Which of the layers one is: its place among them, so what's known of it is read without going by its whole
     /// identity, a path, each time.
@@ -61,21 +71,24 @@ struct Space {
     // MARK: Courses
 
     /// Where a layer's anchor is in its parent's space.
-    func position(of place: Place) -> Course<Point> { course(of: positioning(of: place)) }
+    func position(of place: Place) -> Course<Point> {
+        course(of: positioning(of: place)) { $0.position(of: place, at: $1) }
+    }
 
     /// Where a layer's anchor is in its own space: a point of its frame, or the point it's on.
     func anchor(of place: Place) -> Course<Point> {
         switch layers[place.index].anchoring {
         case .frame(let anchor): .own(layers[place.index].size.mapLinearly { Self.point(anchor, of: $0) })
-        case .on(let placement): course(of: anchoring(of: place, on: placement))
+        case .on(let placement):
+            course(of: anchoring(of: place, on: placement)) { $0.anchor(of: place, at: $1) }
         }
     }
 
     /// A placement in the space of what holds a layer: what a line's points are.
     func resolve(_ placement: Placement, for place: Place) -> Course<Point> {
-        course(
-            of: Placing(
-                placement: .constant(placement), slot: .zero, space: layers[place.index].parent, layer: place))
+        let placing = Placing(
+            placement: .constant(placement), slot: .zero, space: layers[place.index].parent, layer: place)
+        return course(of: placing) { $0.point(of: placing, at: $1) }
     }
 
     func positioning(of place: Place) -> Placing {
@@ -94,35 +107,69 @@ struct Space {
 
     /// A placement's course. While nothing it refers to moves it's on the layer's own time, and a track stays a track.
     /// Otherwise it's looked up at the scene's moment, the one every element shares.
-    private func course(of placing: Placing) -> Course<Point> {
-        let read = reads(of: placing)
-        if holdsStill(placing, reading: read) {
-            // Nothing it refers to moves, so where those are at one moment is where they always are.
-            return .own(
-                placing.placement.mapLinearly { value in
-                    var evaluation = Evaluation(in: self, .none)
-                    return evaluation.point(value, of: placing, at: .start)
-                })
+    private func course(of placing: Placing, _ read: @escaping (inout Evaluation, Moment) -> Point) -> Course<Point> {
+        guard refersToStill(placing) else {
+            return .following(Followed(in: self, changes: { changes(of: placing) }, read))
         }
-        let timing = layers[placing.layer.index].timing
-        let changes = Changes.union(
-            [timing.onScene(placing.placement.changes, until: end)]
-                + read.filter { !$0.changes.moments.isEmpty }.map {
-                    layers[$0.layer.index].timing.onScene($0.changes, until: end)
-                })
-        return .following(
-            .function(changing: changes) { scene, inputs in
-                var evaluation = Evaluation(in: self, inputs)
-                return evaluation.point(of: placing, at: scene)
+        // Nothing it refers to moves, so where those are at one moment is where they always are.
+        return .own(
+            placing.placement.mapLinearly { value in
+                var evaluation = Evaluation(in: self, .none)
+                return evaluation.point(value, of: placing, at: .start)
             })
     }
 
-    /// Whether all it refers to is known ahead, and none of that ever moves.
-    private func holdsStill(_ placing: Placing, reading read: [Read]) -> Bool {
+    // MARK: What holds still
+
+    /// Whether all a placement refers to is known ahead, and none of that ever moves.
+    private func refersToStill(_ placing: Placing) -> Bool {
         switch placing.placement {
-        case .constant, .track: read.allSatisfy { $0.isConstant }
+        case .constant, .track: parts(of: placing).allSatisfy { isStill($0) }
         case .input, .derived: false
         }
+    }
+
+    private func isStill(_ part: Part) -> Bool {
+        switch part {
+        // One that isn't known yet is being found, for something it's placed by itself: constants placed by each
+        // other, which stop as they're worked out.
+        case .position, .anchor: still[part] ?? true
+        case .size, .scale, .rotation, .start: read(part).isConstant
+        }
+    }
+
+    /// Finds whether a part holds still, after all it's worked out from: each once, however many are placed by it.
+    private mutating func findStill(_ part: Part) {
+        let placing: Placing
+        switch part {
+        case .position(let place): placing = positioning(of: place)
+        case .anchor(let place):
+            guard case .on(let placement) = layers[place.index].anchoring else {
+                still[part] = layers[place.index].size.isConstant
+                return
+            }
+            placing = anchoring(of: place, on: placement)
+        case .size, .scale, .rotation, .start: return
+        }
+        guard still[part] == nil else { return }
+        still[part] = placing.placement.isConstant
+        guard placing.placement.isConstant else { return }
+        for other in parts(of: placing) {
+            findStill(other)
+            guard isStill(other) else {
+                still[part] = false
+                return
+            }
+        }
+    }
+
+    /// Where a placement worked out from others changes in the scene.
+    private func changes(of placing: Placing) -> Changes {
+        .union(
+            [layers[placing.layer.index].timing.onScene(placing.placement.changes, until: end)]
+                + reads(of: placing).filter { !$0.changes.moments.isEmpty }.map {
+                    layers[$0.layer.index].timing.onScene($0.changes, until: end)
+                })
     }
 
     // MARK: What's read
@@ -206,8 +253,12 @@ struct Space {
             }
             values = (moments + between).map { derived.value(at: $0, .none) }
         }
-        // A name nothing has is only wrong of a function if it's read there, which these moments may never be.
-        let isSeen = if case .derived = placing.placement { true } else { false }
+        // A name nothing has is only wrong of an input or a function if it's what's read, which these may never be.
+        let isSeen =
+            switch placing.placement {
+            case .constant, .track: false
+            case .input, .derived: true
+            }
         return values.flatMap { value in
             (Self.isInScene(value) ? carrying(from: nil, to: placing.space) : [])
                 + value.weights.keys.filter { !isSeen || isKnown($0) }.flatMap { parts(of: $0, in: placing) }
@@ -281,9 +332,10 @@ struct Space {
     /// a layer can be anchored on a point inside itself; then into those holding the other, outermost first.
     func way(from source: Place?, to destination: Place?) -> (out: [Place], into: [Place]) {
         if source == destination { return ([], []) }
+        // Both end with the layers that hold both.
         let (out, into) = (layers.ancestors(of: source), layers.ancestors(of: destination))
-        let common = out.first { into.contains($0) }
-        return (Array(out.prefix { $0 != common }), into.prefix { $0 != common }.reversed())
+        let shared = zip(out.reversed(), into.reversed()).prefix { $0 == $1 }.count
+        return (Array(out.dropLast(shared)), into.dropLast(shared).reversed())
     }
 
     /// An element's frame as the scene sees it at a moment.
@@ -318,22 +370,29 @@ extension [Space.Laid] {
     }
 }
 
-/// Points of a space worked out for one picture's moment and inputs. It's made to work something out and then gone:
+/// Points of a space worked out for one picture, or for one value read alone. It's made to work something out and then gone:
 /// the space keeps nothing of it.
 struct Evaluation {
     private let space: Space
-    private let inputs: Inputs
+    let inputs: Inputs
     /// What's being worked out now, each for the one before it: come to again, it would never end.
     private var steps: [Step] = []
     /// What's been worked out, for all that's placed by the same thing: without it, each of a chain placed by the two
     /// before it would double the work.
     private var found: [Step: Point] = [:]
+    /// Where each layer's space sits at a moment, for all that's carried through it.
+    private var transforms: [Carried: Transform] = [:]
 
     /// A point of a layer at a moment of the scene's. The moment is part of what it is: what a layer that starts later
     /// refers to is read as it is at its start until then, so one picture can need a layer at two moments.
     private struct Step: Hashable {
         enum Point: Hashable { case position, anchor }
         let point: Point
+        let layer: Space.Place
+        let moment: Moment
+    }
+
+    private struct Carried: Hashable {
         let layer: Space.Place
         let moment: Moment
     }
@@ -410,18 +469,22 @@ struct Evaluation {
 
     /// Where a layer's space sits in its parent's.
     private mutating func transform(of place: Space.Place, at scene: Moment) -> Transform {
+        let carried = Carried(layer: place, moment: scene)
+        if let known = transforms[carried] { return known }
         let own = own(place, at: scene)
-        return Transform(
+        let transform = Transform(
             position: position(of: place, at: scene), anchor: anchor(of: place, at: scene),
             scale: space.layers[place.index].scale.value(at: own, inputs),
             rotation: space.layers[place.index].rotation.value(at: own, inputs))
+        transforms[carried] = transform
+        return transform
     }
 
-    private mutating func position(of place: Space.Place, at scene: Moment) -> Point {
+    mutating func position(of place: Space.Place, at scene: Moment) -> Point {
         point(of: space.positioning(of: place), for: Step(point: .position, layer: place, moment: scene))
     }
 
-    private mutating func anchor(of place: Space.Place, at scene: Moment) -> Point {
+    mutating func anchor(of place: Space.Place, at scene: Moment) -> Point {
         switch space.layers[place.index].anchoring {
         case .frame(let anchor): Space.point(anchor, of: size(of: place, at: scene))
         case .on(let placement):

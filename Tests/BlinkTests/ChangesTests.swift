@@ -87,10 +87,12 @@ struct ChangesTests {
             Issue.record("it doesn't follow")
             return
         }
-        let across = Self.keying.keys(followed.map(\.x), timing: .scene)
+        let across = Self.keying.keys(followed.map(\.x).onScene, timing: .scene)
         // The run is a layer 20 wide in the middle of the scene, and the points are in its space.
         #expect(Set(across.values) == [290, 490])
-        #expect(followed.changes.jumps.contains(Self.ms(1510)) && followed.changes.jumps.contains(Self.ms(1520)))
+        #expect(
+            followed.onScene.changes.jumps.contains(Self.ms(1510))
+                && followed.onScene.changes.jumps.contains(Self.ms(1520)))
     }
 
     /// However long the scene, an event's keys are written at times of their own.

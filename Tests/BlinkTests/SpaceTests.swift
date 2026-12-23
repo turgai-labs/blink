@@ -54,6 +54,46 @@ struct SpaceTests {
         }
     }
 
+    /// A placement that is an input's is only ever where that says, as is what it falls back to: neither is looked up
+    /// before it's read, so a fallback nothing's named by is no trouble while the input's given.
+    @Test func aPlacementCanBeAnInput() {
+        for fallback in [Placement.place(of: "nothing"), .place(of: "words", character: 99), .place(of: "left")] {
+            let place = InputKey<Placement>("place", fallback: fallback)
+            let scene = Self.composition {
+                Self.dot.at(Animated<Placement>.input(place)).named("chosen")
+                Self.dot.named("left").at(Point(x: 100, y: 100))
+                Self.dot.at(.place(of: "chosen") + .offset(y: 40))
+            }
+            let inputs = Inputs.none.with(place, .place(of: "left") + .offset(x: 5))
+            #expect(Self.centers(scene, at: .start, inputs) == [(105, 100), (100, 100), (105, 140)].map(Point.init))
+            let page = SVGRenderer.drawing(of: scene, inputs: inputs)
+            // Each from its corner, half its size from its middle.
+            #expect(page.contains("95,90") && page.contains("95,130"))
+        }
+        let place = InputKey<Placement>("place", fallback: .place(of: "left"))
+        let scene = Self.composition {
+            Self.dot.at(Animated<Placement>.input(place))
+            Self.dot.named("left").at(Point(x: 100, y: 100))
+        }
+        #expect(Self.centers(scene, at: .start).first == Point(x: 100, y: 100))
+    }
+
+    /// A picture works out what its layers share once, and each is where it is read alone.
+    @Test func aPictureAndItsLayersReadAloneAgree() {
+        let across = Track(Point(x: 100, y: 100)).linear(to: Point(x: 500, y: 300), over: .seconds(3))
+        let scene = Self.composition {
+            for index in (1..<20).reversed() {
+                Self.dot.at(.place(of: "\(index - 1)") + .offset(x: 3)).named("\(index)")
+            }
+            Self.dot.at(across).named("0")
+            Run(from: Self.ms(500)) { Self.dot.at(.place(of: "7")) }
+        }
+        for moment in stride(from: Int64(0), through: 4000, by: 500).map(Self.ms) {
+            let alone = scene.layers.prefix(20).map { $0.position.value(own: moment, scene: moment, .none) }
+            #expect(Array(Self.centers(scene, at: moment).prefix(20)) == alone)
+        }
+    }
+
     /// What a transform drops is never looked up: not even a name nothing has.
     @Test func whatIsDroppedIsNeverRead() {
         let nowhere = Animated<Placement>.function { _, _ in .place(of: "nothing") }

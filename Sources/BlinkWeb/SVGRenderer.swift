@@ -1052,7 +1052,7 @@ extension SVGRenderer {
         func keys<Value>(_ course: Course<Value>, timing: Timing) -> Keys<Value> {
             switch course {
             case .own(let animated): keys(animated, timing: timing)
-            case .following(let followed): keys(followed, timing: .scene)
+            case .following(let followed): keys(followed.onScene, timing: .scene)
             }
         }
 

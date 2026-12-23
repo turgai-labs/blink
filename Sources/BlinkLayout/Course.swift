@@ -7,13 +7,21 @@ public enum Course<Value: Interpolatable> {
     /// Over the layer's own time.
     case own(Animated<Value>)
     /// At a moment of the scene's: it follows things elsewhere in it.
-    case following(_ scene: Animated<Value>)
+    case following(Followed<Value>)
 
     /// Its value when the layer's own time and the scene's are at these moments.
     @inlinable public func value(own: Moment, scene: Moment, _ inputs: Inputs) -> Value {
         switch self {
         case .own(let animated): animated.value(at: own, inputs)
         case .following(let followed): followed.value(at: scene, inputs)
+        }
+    }
+
+    /// The same in a picture, whose evaluation is shared by all of its layers.
+    func value(own: Moment, scene: Moment, in picture: inout Evaluation) -> Value {
+        switch self {
+        case .own(let animated): animated.value(at: own, picture.inputs)
+        case .following(let followed): followed.value(at: scene, in: &picture)
         }
     }
 
@@ -44,7 +52,36 @@ public enum Course<Value: Interpolatable> {
     public func changes(_ timing: Timing, until end: Moment) -> Changes {
         switch self {
         case .own(let animated): timing.onScene(animated.changes, until: end)
-        case .following(let followed): followed.changes
+        case .following(let followed): followed.onScene.changes
         }
+    }
+}
+
+/// A value that follows things elsewhere in the scene: looked up in its space, at a moment of the scene's. In a picture
+/// it's looked up with all the picture's others, so what they share is worked out once; read alone, on its own.
+public struct Followed<Value: Interpolatable> {
+    private let space: Space
+    private let read: (inout Evaluation, _ scene: Moment) -> Value
+    /// Where it changes in the scene: worked out when it's asked for, as only an output that samples needs it.
+    private let changes: () -> Changes
+
+    init(
+        in space: Space, changes: @escaping () -> Changes, _ read: @escaping (inout Evaluation, Moment) -> Value
+    ) {
+        (self.space, self.changes, self.read) = (space, changes, read)
+    }
+
+    func value(at scene: Moment, in picture: inout Evaluation) -> Value { read(&picture, scene) }
+
+    public func value(at scene: Moment, _ inputs: Inputs) -> Value {
+        var evaluation = Evaluation(in: space, inputs)
+        return read(&evaluation, scene)
+    }
+
+    /// Its course over the scene's time, for an output that writes one.
+    public var onScene: Animated<Value> { .function(changing: changes()) { value(at: $0, $1) } }
+
+    public func map<Other: Interpolatable>(_ transform: @escaping (Value) -> Other) -> Followed<Other> {
+        Followed<Other>(in: space, changes: changes) { [read] in transform(read(&$0, $1)) }
     }
 }

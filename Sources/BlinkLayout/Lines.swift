@@ -46,9 +46,18 @@ extension Layer {
         /// Its path and what of it shows at a moment of its own time, which is a moment of the scene's, in the space
         /// its points are in.
         public func drawing(at moment: Moment, scene: Moment, _ inputs: Inputs) -> Drawing {
+            drawing(through: points.map { $0.value(own: moment, scene: scene, inputs) }, at: moment, inputs)
+        }
+        /// The same in a picture, whose evaluation is shared by all of its layers.
+        func drawing(at moment: Moment, scene: Moment, in picture: inout Evaluation) -> Drawing {
+            var places: [Point] = []
+            for point in points { places.append(point.value(own: moment, scene: scene, in: &picture)) }
+            return drawing(through: places, at: moment, picture.inputs)
+        }
+
+        private func drawing(through points: [Point], at moment: Moment, _ inputs: Inputs) -> Drawing {
             func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
-            let path = Path(
-                points.map { $0.value(own: moment, scene: scene, inputs) }, kind: kind, radius: radius.points)
+            let path = Path(points, kind: kind, radius: radius.points)
             let length = path.length
             let usable = max(0, length - insets.start.points - insets.end.points)
             func clamped(_ fraction: Double) -> Double { fraction.isFinite ? min(1, max(0, fraction)) : 0 }

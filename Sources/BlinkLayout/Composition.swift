@@ -157,6 +157,8 @@ extension Rect {
 public struct Composition {
     public let scene: Scene
     /// The scene's layers, back to front.
+    /// Where everything in it is, for what's placed by something that moves.
+    private let space: Space
     public let layers: [Layer]
     /// The scene's sounds: each audio, and each video with sound, that isn't muted, on its own time. Beside the
     /// layers, not among them, as a sound track is beside a movie's picture.
@@ -187,6 +189,7 @@ public struct Composition {
             placed = place(in: &tree)
         }
         let space = tree.space
+        self.space = space
         layers = placed.map { $0.positioned(in: space) }
         sounds = tree.sounds
         var outlines: [Measure.Glyph.Shape: Layer.Path] = [:]
@@ -243,9 +246,10 @@ public struct Composition {
 
     /// The scene at any moment, on a frame or between frames, ready to draw.
     public func picture(at moment: Moment, _ inputs: Inputs = .none) -> Picture {
-        Picture(
+        var evaluation = Evaluation(in: space, inputs)
+        return Picture(
             size: scene.size, background: scene.background,
-            items: Picture.items(layers, at: moment, scene: moment, inputs, in: .scene))
+            items: Picture.items(layers, at: moment, scene: moment, &evaluation, in: .scene))
     }
 }
 
@@ -1080,30 +1084,33 @@ public struct Picture {
     }
 
     /// Layers' items at a moment of their own time, which is a moment of the scene's.
-    static func items(_ layers: [Layer], at moment: Moment, scene: Moment, _ inputs: Inputs, in space: Space) -> [Item]
-    {
+    static func items(
+        _ layers: [Layer], at moment: Moment, scene: Moment, _ evaluation: inout Evaluation, in space: Space
+    ) -> [Item] {
         var items: [Item] = []
         items.reserveCapacity(layers.count)
-        add(layers, at: moment, scene: scene, inputs, in: space, to: &items)
+        add(layers, at: moment, scene: scene, &evaluation, in: space, to: &items)
         return items
     }
 
     /// The same, after the items already there: one list for all the layers a list of them holds, however deep.
     private static func add(
-        _ layers: [Layer], at holder: Moment, scene: Moment, _ inputs: Inputs, in space: Space, to items: inout [Item]
+        _ layers: [Layer], at holder: Moment, scene: Moment, _ evaluation: inout Evaluation, in space: Space,
+        to items: inout [Item]
     ) {
         for layer in layers {
             // Everything it is and holds is at its own moment; while it isn't showing, there's nothing.
-            guard let moment = layer.moment(at: holder, inputs) else { continue }
-            add(layer, filtered: layer.filters.count, at: moment, scene: scene, inputs, in: space, to: &items)
+            guard let moment = layer.moment(at: holder, evaluation.inputs) else { continue }
+            add(layer, filtered: layer.filters.count, at: moment, scene: scene, &evaluation, in: space, to: &items)
         }
     }
 
     /// A layer's items with only the first so many of its filters on them, at its own moment.
     private static func add(
-        _ layer: Layer, filtered filters: Int, at moment: Moment, scene: Moment, _ inputs: Inputs,
+        _ layer: Layer, filtered filters: Int, at moment: Moment, scene: Moment, _ evaluation: inout Evaluation,
         in space: Space, to items: inout [Item]
     ) {
+        let inputs = evaluation.inputs
         func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
         // Its last filter is on the picture of all it is with the filters before it.
         if filters > 0 {
@@ -1126,7 +1133,7 @@ public struct Picture {
                 }
             var held: [Item] = []
             add(
-                layer, filtered: filters - 1, at: moment, scene: scene, inputs, in: space, to: &held
+                layer, filtered: filters - 1, at: moment, scene: scene, &evaluation, in: space, to: &held
             )
             items.append(
                 .filtered(
@@ -1136,8 +1143,8 @@ public struct Picture {
         }
         let size = value(layer.size)
         let inner = space.inside(
-            at: layer.position.value(own: moment, scene: scene, inputs),
-            anchor: layer.anchor.value(own: moment, scene: scene, inputs),
+            at: layer.position.value(own: moment, scene: scene, in: &evaluation),
+            anchor: layer.anchor.value(own: moment, scene: scene, in: &evaluation),
             scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
         let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
         /// A paint where it is in the scene: a gradient across a rectangle of this space, and a picture over another.
@@ -1185,7 +1192,7 @@ public struct Picture {
                             } ?? opacity)))
             }
         case .line(let line):
-            let drawing = line.drawing(at: moment, scene: scene, inputs)
+            let drawing = line.drawing(at: moment, scene: scene, in: &evaluation)
             let paint = painted(line.coat.paint, across: drawing.area, over: drawing.area)
             func path(_ path: Layer.Path, stroke: Stroke?, coat: Int) -> Item {
                 .path(
@@ -1232,7 +1239,7 @@ public struct Picture {
                             paint: paint, stroke: stroke, opacity: opacity)))
             }
         case .group(let layers):
-            add(layers, at: moment, scene: scene, inputs, in: inner, to: &items)
+            add(layers, at: moment, scene: scene, &evaluation, in: inner, to: &items)
         case .masked(let layers, let mask):
             // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
             let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
@@ -1240,8 +1247,8 @@ public struct Picture {
                 .masked(
                     Masked(
                         identity: layer.identity,
-                        items: Self.items(layers, at: moment, scene: scene, inputs, in: inner),
-                        mask: Self.items(mask, at: moment, scene: scene, inputs, in: masking))))
+                        items: Self.items(layers, at: moment, scene: scene, &evaluation, in: inner),
+                        mask: Self.items(mask, at: moment, scene: scene, &evaluation, in: masking))))
         }
     }
 }
