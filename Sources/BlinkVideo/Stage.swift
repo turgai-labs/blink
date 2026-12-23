@@ -47,7 +47,8 @@
         /// The layers an item is drawn with.
         private enum Drawn {
             case box(DrawnShape)
-            /// A line of text as its glyphs' outlines, and the text they were made from.
+            /// A line of text as its glyphs' outlines, those that are pictures on layers in it, and the text they were made
+            /// from.
             case text(CAShapeLayer, shown: Picture.Text)
             case shape(DrawnShape)
             /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
@@ -434,7 +435,13 @@
                 parent.addSublayer(layer)
             }
             if previous?.string != text.string || previous?.font != text.font || previous?.scale != text.scale {
-                layer.path = Self.outlines(of: text.string, in: text.font.coreText, scale: text.scale)
+                let drawn = Self.glyphs(of: text.string, in: text.font.coreText, scale: text.scale, pixels: scale)
+                layer.path = drawn.outlines
+                layer.sublayers = drawn.pictures.map { picture in
+                    let holder = CALayer()
+                    (holder.contents, holder.frame) = (picture.image, picture.frame)
+                    return holder
+                }
             }
             layer.fillColor = Self.cgColor(text.color)
             layer.bounds = CGRect(x: 0, y: 0, width: text.size.width.points, height: text.size.height.points)
@@ -496,11 +503,15 @@
         /// A line of text as the outlines of its glyphs, where Core Text sets them: the glyphs, kerning and ligatures
         /// layout measured, at the font's own size, then drawn `scale` times as big, as a scaled element's text is
         /// spaced as it is unscaled; from the line's top left, its baseline the font's ascent down. Outlines stay sharp
-        /// at any size, where a text layer's bitmap can't grow past what Core Animation can make.
-        private static func outlines(of string: String, in font: CTFont, scale: Double) -> CGPath {
+        /// at any size, where a text layer's bitmap can't grow past what Core Animation can make. A glyph in colours of its
+        /// own, as an emoji is, has no outline: it's a picture, with so many `pixels` to a point of the scene.
+        private static func glyphs(of string: String, in font: CTFont, scale: Double, pixels: Double) -> (
+            outlines: CGPath, pictures: [(image: CGImage, frame: CGRect)]
+        ) {
             let line = CTLineCreateWithAttributedString(
                 CFAttributedStringCreate(nil, string as CFString, [kCTFontAttributeName: font] as CFDictionary))
             let path = CGMutablePath()
+            var pictures: [(image: CGImage, frame: CGRect)] = []
             let baseline = CTFontGetAscent(font)
             for run in CTLineGetGlyphRuns(line) as? [CTRun] ?? [] {
                 let count = CTRunGetGlyphCount(run)
@@ -510,7 +521,19 @@
                 CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
                 let attributes = CTRunGetAttributes(run) as NSDictionary
                 let runFont = attributes[kCTFontAttributeName] as! CTFont
+                let isInColor = CTFontGetSymbolicTraits(runFont).contains(.traitColorGlyphs)
                 for (glyph, position) in zip(glyphs, positions) {
+                    if isInColor, let (image, bounds) = picture(of: glyph, in: runFont, pixels: scale * pixels) {
+                        pictures.append(
+                            (
+                                image,
+                                CGRect(
+                                    x: (position.x + bounds.minX) * scale,
+                                    y: (baseline - position.y - bounds.maxY) * scale, width: bounds.width * scale,
+                                    height: bounds.height * scale)
+                            ))
+                        continue
+                    }
                     // Glyphs are drawn upwards from their baseline; the stage counts down from the top.
                     var place = CGAffineTransform(scaleX: scale, y: scale).translatedBy(
                         x: position.x, y: baseline - position.y
@@ -518,7 +541,30 @@
                     if let outline = CTFontCreatePathForGlyph(runFont, glyph, &place) { path.addPath(outline) }
                 }
             }
-            return path
+            return (path, pictures)
+        }
+
+        /// A glyph as its face draws it, with so many pixels to a point of its font, and where that is from its origin, up
+        /// positive; none when it draws nothing.
+        private static func picture(of glyph: CGGlyph, in font: CTFont, pixels: Double) -> (CGImage, CGRect)? {
+            var glyph = glyph
+            let bounds = CTFontGetBoundingRectsForGlyphs(font, .default, &glyph, nil, 1)
+            guard bounds.width > 0, bounds.height > 0, pixels > 0 else { return nil }
+            // Never bigger than a texture can be.
+            let pixels = min(pixels, 4096 / max(bounds.width, bounds.height))
+            let (width, height) = (
+                Int((bounds.width * pixels).rounded(.up)), Int((bounds.height * pixels).rounded(.up))
+            )
+            guard
+                let context = CGContext(
+                    data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.displayP3)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return nil }
+            context.scaleBy(x: Double(width) / bounds.width, y: Double(height) / bounds.height)
+            var origin = CGPoint(x: -bounds.minX, y: -bounds.minY)
+            CTFontDrawGlyphs(font, &glyph, &origin, 1, context)
+            return context.makeImage().map { ($0, bounds) }
         }
 
         /// A path as Core Graphics draws it.

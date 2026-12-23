@@ -3,6 +3,7 @@
     import Blink
     import BlinkVideo
     import Foundation
+    import ImageIO
     import Metal
     import Testing
 
@@ -35,6 +36,28 @@
             #expect(
                 try FileManager.default.contentsOfDirectory(atPath: folder.path(percentEncoded: false)) == ["scene.mov"]
             )
+        }
+
+        /// An emoji has no outline, which text is drawn by: it's drawn in its own colours, not its text's.
+        @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a GPU"))
+        func emojiAreDrawnInTheirOwnColours() async throws {
+            let folder = Self.folder
+            defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
+            let scene = Scene(size: Size(width: 100, height: 100), length: .seconds(1), background: .black) {
+                Text("🔴").font(.system(size: 60)).color(.white).at(Point(x: 50, y: 50))
+            }
+            let still = try #require(
+                try await VideoRenderer().stills(scene, at: [scene.frame(at: .start)], to: folder).first)
+            let image = try #require(
+                CGImageSourceCreateWithURL(still as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            var middle = [UInt8](repeating: 0, count: 4)
+            let context = try #require(
+                CGContext(
+                    data: &middle, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(image, in: CGRect(x: -50, y: -50, width: 100, height: 100))
+            #expect(middle[0] > 150 && middle[1] < 100 && middle[2] < 100)
         }
 
         /// A draft of every fourth frame of a scene at 30 frames a second shows each frame at its own time in the
