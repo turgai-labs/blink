@@ -22,9 +22,9 @@ extension SVGRenderer {
             func walk(_ layers: [Layer], chain: [Layer], before: [[Layer]]) {
                 for (index, layer) in layers.enumerated() {
                     // Only what glass is, or is in, needs what's before it.
-                    guard layer.hasGlass else { continue }
+                    guard layer.contains(where: { $0.isGlass }) else { continue }
                     let (here, earlier) = (chain + [layer], before + [Array(layers[..<index])])
-                    if layer.filters.contains(where: { if case .glass = $0 { true } else { false } }) {
+                    if layer.isGlass {
                         found.append((here, earlier))
                     }
                     switch layer.content {
@@ -35,32 +35,35 @@ extension SVGRenderer {
             }
             walk(composition.layers, chain: [], before: [])
             guard !found.isEmpty else { return [:] }
-            func identities(_ layer: Layer) -> [Identity] { [layer.identity] + layer.sublayers.flatMap(identities) }
-            let candidates = found.map { $0.before.map { $0.map { Set(identities($0)) } } }
+            func identities(_ layer: Layer) -> Set<Identity> {
+                var identities: Set<Identity> = []
+                layer.visit { identities.insert($0.identity) }
+                return identities
+            }
+            let candidates = found.map { $0.before.map { $0.map(identities) } }
             var passes = found.map { $0.before.map { Array(repeating: false, count: $0.count) } }
             for frame in composition.scene.frames {
                 let picture = composition.picture(at: frame, inputs)
-                let items = Picture.everyItem(of: picture.items)
+                var panes: [(filtered: Picture.Filtered, look: Picture.Glass)] = []
                 var bounds: [Identity: Rect] = [:]
-                for item in items {
+                picture.visit { item in
                     switch item {
-                    case .masked, .filtered: continue
+                    case .masked: break
+                    case .filtered(let filtered):
+                        if case .glass(let look) = filtered.filter { panes.append((filtered, look)) }
                     case .box, .text, .path:
-                        guard let rect = Picture.bounds(of: [item]) else { continue }
+                        guard let rect = Picture.bounds(of: [item]) else { return }
                         bounds[item.identity] = bounds[item.identity].map { $0.union(rect) } ?? rect
                     }
                 }
                 for (glass, (chain, _)) in found.enumerated() {
                     let identity = chain[chain.count - 1].identity
-                    let area = items.lazy.compactMap { item -> Rect? in
-                        guard case .filtered(let filtered) = item, case .glass(let look) = filtered.filter,
-                            Picture.everyItem(of: filtered.items).contains(where: {
-                                $0.identity.steps.starts(with: identity.steps)
-                            })
-                        else { return nil }
-                        return Picture.area(of: filtered, look)
-                    }.first
-                    guard let area else { continue }
+                    let pane = panes.first { pane in
+                        pane.filtered.items.contains {
+                            $0.contains { $0.identity.steps.starts(with: identity.steps) }
+                        }
+                    }
+                    guard let pane, let area = Picture.area(of: pane.filtered, pane.look) else { continue }
                     for (level, layers) in candidates[glass].enumerated() {
                         for (index, held) in layers.enumerated() where !passes[glass][level][index] {
                             // An item of a layer is known by the layer's identity, or one under it, as a text's pieces are.
@@ -87,10 +90,7 @@ extension SVGRenderer {
 }
 
 extension Layer {
-    /// Whether it's glass, or what it holds is.
-    fileprivate var hasGlass: Bool {
-        filters.contains { if case .glass = $0 { true } else { false } } || sublayers.contains { $0.hasGlass }
-    }
+    fileprivate var isGlass: Bool { filters.contains { if case .glass = $0 { true } else { false } } }
 }
 
 extension Rect {

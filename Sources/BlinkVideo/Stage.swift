@@ -26,6 +26,8 @@
         private let textureCache: CVMetalTextureCache
         /// What's been drawn for each item, by its identity, kept from picture to picture.
         private var drawn: [Identity: Drawn] = [:]
+        /// Those of the picture being drawn: every item but what glass holds, drawn only as its shape.
+        private var showing: Set<Identity> = []
         /// The frames of the videos in the picture being drawn, decoded before it's drawn.
         private var frames: [Identity: CGImage] = [:]
         /// Each glass's picture for the picture being drawn, made before it's drawn, and where it goes in the scene's
@@ -132,10 +134,14 @@
         func draw(_ picture: Picture, frames: [Identity: CGImage] = [:]) throws {
             self.frames = frames
             glazed = [:]
-            for case .filtered(let filtered) in picture.everyItem {
-                guard case .glass(let look) = filtered.filter, let area = Picture.area(of: filtered, look) else {
-                    continue
+            var panes: [(filtered: Picture.Filtered, look: Picture.Glass)] = []
+            picture.visit { item in
+                if case .filtered(let filtered) = item, case .glass(let look) = filtered.filter {
+                    panes.append((filtered, look))
                 }
+            }
+            for (filtered, look) in panes {
+                guard let area = Picture.area(of: filtered, look) else { continue }
                 guard let part = Picture.pixels(of: area, at: scale, in: (width, height)) else { continue }
                 let phase = (x: area.origin.x * scale - Double(part.x), y: area.origin.y * scale - Double(part.y))
                 let glazing = try self.glazing ?? Glazing(device: device, commands: commands)
@@ -182,15 +188,8 @@
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             renderer.layer?.backgroundColor = background
+            showing.removeAll(keepingCapacity: true)
             show(items, in: content)
-            // What glass holds is drawn only as its shape: its picture is the glass's.
-            func shown(_ items: [Picture.Item]) -> [Identity] {
-                items.flatMap { item -> [Identity] in
-                    if case .filtered(let filtered) = item, case .glass = filtered.filter { return [item.identity] }
-                    return [item.identity] + shown(item.subitems)
-                }
-            }
-            let showing = Set(shown(items))
             for (identity, item) in drawn where !showing.contains(identity) {
                 for layer in item.layers { layer.isHidden = true }
             }
@@ -250,6 +249,7 @@
         /// Items into a layer, those behind first.
         private func show(_ items: [Picture.Item], in parent: CALayer) {
             for (depth, item) in items.enumerated() {
+                showing.insert(item.identity)
                 switch item {
                 case .box(let box): show(box, depth: depth, in: parent)
                 case .text(let text): show(text, depth: depth, in: parent)

@@ -54,11 +54,11 @@ struct SVGGlassTests {
             .glass(.clear).at(Point(x: 200, y: 100))
         }
         let composition = Composition(scene, measure: CompositionTests.measure)
-        guard
-            let group = composition.everyLayer.first(where: {
-                $0.filters.contains { if case .glass = $0 { true } else { false } }
-            })
-        else {
+        var glass: [Layer] = []
+        composition.visitLayers { layer in
+            if layer.filters.contains(where: { if case .glass = $0 { true } else { false } }) { glass.append(layer) }
+        }
+        guard let group = glass.first else {
             Issue.record("no glass")
             return
         }

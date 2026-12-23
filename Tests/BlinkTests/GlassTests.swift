@@ -92,10 +92,15 @@ struct GlassTests {
             Rectangle().size(Size(width: 50, height: 50)).named("last")
         }
         let items = Self.items(scene)
-        let glass = Picture.everyItem(of: items).first { if case .filtered = $0 { true } else { false } }!
+        func every(_ items: [Picture.Item]) -> [Picture.Item] {
+            var every: [Picture.Item] = []
+            for item in items { item.visit { every.append($0) } }
+            return every
+        }
+        let glass = every(items).first { $0.isGlass }!
         let before = Picture.items(items, before: glass.identity)
         func boxes(_ items: [Picture.Item]) -> [Double] {
-            Picture.everyItem(of: items).compactMap { item -> Double? in
+            every(items).compactMap { item -> Double? in
                 if case .box(let box) = item { box.size.width.points } else { nil }
             }
         }

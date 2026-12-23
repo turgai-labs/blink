@@ -188,17 +188,16 @@ public struct Composition {
         layers = placed.map { $0.positioned(in: &tree) }
         sounds = tree.sounds
         var outlines: [Measure.Glyph.Shape: Layer.Path] = [:]
-        func gather(_ layers: [Layer]) {
-            for layer in layers {
-                if case .text(let text) = layer.content {
-                    for glyph in text.lines.flatMap({ $0.glyphs }) where outlines[glyph.shape] == nil {
+        for layer in layers {
+            layer.visit { layer in
+                guard case .text(let text) = layer.content else { return }
+                for line in text.lines {
+                    for glyph in line.glyphs where outlines[glyph.shape] == nil {
                         if let outline = measure.outline(glyph.shape) { outlines[glyph.shape] = outline }
                     }
                 }
-                gather(layer.sublayers)
             }
         }
-        gather(layers)
         self.outlines = outlines
     }
 
@@ -364,13 +363,27 @@ public struct Layer {
         }
     }
 
-    /// The layers this one holds, as Core Animation's `sublayers`: a group's, a run's, and a mask's with what it
-    /// masks. The one place that knows which contents hold layers.
-    public var sublayers: [Layer] {
+    /// Whether it or a layer it holds is one of those asked for: a group's, a run's, and what a mask masks, then the
+    /// mask's. Looks no further than the first, and makes no list of them.
+    public func contains(where isOne: (Layer) -> Bool) -> Bool {
+        if isOne(self) { return true }
+        return switch content {
+        case .group(let layers): layers.contains { $0.contains(where: isOne) }
+        case .masked(let layers, let mask):
+            layers.contains { $0.contains(where: isOne) } || mask.contains { $0.contains(where: isOne) }
+        case .text, .line, .shape: false
+        }
+    }
+
+    /// Itself, then every layer it holds, those behind first.
+    public func visit(_ body: (Layer) -> Void) {
+        body(self)
         switch content {
-        case .group(let layers): layers
-        case .masked(let layers, let mask): layers + mask
-        case .text, .line, .shape: []
+        case .group(let layers): for layer in layers { layer.visit(body) }
+        case .masked(let layers, let mask):
+            for layer in layers { layer.visit(body) }
+            for layer in mask { layer.visit(body) }
+        case .text, .line, .shape: break
         }
     }
 
@@ -709,14 +722,33 @@ public struct Picture {
             return Video(identity: identity, asset: asset, moment: moment)
         }
 
-        /// The items it holds, as a layer's `sublayers`: a masked item's and its mask's, and a filtered item's. The
-        /// one place that knows which items hold others.
-        public var subitems: [Item] {
-            switch self {
-            case .masked(let masked): masked.items + masked.mask
-            case .filtered(let filtered): filtered.items
-            case .box, .text, .path: []
+        /// Whether it or an item it holds is one of those asked for: a masked item's, then its mask's, and a filtered
+        /// item's. Looks no further than the first, and makes no list of them.
+        public func contains(where isOne: (Item) -> Bool) -> Bool {
+            if isOne(self) { return true }
+            return switch self {
+            case .masked(let masked):
+                masked.items.contains { $0.contains(where: isOne) }
+                    || masked.mask.contains { $0.contains(where: isOne) }
+            case .filtered(let filtered): filtered.items.contains { $0.contains(where: isOne) }
+            case .box, .text, .path: false
             }
+        }
+
+        /// Itself, then every item it holds, those behind first.
+        public func visit(_ body: (Item) -> Void) {
+            body(self)
+            switch self {
+            case .masked(let masked):
+                for item in masked.items { item.visit(body) }
+                for item in masked.mask { item.visit(body) }
+            case .filtered(let filtered): for item in filtered.items { item.visit(body) }
+            case .box, .text, .path: break
+            }
+        }
+
+        public var isGlass: Bool {
+            if case .filtered(let filtered) = self, case .glass = filtered.filter { true } else { false }
         }
     }
 
@@ -811,17 +843,19 @@ public struct Picture {
     }
 
     /// The videos that show in it, in masks and filtered items too.
-    public var videos: [Video] { everyItem.compactMap { $0.video } }
+    public var videos: [Video] {
+        var videos: [Video] = []
+        visit { if let video = $0.video { videos.append(video) } }
+        return videos
+    }
 
-    /// Every item it shows, each followed by the items it holds.
     /// What's drawn before an item, as a renderer draws one after another, those behind first: every item before it,
     /// and of each item holding it, what it holds before it, its mask whole. What glass sees through it.
     public static func items(_ items: [Item], before identity: Identity) -> [Item] {
         var kept: [Item] = []
         for item in items {
             if item.identity == identity { return kept }
-            let held = Picture.everyItem(of: item.subitems).contains { $0.identity == identity }
-            guard held else {
+            guard item.contains(where: { $0.identity == identity }) else {
                 kept.append(item)
                 continue
             }
@@ -864,22 +898,27 @@ public struct Picture {
                         y: center.y + rotation.sine * x + rotation.cosine * y))
             }
         }
+        func include(_ point: Point, width: Double) {
+            include(Point(x: point.x - width / 2, y: point.y - width / 2))
+            include(Point(x: point.x + width / 2, y: point.y + width / 2))
+        }
         func include(_ path: Layer.Path, width: Double) {
-            var points = [path.start]
+            include(path.start, width: width)
             for segment in path.segments {
                 switch segment {
-                case .move(let to), .line(let to): points.append(to)
-                case .quadratic(let control, let to): points += [control, to]
-                case .cubic(let control1, let control2, let to): points += [control1, control2, to]
+                case .move(let to), .line(let to): include(to, width: width)
+                case .quadratic(let control, let to):
+                    include(control, width: width)
+                    include(to, width: width)
+                case .cubic(let control1, let control2, let to):
+                    include(control1, width: width)
+                    include(control2, width: width)
+                    include(to, width: width)
                 case .close: break
                 }
             }
-            for point in points {
-                include(Point(x: point.x - width / 2, y: point.y - width / 2))
-                include(Point(x: point.x + width / 2, y: point.y + width / 2))
-            }
         }
-        for item in everyItem(of: items) {
+        func include(_ item: Item) {
             switch item {
             case .box(let box):
                 let edge = box.stroke?.width.points ?? 0
@@ -893,6 +932,7 @@ public struct Picture {
             case .masked, .filtered: break
             }
         }
+        for item in items { item.visit(include) }
         guard right >= left, bottom >= top else { return nil }
         return Rect(
             origin: Point(x: left, y: top),
@@ -928,22 +968,16 @@ public struct Picture {
         return all
     }
 
-    /// Items and every item they hold, those behind first.
-    public static func everyItem(of items: [Item]) -> [Item] {
-        var every: [Item] = []
-        gather(items, to: &every)
-        return every
+    /// Every item it shows, each followed by the items it holds, those behind first.
+    public func visit(_ body: (Item) -> Void) {
+        for item in items { item.visit(body) }
     }
 
-    private static func gather(_ items: [Item], to every: inout [Item]) {
-        for item in items {
-            every.append(item)
-            gather(item.subitems, to: &every)
-        }
-    }
-
+    /// Every item it shows in a list, for what keeps them: to only go through them, `visit` makes none.
     public var everyItem: [Item] {
-        Self.everyItem(of: items)
+        var every: [Item] = []
+        visit { every.append($0) }
+        return every
     }
 
     /// Items showing only where the mask's items are opaque, and as opaque as they are.
@@ -1211,35 +1245,41 @@ public struct Picture {
 }
 
 extension Composition {
-    /// Every layer, those inside others too.
-    public var everyLayer: [Layer] {
-        func every(in layers: [Layer]) -> [Layer] { layers.flatMap { [$0] + every(in: $0.sublayers) } }
-        return every(in: layers)
+    /// Every layer, those inside others too, each followed by the layers it holds.
+    public func visitLayers(_ body: (Layer) -> Void) {
+        for layer in layers { layer.visit(body) }
     }
 
     /// The video files the scene plays, each once.
     public var videos: Set<VideoAsset> {
-        Set(pictures.compactMap { if case .video(let asset) = $0 { asset } else { nil } })
+        var videos: Set<VideoAsset> = []
+        visitPictures { if case .video(let asset) = $0 { videos.insert(asset) } }
+        return videos
     }
 
     /// The picture files the scene draws, each once.
     public var images: Set<ImageAsset> {
-        Set(pictures.compactMap { if case .image(let asset) = $0 { asset } else { nil } })
+        var images: Set<ImageAsset> = []
+        visitPictures { if case .image(let asset) = $0 { images.insert(asset) } }
+        return images
     }
 
     /// Every picture something's painted with.
-    private var pictures: [PicturePaint.Source] {
-        everyLayer.flatMap { $0.coats }.compactMap {
-            if case .picture(let picture) = $0.paint { picture.source } else { nil }
+    private func visitPictures(_ body: (PicturePaint.Source) -> Void) {
+        visitLayers { layer in
+            for coat in layer.coats {
+                if case .picture(let picture) = coat.paint { body(picture.source) }
+            }
         }
     }
 
     /// The typefaces of our own the scene's text is in, each once: what an output has to have before it draws.
     public var typefaces: Set<Typeface> {
-        Set(
-            everyLayer.compactMap {
-                if case .text(let text) = $0.content, case .typeface(let face) = text.font.face { face } else { nil }
-            })
+        var typefaces: Set<Typeface> = []
+        visitLayers {
+            if case .text(let text) = $0.content, case .typeface(let face) = text.font.face { typefaces.insert(face) }
+        }
+        return typefaces
     }
 }
 

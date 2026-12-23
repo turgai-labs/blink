@@ -305,7 +305,7 @@ public final class CanvasRenderer {
     /// then drawn where they belong.
     private func draw(_ masked: Picture.Masked, on surface: Surface, depth: Int) throws(JSException) {
         guard let reach = Picture.reach(of: [.masked(masked)]), var part = part(of: reach) else { return }
-        if Self.hasGlass(masked.items + masked.mask) { part = whole }
+        if Self.hasGlass(masked.items) || Self.hasGlass(masked.mask) { part = whole }
         let (held, mask) = (try layer(for: part, depth: depth), try layer(for: part, depth: depth, isMask: true))
         try draw(masked.items, on: held.surface, depth: depth + 1)
         try draw(masked.mask, on: mask.surface, depth: depth + 1)
@@ -322,9 +322,7 @@ public final class CanvasRenderer {
 
     /// Whether there's glass among items: it's drawn from all that's behind it, on a canvas as big as the scene.
     private static func hasGlass(_ items: [Picture.Item]) -> Bool {
-        Picture.everyItem(of: items).contains {
-            if case .filtered(let filtered) = $0, case .glass = filtered.filter { true } else { false }
-        }
+        items.contains { $0.contains { $0.isGlass } }
     }
 
     /// An empty layer for a part of the scene. Its canvas is about as big, as a browser copies all of one each time

@@ -585,12 +585,9 @@ struct TimingTests {
     }
 
     static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
-        func found(_ items: [Picture.Item]) -> [Picture.Box] {
-            items.flatMap { item -> [Picture.Box] in
-                if case .box(let box) = item { [box] } else { found(item.subitems) }
-            }
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).everyItem.compactMap {
+            if case .box(let box) = $0 { box } else { nil }
         }
-        return found(Composition(scene, measure: CompositionTests.measure).picture(at: moment).items)
     }
 
     static func scene(@ElementBuilder _ elements: () -> Elements) -> Scene {

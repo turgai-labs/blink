@@ -51,8 +51,10 @@ extension Measure {
                             string: string, typeface: font.typefaceName, size: font.size, weight: font.weight,
                             width: width, lines: lines))
                 }
-                for glyph in lines.flatMap({ $0.glyphs }) where record.outlines[glyph.shape] == nil {
-                    if let outline = outline(glyph.shape) { record.add(outline, of: glyph.shape) }
+                for line in lines {
+                    for glyph in line.glyphs where record.outlines[glyph.shape] == nil {
+                        if let outline = outline(glyph.shape) { record.add(outline, of: glyph.shape) }
+                    }
                 }
                 return lines
             }, outline: outline)

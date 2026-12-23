@@ -214,7 +214,10 @@ struct MatchedGeometryTests {
             Self.large.at(Placement.scene(x: 500, y: 300)).matchedGeometryEffect(id: "card", in: Self.hero)
         }
         let run = try #require(Composition(scene, measure: CompositionTests.measure).layers.last)
-        let box = try #require(run.sublayers.first)
+        guard case .group(let held) = run.content, let box = held.first else {
+            Issue.record("holds nothing")
+            return
+        }
         guard case .own(.track) = box.position, case .track = box.size else {
             Issue.record("sampled")
             return

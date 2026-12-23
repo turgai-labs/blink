@@ -129,9 +129,10 @@
             for picture: BlinkLayout.Picture, frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?
         ) -> [Identity: Made] {
             var maps: [Identity: Made] = [:]
-            for case .filtered(let filtered) in picture.everyItem {
-                guard case .glass(let look) = filtered.filter, let area = BlinkLayout.Picture.area(of: filtered, look)
-                else { continue }
+            picture.visit { item in
+                guard case .filtered(let filtered) = item, case .glass(let look) = filtered.filter,
+                    let area = BlinkLayout.Picture.area(of: filtered, look)
+                else { return }
                 let rect = CGRect(
                     x: area.origin.x, y: area.origin.y, width: area.size.width.points, height: area.size.height.points)
                 let key = GlassMap.Key(filtered, look, in: area)
