@@ -156,6 +156,15 @@ pictures of the steppe, from Unsplash and credited in `Examples/Assets/Steppe/CR
 and choose the `DemoScenes` scheme to watch the scenes in Xcode's previews, with a `ScenePlayer` to play, pause and
 scrub them.
 
+In a web page, `WebCanvas` draws scenes on a canvas with Blink itself, as Embedded Swift in WebAssembly, played by a tag:
+`<blink-scene scene="intro">`, or once with `playing="once"`. `WebCanvas/build.sh` builds its demo, whose scenes are at
+`WebCanvas/web/component.html`, opened through a local web server. A player of your own needs two things from its build:
+
+- **A bigger stack.** WebAssembly's is 64 KB unless said, too little to lay a scene out. Give the linker the settings
+  `WebCanvas/Package.swift` gives the demo, for 1 MB.
+- **`wasm-opt`**, part of [Binaryen](https://github.com/WebAssembly/binaryen). Without it the file keeps its debug
+  information, and is several times as big.
+
 ## The name
 
 Named after the astronomical technique of blinking between images to reveal motion.

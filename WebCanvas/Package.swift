@@ -50,8 +50,15 @@ let package = Package(
                 "BlinkWebCanvas", "WebCanvasScenes", .product(name: "BlinkLayout", package: "blink"), "JavaScriptKit",
             ],
             swiftSettings: [.enableExperimentalFeature("Extern")],
-            // Embedded Swift links its Unicode tables only when asked.
-            linkerSettings: [.unsafeFlags(["-Xlinker", "-lswiftUnicodeDataTables"])],
+            // Embedded Swift links its Unicode tables only when asked. WebAssembly's stack is 64 KB unless said, which one
+            // of Swift's own functions takes all of; it's put first in memory, so running out of it stops the page's
+            // program there rather than writing over what's next to it.
+            linkerSettings: [
+                .unsafeFlags([
+                    "-Xlinker", "-lswiftUnicodeDataTables", "-Xlinker", "-z", "-Xlinker", "stack-size=1048576",
+                    "-Xlinker", "--stack-first", "-Xlinker", "--global-base=1048576",
+                ])
+            ],
             plugins: [.plugin(name: "BridgeJS", package: "JavaScriptKit")]),
     ]
 )

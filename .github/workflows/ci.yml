@@ -59,8 +59,12 @@ jobs:
       # BridgeJS, which writes the canvas player's calls into the browser, runs Node while it builds.
       - name: Node
         run: apt-get update && apt-get install -y --no-install-recommends nodejs
+      # wasm-opt, which makes the player small.
+      - name: Binaryen
+        run: |
+          curl -fsSL -o /tmp/binaryen.tar.gz https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-x86_64-linux.tar.gz
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  /tmp/binaryen.tar.gz" | sha256sum -c
+          tar -xzf /tmp/binaryen.tar.gz -C /usr/local --strip-components=1
       - name: the canvas player, Embedded
         timeout-minutes: 30
-        run: >-
-          swift package --package-path WebCanvas --swift-sdk swift-6.4.4-RELEASE_wasm-embedded
-          js -c release --product WebCanvasDemo
+        run: WebCanvas/build.sh

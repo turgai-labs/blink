@@ -37,7 +37,7 @@ public enum ElementBuilder {
 /// layout reads, and turns into nodes.
 public struct Node: Element {
     /// What a node holds.
-    public enum Content {
+    public indirect enum Content {
         case line(Line)
         /// A shape, painted, and how big it is: what a `Shape` is drawn as.
         case shape(Drawn)
