@@ -154,7 +154,7 @@ extension SVGRenderer.Drawing {
         return switch cut.outline {
         case .shape(let shape):
             self.shape(
-                shape.outline, Drawn.Coat(.color(.constant(.white))), identity: own.identity, size: own.size,
+                shape, Drawn.Coat(.color(.constant(.white))), identity: own.identity, size: own.size,
                 timing: timing, moved: moved)
         case .letters(let letters):
             SVGRenderer.element(

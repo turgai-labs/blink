@@ -348,7 +348,7 @@ public struct Layer {
             return shape
         }
         /// Its geometry at a moment of its own time, in the frame it's in then.
-        func geometry(at moment: Moment, _ inputs: Inputs, in frame: Size) -> Outline.Geometry {
+        package func geometry(at moment: Moment, _ inputs: Inputs, in frame: Size) -> Outline.Geometry {
             drawn.value(at: moment, inputs).geometry(in: frame)
         }
 
