@@ -53,4 +53,13 @@ struct SVGPlayingTests {
         }
         #expect(!shows(at: 499) && shows(at: 500) && shows(at: 999))
     }
+
+    /// Numbers are written with two decimals at most, and none they don't need.
+    @Test(arguments: [
+        (0, "0"), (0.004, "0"), (-0.004, "0"), (0.05, "0.05"), (-0.5, "-0.5"), (10.1, "10.1"), (100, "100"),
+        (1200.456, "1200.46"), (-99.999, "-100"), (.infinity, "0"),
+    ])
+    func numbersAreAsShortAsTheyCanBe(value: Double, text: String) {
+        #expect(SVGRenderer.Format.number(value) == text)
+    }
 }

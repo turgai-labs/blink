@@ -988,17 +988,31 @@ extension SVGRenderer {
     enum Format {
         /// A number with at most `decimals` decimals, and none it doesn't need.
         static func number(_ value: Double, decimals: Int = 2) -> String {
-            let unit = (0..<decimals).reduce(1) { scale, _ in scale * 10 }
+            var text: [UInt8] = []
+            write(value, decimals: decimals, to: &text)
+            return String(decoding: text, as: UTF8.self)
+        }
+
+        /// The same, written after the text already there: a path has thousands, and a string for each would cost more
+        /// than working them out.
+        private static func write(_ value: Double, decimals: Int = 2, to text: inout [UInt8]) {
+            var unit = 1
+            for _ in 0..<decimals { unit *= 10 }
             let scaled = (value * Double(unit)).rounded()
-            guard scaled.isFinite, Swift.abs(scaled) < 9e15 else { return "0" }
-            let whole = Int(scaled)
-            guard whole != 0 else { return "0" }
-            let (integer, fraction) = (Swift.abs(whole) / unit, Swift.abs(whole) % unit)
-            let sign = whole < 0 ? "-" : ""
-            guard fraction > 0 else { return sign + String(integer) }
-            let digits = String(fraction)
-            let padded = String(repeating: "0", count: decimals - digits.count) + digits
-            return sign + String(integer) + "." + padded.reversed().drop { $0 == "0" }.reversed()
+            guard scaled.isFinite, Swift.abs(scaled) < 9e15, scaled != 0 else { return text.append(UInt8(ascii: "0")) }
+            if scaled < 0 { text.append(UInt8(ascii: "-")) }
+            var (left, places) = (Int(Swift.abs(scaled)), decimals)
+            while places > 0, left % 10 == 0 { (left, places) = (left / 10, places - 1) }
+            // Its digits, the last first: at least one before the point.
+            var (digits, count) = (InlineArray<20, UInt8>(repeating: 0), 0)
+            while left > 0 || count <= places {
+                digits[count] = UInt8(ascii: "0") + UInt8(left % 10)
+                (left, count) = (left / 10, count + 1)
+            }
+            for index in (0..<count).reversed() {
+                text.append(digits[index])
+                if index == places, places > 0 { text.append(UInt8(ascii: ".")) }
+            }
         }
 
         static func point(_ point: Point) -> String { Self.point(point, decimals: 2) }
@@ -1008,18 +1022,29 @@ extension SVGRenderer {
 
         /// A path as SVG's path data, every point absolute.
         static func path(_ path: Layer.Path) -> String {
-            (["M " + point(path.start)]
-                + path.segments.map { segment in
-                    switch segment {
-                    case .move(let to): "M " + point(to)
-                    case .line(let to): "L " + point(to)
-                    case .quadratic(let control, let to): "Q " + point(control) + " " + point(to)
-                    case .cubic(let control1, let control2, let to):
-                        "C " + point(control1) + " " + point(control2) + " " + point(to)
-                    case .close: "Z"
-                    }
-                })
-                .joined(separator: " ")
+            var text: [UInt8] = []
+            text.reserveCapacity((path.segments.count + 1) * 40)
+            func add(_ command: Unicode.Scalar, _ points: Point...) {
+                if !text.isEmpty { text.append(UInt8(ascii: " ")) }
+                text.append(UInt8(ascii: command))
+                for point in points {
+                    text.append(UInt8(ascii: " "))
+                    write(point.x, to: &text)
+                    text.append(UInt8(ascii: ","))
+                    write(point.y, to: &text)
+                }
+            }
+            add("M", path.start)
+            for segment in path.segments {
+                switch segment {
+                case .move(let to): add("M", to)
+                case .line(let to): add("L", to)
+                case .quadratic(let control, let to): add("Q", control, to)
+                case .cubic(let control1, let control2, let to): add("C", control1, control2, to)
+                case .close: add("Z")
+                }
+            }
+            return String(decoding: text, as: UTF8.self)
         }
 
         static func spline(_ curve: Bezier) -> String {
