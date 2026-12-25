@@ -110,7 +110,8 @@ struct ScenePage: HTMLDocument {
     var body: some HTML {
         main {
             h1 { entry.title }
-            SceneSVG(Composition(entry.scene, measure: .coreText))
+            // One drawing, as the controls drive its clock.
+            HTMLRaw(SVGRenderer.drawing(of: Composition(entry.scene, measure: .coreText)))
             HTMLRaw(
                 """
                 <div class="controls">

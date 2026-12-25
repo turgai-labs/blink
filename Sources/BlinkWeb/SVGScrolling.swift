@@ -31,17 +31,7 @@ extension SVGRenderer.Drawing {
     /// A filled outline that changes: Safari moves a clip's path with CSS, not a path's own. A rectangle over all it ever
     /// covers, clipped to it.
     func clipped(to paths: Keys<Layer.Path>, _ look: [SVGRenderer.Attribute]) -> String {
-        let points = paths.values.flatMap { path in
-            [path.start]
-                + path.segments.flatMap { segment -> [Point] in
-                    switch segment {
-                    case .move(let to), .line(let to): [to]
-                    case .quadratic(let control, let to): [control, to]
-                    case .cubic(let control1, let control2, let to): [control1, control2, to]
-                    case .close: []
-                    }
-                }
-        }
+        let points = paths.values.flatMap(\.points)
         let (left, right) = (points.map(\.x).min() ?? 0, points.map(\.x).max() ?? 0)
         let (top, bottom) = (points.map(\.y).min() ?? 0, points.map(\.y).max() ?? 0)
         func number(_ value: Double) -> String { Format.number(value) }

@@ -11,6 +11,10 @@ extension SVGRenderer.Drawing {
     enum Piece {
         case drawn(String)
         case video(String)
+        /// A shape that moves, as a drawing of its own, and the keyframes it moves by.
+        case moving(String, keyframes: [String])
+
+        var isMoving: Bool { if case .moving = self { true } else { false } }
     }
 
     /// Stops the drawing when a video is somewhere a page can't show it.
@@ -38,16 +42,11 @@ extension SVGRenderer.Drawing {
 
     /// Layers in pieces, cut where a video is.
     func pieces(of layers: [Layer], timing: Timing) -> [Piece] {
-        layers.flatMap { layer in
-            layer.contains(where: Self.isVideo)
-                ? pieces(of: layer, in: timing) : [.drawn(self.layer(layer, timing: timing))]
-        }.reduce(into: []) { pieces, piece in
-            if case .drawn(let more) = piece, case .drawn(let drawn) = pieces.last {
-                pieces[pieces.count - 1] = .drawn(drawn + more)
-            } else {
-                pieces.append(piece)
-            }
-        }
+        Self.joined(
+            layers.flatMap { layer in
+                layer.contains(where: Self.isVideo)
+                    ? pieces(of: layer, in: timing) : [.drawn(self.layer(layer, timing: timing))]
+            })
     }
 
     /// A layer that holds a video: every piece of it moved, shown and faded as the layer is.
@@ -89,6 +88,7 @@ extension SVGRenderer.Drawing {
                     box(
                         "opacity", opacity, none: "1",
                         holding: box(moves, holding: shows.reversed().reduce(video) { box($1, holding: $0) })))
+            case .moving: piece
             }
         }
     }
@@ -172,9 +172,13 @@ extension SVGRenderer.Drawing {
     func page(_ pieces: [Piece], definitions: String) -> String {
         let f = { Format.number($0) }
         let (width, height) = (f(scene.size.width.points), f(scene.size.height.points))
+        var known: Set<String> = []
+        let keyframes = pieces.flatMap { piece in
+            if case .moving(_, let keyframes) = piece { keyframes } else { [String]() }
+        }.filter { known.insert($0).inserted }
         let style =
             "<style>:where(.blink-scene){width:100%}.blink-scene>*{position:absolute;left:0;top:0;pointer-events:none}"
-            + ".blink-scene>svg{width:100%;height:100%}.blink-scene>svg>*{pointer-events:auto}</style>"
+            + ".blink-scene>svg{width:100%;height:100%}.blink-scene>svg>*{pointer-events:auto}\(keyframes.joined())</style>"
         // The first drawing holds the definitions and the background, whatever is behind the video.
         var (first, rest) = ("", pieces[...])
         if case .drawn(let drawn) = pieces.first { (first, rest) = (drawn, pieces.dropFirst()) }
@@ -186,6 +190,7 @@ extension SVGRenderer.Drawing {
             + rest.map { piece in
                 switch piece {
                 case .drawn(let drawn): svg(drawn)
+                case .moving(let shape, _): shape
                 case .video(let video):
                     "<div style=\"width:\(width)px;height:\(height)px;transform-origin:0 0;"
                         + "transform:scale(tan(atan2(100cqw,\(width)px)))\">\(video)</div>"

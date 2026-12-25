@@ -28,18 +28,28 @@ public enum SVGRenderer {
         of composition: Composition, playing: Playback = .loop, inputs: Inputs = .none, sampling: SamplesPerSecond = 30,
         glass: GlassDrawing = .exact
     ) -> String {
-        drawing(of: composition, showing: .playing(playing), inputs: inputs, sampling: sampling, glass: glass)
+        drawing(
+            of: composition, for: .file, showing: .playing(playing), inputs: inputs, sampling: sampling, glass: glass)
     }
 
     /// A laid-out scene's drawing at one moment, as SVG markup: a still, with nothing in it of any other moment.
     public static func drawing(
         of composition: Composition, at moment: Moment, inputs: Inputs = .none, glass: GlassDrawing = .exact
     ) -> String {
-        drawing(of: composition, showing: .still(moment), inputs: inputs, sampling: 30, glass: glass)
+        drawing(of: composition, for: .file, showing: .still(moment), inputs: inputs, sampling: 30, glass: glass)
     }
 
-    private static func drawing(
-        of composition: Composition, showing: Drawing.Showing, inputs: Inputs, sampling: SamplesPerSecond,
+    /// What a drawing is written for.
+    enum Holder {
+        /// A file of its own, one drawing.
+        case file
+        /// A page, which can hold what moves apart from what doesn't.
+        case page
+    }
+
+    static func drawing(
+        of composition: Composition, for holder: Holder, showing: Drawing.Showing, inputs: Inputs,
+        sampling: SamplesPerSecond,
         glass: GlassDrawing
     ) -> String {
         let scene = composition.scene
@@ -72,7 +82,11 @@ public enum SVGRenderer {
                 + background
         }
         let markup: String
-        if composition.videos.isEmpty {
+        if case .page = holder, drawing.scrolling == nil, composition.videos.isEmpty, backdrops.isEmpty,
+            case let pieces = drawing.parted(composition), pieces.contains(where: \.isMoving)
+        {
+            markup = drawing.page(pieces, definitions: behind())
+        } else if composition.videos.isEmpty {
             let drawn = composition.layers.map { drawing.layer($0, timing: .scene) }.joined()
             markup =
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(behind())\(drawn)</svg>"
@@ -100,7 +114,9 @@ public struct SceneSVG: HTML {
         (self.composition, self.inputs, self.glass) = (composition, inputs, glass)
     }
     public var body: some HTML {
-        HTMLRaw(SVGRenderer.drawing(of: composition, playing: playing, inputs: inputs, glass: glass))
+        HTMLRaw(
+            SVGRenderer.drawing(
+                of: composition, for: .page, showing: .playing(playing), inputs: inputs, sampling: 30, glass: glass))
     }
 }
 
@@ -219,7 +235,7 @@ extension SVGRenderer {
         }
 
         /// The one filled shape a layer is, drawn as one element that can carry all that's done to the layer.
-        private func lone(_ layer: Layer) -> (Layer.Shape, Drawn.Coat)? {
+        func lone(_ layer: Layer) -> (Layer.Shape, Drawn.Coat)? {
             guard case .shape(let shape) = layer.content, shape.coats.count == 1, shape.coats[0].stroke == nil,
                 layer.filters.isEmpty, layer.says == nil
             else { return nil }

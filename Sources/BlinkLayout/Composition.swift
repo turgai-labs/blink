@@ -131,7 +131,9 @@ extension Rect {
     public func grown(by edge: Double) -> Rect {
         Rect(left: origin.x - edge, top: origin.y - edge, right: right + edge, bottom: bottom + edge)
     }
-    func moved(x: Double, y: Double) -> Rect { Rect(origin: Point(x: origin.x + x, y: origin.y + y), size: size) }
+    package func moved(x: Double, y: Double) -> Rect {
+        Rect(origin: Point(x: origin.x + x, y: origin.y + y), size: size)
+    }
     /// The smallest that holds both.
     func joined(_ other: Rect) -> Rect {
         Rect(
@@ -156,10 +158,13 @@ extension Rect {
 /// scene's or what holds it, unless its size is fixed; a background fills the frame of what it's behind.
 public struct Composition {
     public let scene: Scene
-    /// The scene's layers, back to front.
     /// Where everything in it is, for what's placed by something that moves.
-    private let space: Space
+    let space: Space
+    /// The scene's layers, back to front.
     public let layers: [Layer]
+    /// What this composition is known by, however often it's copied: what an output worked out from it, it can keep.
+    package let token = Token()
+    package final class Token {}
     /// The scene's sounds: each audio, and each video with sound, that isn't muted, on its own time. Beside the
     /// layers, not among them, as a sound track is beside a movie's picture.
     public let sounds: [Sound]
@@ -687,12 +692,12 @@ extension Size {
 // MARK: Pictures
 
 /// A scene at one moment: boxes and lines of text where they are in the scene, back to front, ready to draw.
-public struct Picture {
+public struct Picture: Hashable {
     public let size: Size
     public let background: Color
     public let items: [Item]
 
-    public enum Item {
+    public enum Item: Hashable {
         case box(Box)
         case text(Text)
         case path(PaintedPath)
@@ -835,7 +840,7 @@ public struct Picture {
     }
 
     /// Items drawn as one picture, with a filter on it.
-    public struct Filtered {
+    public struct Filtered: Hashable {
         public let identity: Identity
         public let items: [Item]
         public let filter: Filter
@@ -987,7 +992,7 @@ public struct Picture {
     }
 
     /// Items showing only where the mask's items are opaque, and as opaque as they are.
-    public struct Masked {
+    public struct Masked: Hashable {
         public let identity: Identity
         public let items: [Item]
         public let mask: [Item]
@@ -1015,7 +1020,7 @@ public struct Picture {
     }
 
     /// A path painted, where it is in the scene.
-    public struct PaintedPath {
+    public struct PaintedPath: Hashable {
         public let identity: Identity
         public let path: Layer.Path
         public let paint: Paint
