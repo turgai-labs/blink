@@ -20,9 +20,9 @@
         private let inputs: Inputs
         @State private var frames: DecodedFrames
         @State private var glass = GlassMaps()
-        /// When it began to play once, and whether it's done.
+        @State private var cut = SceneCut()
+        /// When it began to play once.
         @State private var began: Date?
-        @State private var isDone = false
 
         /// Plays a composition, looping, or once from when it appears.
         public init(_ composition: Composition, playing: Playing = .loop, inputs: Inputs = .none) {
@@ -62,47 +62,24 @@
         private var scene: Blink.Scene { composition.scene }
 
         public var body: some View {
-            TimelineView(.animation(paused: isHeld || isDone)) { timeline in
+            content
+                .aspectRatio(
+                    CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
+        }
+
+        @ViewBuilder private var content: some View {
+            switch showing {
+            case .held(let frame):
                 Canvas { context, size in
-                    picture(at: timeline.date).draw(
+                    composition.picture(at: frame, inputs).draw(
                         in: &context, fitting: size, frames: frames.frame(for:), glass: glass)
                 }
-            }
-            .aspectRatio(CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
-            .task { await playOnce() }
-        }
-
-        /// Starts it the first time it appears, and stops asking for pictures once it's over.
-        private func playOnce() async {
-            guard case .playing(.once) = showing else { return }
-            let start = began ?? .now
-            began = start
-            do {
-                try await Task.sleep(for: .seconds(scene.length.seconds + start.timeIntervalSinceNow))
-                isDone = true
-            } catch {
-                // It went away while it played: it's over when it's back, or plays on.
-            }
-        }
-
-        private var isHeld: Bool {
-            switch showing {
-            case .playing: false
-            case .held: true
-            }
-        }
-
-        private func picture(at date: Date) -> BlinkLayout.Picture {
-            switch showing {
-            case .held(let frame): return composition.picture(at: frame, inputs)
-            case .playing(.once):
-                let played = max(0, date.timeIntervalSince(began ?? date))
-                let last = scene.rate.moment(of: scene.frames[scene.frames.count - 1])
-                return composition.picture(at: isDone ? last : min(.seconds(played), last), inputs)
-            case .playing(.loop):
-                let loop = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
-                return composition.picture(
-                    at: .seconds(date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: loop)), inputs)
+            case .playing(let playing):
+                ScenePieces(
+                    composition: composition, pieces: cut.pieces(of: composition),
+                    clock: SceneClock(playing, scene, began: began), inputs: inputs, frames: frames, glass: glass
+                )
+                .onAppear { began = began ?? .now }
             }
         }
     }
@@ -113,12 +90,19 @@
             in context: inout GraphicsContext, fitting space: CGSize,
             frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?, glass: GlassMaps
         ) {
-            let (width, height) = (size.width.points, size.height.points)
-            let scale = min(space.width / max(width, 1), space.height / max(height, 1))
-            context.translateBy(x: (space.width - width * scale) / 2, y: (space.height - height * scale) / 2)
-            context.scaleBy(x: scale, y: scale)
+            let fit = Fit(size, in: space)
+            context.translateBy(x: fit.origin.x, y: fit.origin.y)
+            context.scaleBy(x: fit.scale, y: fit.scale)
             context.fill(
-                SwiftUI.Path(CGRect(x: 0, y: 0, width: width, height: height)), with: .color(Self.swiftUI(background)))
+                SwiftUI.Path(CGRect(x: 0, y: 0, width: size.width.points, height: size.height.points)),
+                with: .color(Self.swiftUI(background)))
+            drawItems(in: context, frames: frames, glass: glass)
+        }
+
+        /// Draws its items over what's there, in the scene's points.
+        func drawItems(
+            in context: GraphicsContext, frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?, glass: GlassMaps
+        ) {
             Self.draw(
                 items, in: context, frames: frames,
                 glass: Glazed(all: items, background: background, maps: glass.maps(for: self, frames: frames)))
