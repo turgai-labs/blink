@@ -90,14 +90,28 @@
             }
             let videoFrames = VideoFrames()
             let frames = stride(from: 0, to: scene.frames.count, by: draft.everyNthFrame).map { scene.frames[$0] }
+            // A frame that looks as the one before did is that one again, not drawn a second time.
+            var last: (moment: Moment, picture: Picture, buffer: CVReadOnlyPixelBuffer)?
             for frame in frames {
+                let moment = scene.rate.moment(of: frame)
+                let time = CMTime(value: CMTimeValue(frame.index), timescale: CMTimeScale(scene.rate.perSecond))
+                // Known ahead, there's no picture to work out.
+                if let last, composition.changed(during: last.moment...moment) == .nothing {
+                    try await receiver.append(last.buffer, with: time)
+                    continue
+                }
                 let picture = composition.picture(at: frame, inputs(frame))
-                try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
-                let buffer = try pool.makeMutablePixelBuffer()
-                try buffer.withUnsafeBuffer { try stage.copy(into: $0) }
-                try await receiver.append(
-                    CVReadOnlyPixelBuffer(buffer),
-                    with: CMTime(value: CMTimeValue(frame.index), timescale: CMTimeScale(scene.rate.perSecond)))
+                let buffer: CVReadOnlyPixelBuffer
+                if let last, last.picture == picture {
+                    buffer = last.buffer
+                } else {
+                    try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
+                    let drawn = try pool.makeMutablePixelBuffer()
+                    try drawn.withUnsafeBuffer { try stage.copy(into: $0) }
+                    buffer = CVReadOnlyPixelBuffer(drawn)
+                }
+                last = (moment, picture, buffer)
+                try await receiver.append(buffer, with: time)
             }
             receiver.finish()
             await writer.finishWriting()
