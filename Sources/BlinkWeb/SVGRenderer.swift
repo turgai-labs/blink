@@ -82,8 +82,8 @@ public enum SVGRenderer {
                 + background
         }
         let markup: String
-        if case .page = holder, drawing.scrolling == nil, composition.videos.isEmpty, backdrops.isEmpty,
-            case let pieces = drawing.parted(composition), pieces.contains(where: \.isMoving)
+        if case .page = holder, composition.videos.isEmpty, backdrops.isEmpty,
+            case let pieces = drawing.parted(composition), pieces.contains(where: \.isApart)
         {
             markup = drawing.page(pieces, definitions: behind())
         } else if composition.videos.isEmpty {

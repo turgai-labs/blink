@@ -6,18 +6,45 @@ import BlinkLayout
 ///
 /// A filled shape that keeps its outline and size is cut out, in the scene or in a group that only holds it in place.
 /// Anything else stays in the drawing around it, which plays as it does in a file.
+///
+/// In a scene that follows the page's scrolling, it's what only fades that's apart, however much it holds: a page fades
+/// a drawing it has, where inside a drawing Safari draws all of it again, seen or not, whenever something moves.
 extension SVGRenderer.Drawing {
     /// A scene in pieces, cut where a shape changes.
     func parted(_ composition: Composition) -> [Piece] {
-        composition.pieces(apart: canBeApart).map { piece in
-            guard piece.isStill else { return moving(piece.layers[0].layer, from: piece.layers[0].corner) }
-            return .drawn(
-                piece.layers.map { held in
-                    held.groups.reversed().reduce(layer(held.layer, timing: .scene)) { drawn, group in
-                        placed(drawn, by: moves(of: group, timing: .scene), opacity: .constant("1"))
-                    }
-                }.joined())
+        composition.pieces(apart: scrolling == nil ? canBeApart : onlyFades).map { piece in
+            guard piece.isStill else {
+                return scrolling == nil
+                    ? moving(piece.layers[0].layer, from: piece.layers[0].corner) : fading(piece.layers[0])
+            }
+            return .drawn(piece.layers.map(drawn).joined())
         }
+    }
+
+    /// A layer where the groups that hold it put it.
+    private func drawn(_ held: Composition.Held) -> String {
+        held.groups.reversed().reduce(layer(held.layer, timing: .scene)) { drawn, group in
+            placed(drawn, by: moves(of: group, timing: .scene), opacity: .constant("1"))
+        }
+    }
+
+    /// Whether a layer is one drawing in one place all through the scene, and only how opaque it is changes.
+    private func onlyFades(_ layer: Layer) -> Bool {
+        layer.windows.isEmpty && layer.change(during: .start...(.start + length)) == .moved
+            && moves(of: layer, timing: .scene).allSatisfy { $0.keys.values.count == 1 }
+    }
+
+    /// A layer that only fades, as a drawing of its own, as big as the scene, that the page fades.
+    private func fading(_ held: Composition.Held) -> Piece {
+        let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
+        let opacity = keys(held.layer.opacity, timing: .scene).map { Format.number($0.value) }.collapsed
+        return .fading(
+            SVGRenderer.element(
+                "svg",
+                [
+                    .plain("xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\""),
+                    attribute("opacity", opacity),
+                ], holding: drawn(Composition.Held(layer: held.layer.solid, groups: held.groups, corner: held.corner))))
     }
 
     private func canBeApart(_ layer: Layer) -> Bool {

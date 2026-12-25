@@ -13,8 +13,16 @@ extension SVGRenderer.Drawing {
         case video(String)
         /// A shape that moves, as a drawing of its own, and the keyframes it moves by.
         case moving(String, keyframes: [String])
+        /// What only fades, as a drawing of its own.
+        case fading(String)
 
-        var isMoving: Bool { if case .moving = self { true } else { false } }
+        /// Whether it's apart from what's drawn together.
+        var isApart: Bool {
+            switch self {
+            case .moving, .fading: true
+            case .drawn, .video: false
+            }
+        }
     }
 
     /// Stops the drawing when a video is somewhere a page can't show it.
@@ -88,7 +96,7 @@ extension SVGRenderer.Drawing {
                     box(
                         "opacity", opacity, none: "1",
                         holding: box(moves, holding: shows.reversed().reduce(video) { box($1, holding: $0) })))
-            case .moving: piece
+            case .moving, .fading: piece
             }
         }
     }
@@ -168,7 +176,8 @@ extension SVGRenderer.Drawing {
 
     /// The scene's pieces over each other, as wide as what holds them unless the page says otherwise by the class
     /// `blink-scene`. A video's box is the scene's size in points, scaled to how wide the scene is, so what moves in it
-    /// moves as in the drawings.
+    /// moves as in the drawings. A loop rests out of sight. What plays once doesn't: browsers differ in whether its
+    /// time goes on meanwhile.
     func page(_ pieces: [Piece], definitions: String) -> String {
         let f = { Format.number($0) }
         let (width, height) = (f(scene.size.width.points), f(scene.size.height.points))
@@ -185,12 +194,14 @@ extension SVGRenderer.Drawing {
         func svg(_ drawn: String) -> String {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(drawn)</svg>"
         }
+        let rests = if case .playing(.loop) = showing { "content-visibility:auto;" } else { "" }
         return "<div class=\"blink-scene\" style=\"position:relative;overflow:hidden;container-type:inline-size;"
-            + "aspect-ratio:\(width)/\(height)\">\(style)\(svg(definitions + first))"
+            + "\(rests)aspect-ratio:\(width)/\(height)\">\(style)\(svg(definitions + first))"
             + rest.map { piece in
                 switch piece {
                 case .drawn(let drawn): svg(drawn)
                 case .moving(let shape, _): shape
+                case .fading(let drawing): drawing
                 case .video(let video):
                     "<div style=\"width:\(width)px;height:\(height)px;transform-origin:0 0;"
                         + "transform:scale(tan(atan2(100cqw,\(width)px)))\">\(video)</div>"

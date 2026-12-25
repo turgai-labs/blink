@@ -18,6 +18,15 @@ struct SVGMovingTests {
         page.split(separator: "<svg ", omittingEmptySubsequences: false).dropFirst().map { $0 }
     }
 
+    /// A loop rests while it's out of sight; what plays once goes on.
+    @Test func onlyALoopRests() {
+        let scene = Self.composition {
+            Rectangle().size(Self.dot).fill(.white).rotation(Self.turn).at(Point(x: 100, y: 50))
+        }
+        #expect(SceneSVG(scene, playing: .loop).render().contains("content-visibility:auto"))
+        #expect(!SceneSVG(scene, playing: .once).render().contains("content-visibility:auto"))
+    }
+
     /// A page holds what turns apart from what's still, which is one drawing.
     @Test func onlyWhatMovesIsOnItsOwn() throws {
         let page = SceneSVG(
@@ -60,6 +69,29 @@ struct SVGMovingTests {
         }
         #expect(Self.drawings(in: page(to: .black)).count == 2)
         #expect(Self.drawings(in: page(to: .white)).count == 1)
+    }
+
+    /// In a scene that follows scrolling, the page fades what only fades, with all it holds; what moves as well stays
+    /// in the drawing.
+    @Test func whatOnlyFadesWithScrollingIsOnItsOwn() throws {
+        let appears = Track(Opacity(0)).linear(to: .solid, over: .seconds(1))
+        let page = SceneSVG(
+            Self.composition {
+                Rectangle().size(Self.dot).fill(.black).rotation(Self.turn).at(Point(x: 20, y: 50))
+                Stack(.layered) {
+                    Rectangle().size(Self.dot).fill(.white).at(Point(x: 80, y: 50))
+                    Rectangle().size(Self.dot).fill(.black).at(Point(x: 100, y: 50))
+                }.opacity(appears)
+                Rectangle().size(Self.dot).fill(.white).rotation(Self.turn).opacity(appears).at(Point(x: 180, y: 50))
+            }, playing: .scrolling(ScrollSection("story"))
+        ).render()
+        let drawings = Self.drawings(in: page)
+        try #require(drawings.count == 3)
+        let start = try #require(drawings[1].firstIndex(of: ">"))
+        #expect(drawings[1][..<start].contains("animation-name:"))
+        #expect(!drawings[1][start...].contains("animation-name:"))
+        #expect(drawings[1].ranges(of: "<rect").count == 2)
+        #expect(!page.contains("content-visibility"))
     }
 
     /// With nothing to set apart, a page's drawing is a file's.

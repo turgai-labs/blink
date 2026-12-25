@@ -111,6 +111,13 @@ extension Layer {
             opacity: opacity.value(at: own, inputs))
     }
 
+    /// The same layer, as opaque as what it holds.
+    package var solid: Layer {
+        Layer(
+            identity: identity, content: content, position: position, anchor: anchor, size: size, scale: scale,
+            rotation: rotation, opacity: .constant(.solid), filters: filters, windows: windows, says: says)
+    }
+
     /// The same drawing with its anchor at the origin, unturned and solid; none when it's more than a drawing that
     /// moves: one that's drawn again, grows, or comes and goes.
     package func atRest(during stretch: ClosedRange<Moment>) -> Layer? {
