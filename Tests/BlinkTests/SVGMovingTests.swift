@@ -89,6 +89,8 @@ struct SVGMovingTests {
         try #require(drawings.count == 3)
         let start = try #require(drawings[1].firstIndex(of: ">"))
         #expect(drawings[1][..<start].contains("animation-name:"))
+        // An opacity that follows scrolling itself can stay behind in Safari.
+        #expect(page.contains("{--blink-shown:0}") && !drawings[1].contains("{opacity:"))
         #expect(!drawings[1][start...].contains("animation-name:"))
         #expect(drawings[1].ranges(of: "<rect").count == 2)
         #expect(!page.contains("content-visibility"))

@@ -60,6 +60,10 @@ struct CSSCourse {
         (self.name, self.transform, self.steps, self.layer) = (name, transform, steps, layer)
     }
 
+    /// The property that says how opaque what a page fades is, and what makes it a number CSS can go through.
+    static let shown = "--blink-shown"
+    static let shownRule = "@property \(shown){syntax:\"<number>\";inherits:false;initial-value:1}"
+
     /// Its values as CSS keyframes on an element, by a name that's theirs alone: the same in two drawings of a page
     /// only for the same keyframes.
     func keyframes(on tag: String) -> (name: String, rule: String) {
@@ -97,7 +101,8 @@ struct CSSCourse {
         case ("translate", _), ("rotate", _), ("scale", _), ("opacity", _), ("fill", _), ("fill-opacity", _),
             ("stroke", _), ("stop-color", _),
             ("stroke-dasharray", _),
-            ("stroke-dashoffset", _), ("visibility", _), ("display", _), ("mask", _), ("clip-path", _):
+            ("stroke-dashoffset", _), ("visibility", _), ("display", _), ("mask", _), ("clip-path", _),
+            (Self.shown, _):
             return value
         default:
             let what =

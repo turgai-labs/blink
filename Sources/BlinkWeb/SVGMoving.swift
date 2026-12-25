@@ -34,17 +34,20 @@ extension SVGRenderer.Drawing {
             && moves(of: layer, timing: .scene).allSatisfy { $0.keys.values.count == 1 }
     }
 
-    /// A layer that only fades, as a drawing of its own, as big as the scene, that the page fades.
+    /// A layer that only fades, as a drawing of its own, as big as the scene, that the page fades. It's a property of its
+    /// own that follows the scrolling: Safari moves an opacity that does by itself, apart from the page, and can leave it
+    /// where the page no longer is. The page keeps what's drawn, for that to cost no more.
     private func fading(_ held: Composition.Held) -> Piece {
+        guard let scrolling else { preconditionFailure("\(held.layer.identity) doesn't follow a page's scrolling") }
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         let opacity = keys(held.layer.opacity, timing: .scene).map { Format.number($0.value) }.collapsed
+        let name = scrolling.name(
+            of: CSSCourse(CSSCourse.shown, opacity, length: length, layer: held.layer.identity), on: "svg")
+        let solid = Composition.Held(layer: held.layer.solid, groups: held.groups, corner: held.corner)
         return .fading(
-            SVGRenderer.element(
-                "svg",
-                [
-                    .plain("xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\""),
-                    attribute("opacity", opacity),
-                ], holding: drawn(Composition.Held(layer: held.layer.solid, groups: held.groups, corner: held.corner))))
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\" "
+                + "class=\"\(scrolling.className)\" style=\"\(CSSCourse.shown):\(opacity.values[0]);"
+                + "opacity:var(\(CSSCourse.shown));will-change:opacity;animation-name:\(name)\">\(drawn(solid))</svg>")
     }
 
     private func canBeApart(_ layer: Layer) -> Bool {

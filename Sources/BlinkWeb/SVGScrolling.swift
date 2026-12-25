@@ -16,6 +16,9 @@ extension SVGRenderer {
         /// A course's keyframes on an element, by name.
         func name(of course: CSSCourse, on tag: String) -> String {
             let (name, rule) = course.keyframes(on: tag)
+            if course.name == CSSCourse.shown, names.insert(course.name).inserted {
+                keyframes.append(CSSCourse.shownRule)
+            }
             if names.insert(name).inserted { keyframes.append(rule) }
             return name
         }
