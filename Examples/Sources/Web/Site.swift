@@ -30,13 +30,13 @@ enum Site {
 
     static func write() throws {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let typeface = try Demo.geist()
+        let typeface = Demo.geist
         let entries = [
             Entry(page: "demo", title: "The demo", scene: Demo(label: "Web", typeface: typeface).scene),
             Entry(page: "line-following", title: "A line following a box", scene: LineFollowing().scene),
             Entry(
                 page: "gallery", title: "What Blink draws",
-                scene: Gallery(typeface: typeface, horizon: try Gallery.horizon()).scene),
+                scene: Gallery(typeface: typeface, horizon: Gallery.horizon).scene),
             Entry(
                 page: "intro", title: "Turgai, filled with the steppe",
                 scene: Intro(typeface: typeface, pictures: try Intro.steppe()).scene),

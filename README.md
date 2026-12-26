@@ -88,11 +88,39 @@ A typeface given by its file goes into the drawing with only the glyphs the scen
 number and its width: for a few words, a twentieth of the file. One given by its address isn't in the drawing at all:
 the page fetches it once, for every drawing that uses it.
 
+A browser takes longer than a frame to draw with a typeface for the first time. So where a scene's text only shows
+later, as a run's does, the drawing draws with its typeface from the first frame, by one of its letters nobody sees,
+until the text itself shows; a scene whose text is there from the start has none. Asking the browser to load the
+typeface doesn't do it. Measured in Safari.
+
 A scene that follows the page's scrolling comes in pieces. With `SceneScript.source` in the page once, after its scenes,
 only the pieces that can be seen where it's scrolled to are in the page, and the browser keeps nothing of the others;
 without it the scene looks the same, with all of them there. A video with several files,
 `try VideoAsset(name: "sky", sources: [av1, hevc, h264])`, lets each browser load the first it can play. Glass over a video, a mask on one, and a video in a scene that plays by
 itself aren't drawn in a page.
+
+## What a scene needs
+
+A scene names the files it needs by using them, and says which they are before it's laid out for any renderer:
+
+```swift
+let scene = Scene(size: size, length: .seconds(4)) {
+    Text("look").font(.custom(.geist, size: 40))
+    Image(.hero)
+}
+scene.resources   // typefaces: [geist], images: [hero], videos: [], sounds: []
+```
+
+`.geist` and `.hero` come from the target's `Resources` folder, with `BlinkResources` among the target's plugins:
+
+```swift
+.target(name: "Scenes", dependencies: [.product(name: "Blink", package: "blink")],
+        plugins: [.plugin(name: "BlinkResources", package: "blink")])
+```
+
+A font is a member of `Typeface`, a picture of `ImageAsset`, a video of `VideoAsset`, a sound of `AudioAsset`, each
+named as its file is. Their bytes are written into the target as it's built, so a big video makes a slow build: one a
+page loads is better given by its address, with `VideoAsset(name:url:…)`.
 
 ## How it fits together
 
@@ -110,6 +138,7 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 | `BlinkCoreText` | Text measured as Core Text lays it out, for the Apple renderers | Apple |
 | `BlinkVideo` | Core Animation drawn offscreen into Metal, encoded with AVFoundation: HEVC or ProRes, sRGB or Display P3 10-bit; stills, contact sheets and wedges | Apple |
 | `BlinkWeb` | SVG that animates itself with SVG's own animation; tracks become splines with the same curves, not samples; typefaces embedded | Any, Linux included |
+| `BlinkResources` | A build plugin: the files in a target's `Resources` folder as values its scenes name, `.custom(.geist, size: 80)`, `Image(.hero)`. Each is read and checked as the target is built, so a file that's missing or isn't what it says doesn't build, and naming one can't fail | Any SwiftPM build |
 | `BlinkUI` | `SceneView`: the scene in SwiftUI, playing or held at a frame | Apple |
 | `BlinkWebCanvas`, a package of its own in `WebCanvas` | Scenes drawn on a page's canvas by Blink itself, as Embedded Swift in WebAssembly, with their video and sound | Browsers |
 

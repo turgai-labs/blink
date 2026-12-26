@@ -51,7 +51,7 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
     @MainActor
     static func render(_ outputs: [Output]) async throws {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        let geist = try Demo.geist()
+        let geist = Demo.geist
         for output in outputs { try await output.render(typeface: geist) }
     }
 
@@ -74,7 +74,7 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
             try await renderer.stills(scene, at: frames, to: Self.out.appending(path: "video"))
             try await Self.swiftUIStills(
                 Demo(label: "SwiftUI", typeface: typeface).scene, at: frames, to: Self.out.appending(path: "ui"))
-            let gallery = Gallery(typeface: typeface, horizon: try Gallery.horizon()).scene
+            let gallery = Gallery(typeface: typeface, horizon: Gallery.horizon).scene
             let galleryFrames = Self.galleryFrames.map { gallery.frames[$0] }
             try await renderer.stills(gallery, at: galleryFrames, to: Self.out.appending(path: "video/gallery"))
             try await Self.swiftUIStills(gallery, at: galleryFrames, to: Self.out.appending(path: "ui/gallery"))
@@ -82,7 +82,7 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
                 "stills of the demo's frames \(Self.checkFrames) and the gallery's \(Self.galleryFrames) in out/video and out/ui"
             )
         case .playback:
-            let scene = Playback(typeface: typeface, clip: try Playback.clip()).scene
+            let scene = Playback(typeface: typeface, clip: Playback.clip).scene
             let url = Self.out.appending(path: "playback.mp4")
             let started = ContinuousClock.now
             let count = try await renderer.render(scene, to: url, format: .hevc)

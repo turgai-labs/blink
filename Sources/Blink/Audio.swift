@@ -1,7 +1,7 @@
 /// A sound file to play in scenes: the name outputs know it by, how long it lasts, and where the file is, which each
 /// output decodes. Like a `VideoAsset`, it's made once, outside any scene, and fails there when it isn't a sound.
-public struct AudioAsset: Hashable {
-    public enum Format: Hashable {
+public struct AudioAsset: Hashable, Sendable {
+    public enum Format: Hashable, Sendable {
         /// AAC in an MPEG-4 file: what a video's sound usually is, on its own.
         case m4a
         /// Samples as they are, in a RIFF file.
@@ -28,6 +28,12 @@ public struct AudioAsset: Hashable {
     public init(name: String, url: URL, format: Format, length: Length) throws(AssetFailure) {
         self.name = try fileName(name)
         (self.format, self.length, source) = (format, length, .url(url))
+    }
+
+    /// A sound whose file was read and checked where it was built: what `BlinkResources` writes, and nothing else
+    /// may, as nothing here checks again.
+    @_spi(Resources) public init(checked name: String, _ format: Format, length: Duration, bytes: [UInt8]) {
+        (self.name, self.format, self.length, source) = (name, format, Length(clamping: length), .file(bytes: bytes))
     }
 
     /// An MPEG-4 file with sound and no picture: its movie's length.

@@ -20,6 +20,7 @@ let package = Package(
         .library(name: "BlinkWeb", targets: ["BlinkWeb"]),
         .library(name: "BlinkUI", targets: ["BlinkUI"]),
         .library(name: "BlinkGlassMap", targets: ["BlinkGlassMap"]),
+        .plugin(name: "BlinkResources", targets: ["BlinkResources"]),
     ],
     dependencies: [
         .package(url: "https://github.com/elementary-swift/elementary.git", from: "0.9.0")
@@ -59,6 +60,11 @@ let package = Package(
             name: "BlinkUI", dependencies: ["BlinkLayout", "BlinkCoreText", "BlinkAVFoundation", "BlinkGlassMap"],
             exclude: glassShader.exclude, resources: glassShader.resources,
             swiftSettings: [.defaultIsolation(MainActor.self)]),
+        // The files in a target's `Resources` folder as values scenes name, `.geist`, `.hero`: each read and checked as
+        // the target is built, so a file that's missing or isn't what it says doesn't build, and its name can't fail.
+        .plugin(name: "BlinkResources", capability: .buildTool(), dependencies: ["BlinkResourcesTool"]),
+        // What the plugin runs: it reads the files with Blink's own code and writes the Swift that names them.
+        .executableTarget(name: "BlinkResourcesTool", dependencies: ["Blink"], swiftSettings: [.defaultIsolation(nil)]),
         .testTarget(
             name: "BlinkTests",
             dependencies: [
@@ -69,7 +75,8 @@ let package = Package(
 )
 
 // Swift 7's language, ahead of it.
-for target in package.targets {
+// A plugin isn't built with these: it takes no settings.
+for target in package.targets where target.type != .plugin {
     target.swiftSettings =
         (target.swiftSettings ?? []) + [
             .enableUpcomingFeature("ExistentialAny"),

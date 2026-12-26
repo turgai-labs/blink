@@ -228,12 +228,19 @@ extension Composition {
         var characters: Set<Unicode.Scalar> = []
         var chosen: Set<Int> = []
         var isApart = true
+        /// Whether the engine that measured it said which glyphs it drew all of it with: where it didn't, which
+        /// glyphs a drawing needs isn't known.
+        var isKnown = true
+
+        /// A character of it that's drawn, the same one every time: none when it sets nothing that is.
+        var drawn: Unicode.Scalar? {
+            characters.filter { !$0.properties.isWhitespace }.min { $0.value < $1.value }
+        }
     }
 
-    /// What the scene sets in a typeface of its own; none when the engine that measured it didn't say which glyphs
-    /// it drew some text with, so what the drawing needs isn't known.
-    func glyphs(of face: Typeface) -> Glyphs? {
-        var (used, isKnown) = (Glyphs(), true)
+    /// What the scene sets in a typeface of its own.
+    func glyphs(of face: Typeface) -> Glyphs {
+        var used = Glyphs()
         visitLayers { layer in
             var texts: [Layer.Text] = []
             if case .text(let text) = layer.content { texts.append(text) }
@@ -242,12 +249,12 @@ extension Composition {
                 guard case .typeface(face) = text.font.face else { continue }
                 used.characters.formUnion(text.string.unicodeScalars)
                 for line in text.lines {
-                    if line.glyphs.isEmpty, line.string.contains(where: { !$0.isWhitespace }) { isKnown = false }
+                    if line.glyphs.isEmpty, line.string.contains(where: { !$0.isWhitespace }) { used.isKnown = false }
                     used.chosen.formUnion(line.glyphs.map(\.shape.id))
                     if line.starts.count != line.string.count { used.isApart = false }
                 }
             }
         }
-        return isKnown ? used : nil
+        return used
     }
 }

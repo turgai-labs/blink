@@ -69,9 +69,11 @@ public enum SVGRenderer {
             backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
             scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass, layer: nil)
-        let faces = composition.typefaces.sorted { $0.name < $1.name }.map {
-            Format.fontFace($0, used: composition.glyphs(of: $0))
-        }
+        // What the scene needs of typefaces: each carried or named, and ready from the first frame of a drawing that
+        // plays.
+        let typefaces = scene.resources.typefaces.sorted { $0.name < $1.name }.map { ($0, composition.glyphs(of: $0)) }
+        let faces = typefaces.map { Format.fontFace($0, used: $1) }
+        let ready = typefaces.map { drawing.ready($0, used: $1, in: composition) }.joined()
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         /// What's defined, and the background: once everything's drawn, as that's when its keyframes are known. One
         /// that's clear is there too, as Chrome works more on a drawing whose only marks move.
@@ -81,7 +83,7 @@ public enum SVGRenderer {
             let background =
                 "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
             return (definitions.isEmpty ? "" : "<defs>\(definitions)</defs>")
-                + background
+                + background + ready
         }
         let markup: String
         if case .page = holder, composition.videos.isEmpty, backdrops.isEmpty,
@@ -1153,6 +1155,25 @@ extension SVGRenderer {
             let closing = cut.map { $0 < end ? [($0, "none")] : [] } ?? []
             let steps = opening + closing
             return steps.count > 1 ? [stepping("display", steps)] : []
+        }
+
+        /// A typeface drawn with from a drawing's first frame, by one of its letters nobody sees, until the scene's own text
+        /// in it shows. A browser gets a typeface ready the first time it draws with it, which takes it longer than a
+        /// frame: text that only shows later, as a run's does, would cost the frame it first shows in. Asking a browser
+        /// to load the typeface doesn't do it, nor does text that's hidden or has no fill: only a letter that's drawn.
+        /// Measured in Safari. Nothing for a typeface whose text shows from the start, nor in a still.
+        func ready(_ face: Typeface, used: Composition.Glyphs, in composition: Composition) -> String {
+            guard still == nil, let letter = used.drawn, let first = composition.firstShows(face, inputs),
+                first > .start
+            else { return "" }
+            return element(
+                "text",
+                [
+                    .plain(
+                        "font-family=\"\(face.name)\" font-size=\"1\" opacity=\"0\" aria-hidden=\"true\" "
+                            + "style=\"user-select:none\""),
+                    stepping("display", [(.start, "inline"), (first, "none")]),
+                ], holding: Format.escaped(String(letter)))
         }
 
         /// An attribute that has each value from its moment on.

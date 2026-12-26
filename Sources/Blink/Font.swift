@@ -91,6 +91,12 @@ public struct Typeface: Hashable, Sendable {
         source = .file(format, bytes: bytes)
     }
 
+    /// A typeface whose file was read and checked where it was built: what `BlinkResources` writes, and nothing else
+    /// may, as nothing here checks again.
+    @_spi(Resources) public init(checked name: String, _ format: Format, bytes: [UInt8]) {
+        (self.name, source) = (name, .file(format, bytes: bytes))
+    }
+
     /// A typeface a page loads from an address, if the name can name a font family.
     public init(name: String, url: URL) throws(AssetFailure) {
         self.name = try Self.family(name)

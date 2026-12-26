@@ -20,7 +20,9 @@ let package = Package(
             name: "DemoScenes",
             dependencies: [.product(name: "Blink", package: "blink"), .product(name: "BlinkUI", package: "blink")],
             // Scenes are values: nonisolated, as Blink is. Their previews are SwiftUI's, on the main actor.
-            swiftSettings: [.defaultIsolation(nil)]),
+            swiftSettings: [.defaultIsolation(nil)],
+            // The files in its Resources folder, named for the scenes as it's built: `.geist`, `.horizon`, `.demo`.
+            plugins: [.plugin(name: "BlinkResources", package: "blink")]),
         // The scenes rendered into out/: `swift run Render [video] [compare] [sheets] [draft]`.
         .executableTarget(
             name: "Render",

@@ -1,6 +1,5 @@
 #if os(macOS)
     package import Blink
-    import Foundation
 
     /// A clip in a rounded frame: it plays, holds a second, plays on, and its sound fades at the end. Its picture and
     /// its sound follow the same course.
@@ -10,13 +9,9 @@
 
         package init(typeface: Typeface, clip: VideoAsset) { (self.typeface, self.clip) = (typeface, clip) }
 
-        /// The examples' own clip: the demo's first six seconds, with a line spoken over it.
-        package static func clip() throws -> VideoAsset {
-            // Examples/Sources/DemoScenes/Playback.swift, three folders down from the examples' package.
-            let examples = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-            let file = examples.appending(path: "Assets/Clips/demo.mp4")
-            return try VideoAsset(name: "demo", bytes: [UInt8](try Data(contentsOf: file)))
-        }
+        /// The examples' own clip: the demo's first six seconds, with a line spoken over it. Named from the scenes'
+        /// `Resources` folder as they're built.
+        package static var clip: VideoAsset { .demo }
 
         static var ground: Color { Color(sRGB: 0x09151e) }
         static var muted: Color { Color(sRGB: 0xa0b7bf) }

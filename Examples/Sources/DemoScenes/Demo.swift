@@ -1,6 +1,5 @@
 #if os(macOS)
     public import Blink
-    public import Foundation
 
     /// The check scene: words of a question pop up in a row, fly into an object, which becomes a card; then the next
     /// scene pushes in. Text, rows, padding, backgrounds, parts, tracks, springs, bent moves, cues, a glow, a typeface of
@@ -25,14 +24,8 @@
 
         static let words = ["Is", "it", "on", "time?"]
 
-        /// Geist, from the font file in the package, found from this file wherever it's run from: the command line or
-        /// Xcode's previews.
-        package static func geist() throws -> Typeface {
-            // Examples/Sources/DemoScenes/Demo.swift, four folders down from Blink's package.
-            let blink = (0..<4).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-            let file = blink.appending(path: "Fonts/Geist/Geist[wght].ttf")
-            return try Typeface(name: "Geist", bytes: [UInt8](try Data(contentsOf: file)))
-        }
+        /// Geist, named from the scenes' `Resources` folder as they're built.
+        package static var geist: Typeface { .geist }
 
         /// A word in a chip: it shows, then flies off as its chip shrinks to a dot.
         struct Chip: Element {

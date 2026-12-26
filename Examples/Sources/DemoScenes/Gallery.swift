@@ -1,6 +1,5 @@
 #if os(macOS)
     package import Blink
-    import Foundation
 
     /// What Blink draws, a cell for each: what every output has to draw the same, one thing at a time.
     package struct Gallery {
@@ -9,13 +8,8 @@
 
         package init(typeface: Typeface, horizon: ImageAsset) { (self.typeface, self.horizon) = (typeface, horizon) }
 
-        /// The examples' own picture of a horizon, found from this file wherever it's run from.
-        package static func horizon() throws -> ImageAsset {
-            // Examples/Sources/DemoScenes/Gallery.swift, three folders down from the examples' package.
-            let examples = (0..<3).reduce(URL(filePath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-            let file = examples.appending(path: "Assets/horizon.png")
-            return try ImageAsset(name: "horizon", bytes: [UInt8](try Data(contentsOf: file)))
-        }
+        /// The examples' own picture of a horizon, named from the scenes' `Resources` folder as they're built.
+        package static var horizon: ImageAsset { .horizon }
 
         /// A clock face, drawn here: a circle in two arcs, and its hands.
         static var clock: String { "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0-18zM12 7v5l3 2" }

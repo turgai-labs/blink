@@ -1383,6 +1383,27 @@ extension Composition {
         }
     }
 
+    /// The first frame's moment at which text in a typeface shows, whatever it shows as: none when none ever does. What's
+    /// in a run doesn't show before the run starts, nor after it's cut.
+    public func firstShows(_ face: Typeface, _ inputs: Inputs = .none) -> Moment? {
+        func isIn(_ text: Layer.Text?) -> Bool {
+            if case .typeface(face) = text?.font.face { true } else { false }
+        }
+        func shows(_ layer: Layer, at holder: Moment) -> Bool {
+            guard let own = layer.moment(at: holder, inputs) else { return false }
+            if isIn(layer.says) { return true }
+            switch layer.content {
+            case .text(let text): return isIn(text)
+            case .group(let layers): return layers.contains { shows($0, at: own) }
+            case .masked(let layers, let mask): return (layers + mask).contains { shows($0, at: own) }
+            case .line, .shape: return false
+            }
+        }
+        return scene.frames.lazy.map { scene.rate.moment(of: $0) }.first { moment in
+            layers.contains { shows($0, at: moment) }
+        }
+    }
+
     /// The typefaces of our own the scene's text is in, each once: what an output has to have before it draws.
     public var typefaces: Set<Typeface> {
         var typefaces: Set<Typeface> = []

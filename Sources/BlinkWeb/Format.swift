@@ -100,7 +100,7 @@ enum Format {
 
     /// A typeface for the drawing, every weight a variable file has: its file embedded, or its address for the
     /// page to load it from. An embedded file has only the glyphs the drawing's text is set with, where that's known.
-    static func fontFace(_ face: Typeface, used: Composition.Glyphs?) -> String {
+    static func fontFace(_ face: Typeface, used: Composition.Glyphs) -> String {
         let source =
             switch face.source {
             case .file(.trueType, let whole):
@@ -112,8 +112,8 @@ enum Format {
     }
 
     /// A TrueType file with only the glyphs used; all of it when which they are isn't known, or it can't be read.
-    private static func cut(_ whole: [UInt8], to used: Composition.Glyphs?) -> [UInt8] {
-        guard let used, let file = TypefaceCut(whole) else { return whole }
+    private static func cut(_ whole: [UInt8], to used: Composition.Glyphs) -> [UInt8] {
+        guard used.isKnown, let file = TypefaceCut(whole) else { return whole }
         // Each character's own glyph, and whichever layout chose: what a browser draws them with.
         let own = Set(used.characters.compactMap { file.glyph(for: $0) })
         // Set a character at a time, each by its own glyph, the drawing needs nothing that joins or kerns them.

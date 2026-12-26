@@ -32,6 +32,12 @@ public struct ImageAsset: Hashable, Sendable {
         (self.format, self.pixels, source) = (format, pixels, .url(url))
     }
 
+    /// An image whose file was read and checked where it was built: what `BlinkResources` writes, and nothing else
+    /// may, as nothing here checks again.
+    @_spi(Resources) public init(
+        checked name: String, _ format: Format, pixels: (width: Int, height: Int), bytes: [UInt8]
+    ) { (self.name, self.format, self.pixels, source) = (name, format, pixels, .file(bytes: bytes)) }
+
     public static func == (a: ImageAsset, b: ImageAsset) -> Bool { a.name == b.name && a.source == b.source }
     public func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }

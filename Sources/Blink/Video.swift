@@ -40,6 +40,17 @@ public struct VideoAsset: Hashable, Sendable {
         )
     }
 
+    /// A video whose file was read and checked where it was built: what `BlinkResources` writes, and nothing else
+    /// may, as nothing here checks again.
+    @_spi(Resources) public init(
+        checked name: String, _ container: Container, pixels: (width: Int, height: Int), length: Duration,
+        hasSound: Bool, bytes: [UInt8]
+    ) {
+        (self.name, self.container, self.pixels, self.length, self.hasSound, source, preferred) = (
+            name, container, pixels, Length(clamping: length), hasSound, .file(bytes: bytes), []
+        )
+    }
+
     public static func == (a: VideoAsset, b: VideoAsset) -> Bool {
         a.name == b.name && a.source == b.source && a.preferred == b.preferred
     }
