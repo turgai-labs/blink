@@ -167,6 +167,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with the same transitions,
   `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before, which goes out as the
   transition says.
+- **One rule for playing.** `Playhead` is where a scene is as it plays: paused at a moment, or playing on from one. It
+  has no clock: whoever shows the scene gives it the time and reads the moment, round to the start in a loop or held
+  on the last frame once. The page's player and SwiftUI's both play by it.
 - **Types keep it honest.** Moments and lengths are never negative, opacities stay between 0 and 1, distances never go
   below zero, and only a scene makes its frames.
 
@@ -228,7 +231,8 @@ A player lives where a page's players do: `@PageActor`, the page's own thread as
 `@MainActor` is where the main actor runs. So all a player holds is touched only there, and the compiler checks it. A
 player is made loaded, `try await CanvasPlayer.loaded(composition, canvas: "scene")`, after one call from plain code,
 `CanvasPlayer.prepare()`, which has the page run what waits. What a page asks of it, to play, pause or seek, is answered
-in the page's next turn, so each is waited for.
+in the page's next turn, so each is waited for. How big its scene is and how long, `size` and `length`, never change, so
+they're read at once.
 
 A player of your own needs two things from its build:
 

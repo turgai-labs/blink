@@ -127,50 +127,38 @@
         }
     }
 
-    /// Which moment of a scene it is, by the clock on the wall.
+    /// Which moment of a scene it is, by the clock on the wall: the scene's playhead, as every output has it, given the
+    /// wall's time.
     struct SceneClock {
-        private enum Way {
-            case loop
-            /// Once, from when it began; at its start until it has.
-            case once(began: Date?)
-        }
-        private let way: Way
-        private let length: Double
-        /// The scene's last frame, where it stays once it has played.
-        private let last: Moment
+        private let playhead: Playhead
+        private var length: Double { playhead.length }
 
         init(_ playing: Playing, _ scene: Blink.Scene, began: Date?) {
-            way =
-                switch playing {
-                case .loop: .loop
-                case .once: .once(began: began)
-                }
-            length = max(scene.length.seconds, 1 / Double(scene.rate.perSecond))
-            last = scene.rate.moment(of: scene.frames[scene.frames.count - 1])
+            var playhead = Playhead(scene, playing: playing)
+            switch playing {
+            // In step with the clock on the wall, so every loop of the same length is at the same moment.
+            case .loop: playhead.play(from: .start, at: 0)
+            // Once, from when it began; at its start until it has.
+            case .once: if let began { playhead.play(from: .start, at: began.timeIntervalSinceReferenceDate) }
+            }
+            self.playhead = playhead
         }
 
         /// Whether it plays: once, it waits until it has begun.
-        var isRunning: Bool { if case .once(nil) = way { false } else { true } }
+        var isRunning: Bool { playhead.isPlaying }
 
         /// How long it has played this time round.
-        private func played(at date: Date) -> Double {
-            switch way {
-            case .loop: date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: length)
-            case .once(let began): max(0, date.timeIntervalSince(began ?? date))
-            }
-        }
-        func moment(at date: Date) -> Moment { held(.seconds(played(at: date))) }
+        private func played(at date: Date) -> Double { playhead.played(at: date.timeIntervalSinceReferenceDate) }
+        func moment(at date: Date) -> Moment { playhead.moment(at: date.timeIntervalSinceReferenceDate) }
 
         /// A moment no later than it gets to.
-        func held(_ moment: Moment) -> Moment {
-            if case .once = way { min(moment, last) } else { moment }
-        }
+        func held(_ moment: Moment) -> Moment { playhead.held(moment) }
 
         /// The stretch it's in, which one that's a hair away has begun.
         func turn(at date: Date, of turns: [SceneCut.Turn]) -> SceneCut.Turn {
             let now = Moment.seconds(played(at: date) + 0.000_1)
             // Played round to its start again, it's in the first.
-            if case .loop = way, played(at: date) + 0.000_1 >= length { return turns[0] }
+            if playhead.playing == .loop, played(at: date) + 0.000_1 >= length { return turns[0] }
             return turns.last { !(now < $0.from) } ?? turns[0]
         }
 
@@ -182,10 +170,12 @@
             let starts: [Double]
 
             func entries(from start: Date, mode: TimelineScheduleMode) -> AnySequence<Date> {
-                switch clock.way {
-                case .once(nil): return AnySequence([start])
-                case .once(let began?):
+                // Not begun yet: there's only now.
+                guard let began = clock.playhead.began else { return AnySequence([start]) }
+                switch clock.playhead.playing {
+                case .once:
                     // SwiftUI never comes to the last date of a schedule that ends, so one nothing starts at is after them.
+                    let began = Date(timeIntervalSinceReferenceDate: began)
                     let later = starts.map { began.addingTimeInterval($0) }.filter { start < $0 }
                     return AnySequence([start] + later + [.distantFuture])
                 case .loop:

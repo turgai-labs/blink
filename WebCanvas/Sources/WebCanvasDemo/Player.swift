@@ -9,10 +9,8 @@ import WebCanvasScenes
     /// The scene's player, once its files are loaded.
     private var player: CanvasPlayer?
     private let canvas: String
-    /// What the scene is made from: it's laid out for its size, and again, for the player alone, as it's loaded.
+    /// What the scene is made from: it's laid out as it's loaded, for the player alone.
     private let made: Made
-    private let seconds: Double
-    private let points: Size
 
     private struct Made {
         let scene: String
@@ -31,8 +29,7 @@ import WebCanvasScenes
         made = Made(
             scene: scene, fontURL: fontURL, horizonURL: horizonURL, clipURL: clipURL, fontBytes: fontBytes,
             horizonBytes: horizonBytes, clipBytes: clipBytes)
-        let composition = Self.composition(of: made)
-        (seconds, points, self.canvas) = (composition.scene.length.seconds, composition.scene.size, canvas)
+        self.canvas = canvas
     }
 
     private static func composition(of made: Made) -> Composition {
@@ -84,9 +81,10 @@ import WebCanvasScenes
         player = try await CanvasPlayer.loaded(Self.composition(of: made), canvas: canvas)
     }
 
-    @JS var length: Double { seconds }
-    @JS var width: Double { points.width.points }
-    @JS var height: Double { points.height.points }
+    // How long the scene is and how big, once it's loaded: the player says, and it's nothing to wait for.
+    @JS var length: Double { player?.length.seconds ?? 0 }
+    @JS var width: Double { player?.size.width.points ?? 0 }
+    @JS var height: Double { player?.size.height.points ?? 0 }
 
     // What a player is asked is answered in the page's next turn: each of these is a promise there.
 

@@ -12,16 +12,20 @@ public import JavaScriptKit
 @PageActor public final class CanvasPlayer {
     private enum Clock { case page, sound }
 
+    /// How big the scene is, and how long: what a page lays its canvas and its controls out by. They never change,
+    /// so anything may read them, without waiting.
+    public nonisolated let size: Size
+    public nonisolated let length: Length
+
     private let composition: Composition
-    /// What it does when the scene ends: played once, it pauses on the scene's last frame.
-    private let playing: Playing
     private let renderer: CanvasRenderer
     private let hasVideos: Bool
     /// The scene's sound: silent for a scene with none.
     private var sound: PageSound
-    /// Where it's paused, or the moment that showed at a time on a clock, from which it plays on.
-    private var paused: Moment? = .start
-    private var anchor: (moment: Moment, time: Double, clock: Clock) = (.start, 0, .page)
+    /// Where it is: paused at a moment, or playing on from one since a time on a clock.
+    private var playhead: Playhead
+    /// The clock that time is on.
+    private var clock = Clock.page
     /// Whether it's drawing a picture before each of the page's frames, which it does only while it plays.
     private var isRunning = false
     private var isClosed = false
@@ -73,7 +77,9 @@ public import JavaScriptKit
     }
 
     private init(_ loaded: consuming sending Loaded, playing: Playing) {
-        (composition, renderer, self.playing) = (loaded.composition, loaded.renderer, playing)
+        (composition, renderer) = (loaded.composition, loaded.renderer)
+        playhead = Playhead(loaded.composition.scene, playing: playing)
+        (size, length) = (loaded.composition.scene.size, loaded.composition.scene.length)
         hasVideos = !loaded.composition.videos.isEmpty
         sound = loaded.sound
     }
@@ -86,40 +92,23 @@ public import JavaScriptKit
         renderer.close()
     }
 
-    public var isPlaying: Bool { paused == nil }
+    public var isPlaying: Bool { playhead.isPlaying }
     /// Whether the picture last drawn was the scene's own, with every video's frame for its moment.
     public var isReady: Bool { renderer.isReady }
 
     /// The moment showing.
     public var moment: Moment {
-        get throws(JSException) {
-            if let paused { return paused }
-            return showing(after: anchor.moment.seconds + (try now(anchor.clock) - anchor.time))
-        }
-    }
-
-    /// The moment of the scene that shows after so many seconds of playing.
-    private func showing(after played: Double) -> Moment {
-        let length = max(composition.scene.length.seconds, 1 / Double(composition.scene.rate.perSecond))
-        return switch playing {
-        case .loop: .seconds(played.truncatingRemainder(dividingBy: length))
-        case .once: min(.seconds(played), end)
-        }
+        // Paused, it's where it is whatever the time.
+        get throws(JSException) { playhead.moment(at: playhead.isPlaying ? try now(clock) : 0) }
     }
 
     /// How long before it shows a video starts decoding, in seconds.
     private static var lead: Double { 0.25 }
 
-    /// The moment of the scene's last frame.
-    private var end: Moment {
-        composition.scene.rate.moment(of: composition.scene.frames[composition.scene.frames.count - 1])
-    }
-
     /// Plays from where it's paused; a scene played once, and over, from its start.
     public func play() throws(JSException) {
-        guard let from = paused, !isClosed else { return }
-        paused = nil
-        try start(from: playing == .once && !(from < end) ? .start : from)
+        guard !playhead.isPlaying, !isClosed else { return }
+        try start(from: playhead.resumesFrom)
         guard !isRunning else { return }
         isRunning = true
         Task { await run() }
@@ -128,9 +117,9 @@ public import JavaScriptKit
     /// While it plays: a picture before each of the page's frames. Paused or closed, it ends with the next frame.
     private func run() async {
         defer { isRunning = false }
-        while paused == nil, !isClosed {
+        while playhead.isPlaying, !isClosed {
             await PageExecutor.shared.frame()
-            guard paused == nil, !isClosed else { return }
+            guard playhead.isPlaying, !isClosed else { return }
             do {
                 try tick()
             } catch {
@@ -140,14 +129,14 @@ public import JavaScriptKit
     }
 
     public func pause() throws(JSException) {
-        guard paused == nil else { return }
-        paused = try moment
+        guard playhead.isPlaying else { return }
+        playhead.pause(at: try now(clock))
         try withEffect(Sounding(), by: &sound) { (sounding) throws(JSException) in try sounding.stop() }
     }
 
     /// Shows a moment, and plays on from it if it's playing.
     public func seek(to moment: Moment) throws(JSException) {
-        if paused != nil { paused = moment } else { try start(from: moment) }
+        if playhead.isPlaying { try start(from: moment) } else { playhead.pause(on: moment) }
         try draw()
     }
 
@@ -161,13 +150,15 @@ public import JavaScriptKit
     private func start(from moment: Moment) throws(JSException) {
         last = moment
         let page = try now(.page)
-        anchor = try withEffect(Sounding(), by: &sound) { (sounding) throws(JSException) in
-            guard try sounding.isRunning else { return (moment, page, .page) }
+        let (time, clock) = try withEffect(Sounding(), by: &sound) { (sounding) throws(JSException) in
+            guard try sounding.isRunning else { return (page, Clock.page) }
             // A little ahead, so what's started isn't already late.
             let time = try sounding.now + 0.03
             try sounding.play(from: moment, at: time)
-            return (moment, time, .sound)
+            return (time, Clock.sound)
         }
+        self.clock = clock
+        playhead.play(from: moment, at: time)
     }
 
     private func now(_ clock: Clock) throws(JSException) -> Double {
@@ -186,15 +177,15 @@ public import JavaScriptKit
         if showing < last {
             try start(from: .start)
             showing = try moment
-        } else if anchor.clock == .page, try soundRuns {
+        } else if clock == .page, try soundRuns {
             try start(from: showing)
             showing = try moment
         }
         last = showing
         // Only a scene with videos has any to start before they show.
-        let next = hasVideos ? composition.picture(at: self.showing(after: showing.seconds + Self.lead)) : nil
+        let next = hasVideos ? composition.picture(at: playhead.moment(after: showing.seconds + Self.lead)) : nil
         try renderer.draw(composition.picture(at: showing), before: next)
-        if playing == .once, !(last < end) { try pause() }
+        if playhead.isLast(last) { try pause() }
     }
 
     /// Whether the page lets the scene's sound play.
