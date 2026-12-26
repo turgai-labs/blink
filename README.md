@@ -195,7 +195,10 @@ Blink is declarative: a scene says what is there and how it moves, and nothing e
    picture it isn't in. What's done outside Blink, drawing on an output, a page's sound, its video decoder, is asked
    through a token that only a scope makes and that can't be kept, returned or sent out of it. `BlinkLayout` turns on
    Swift's experimental `Lifetimes` feature for that; a package that uses Blink doesn't have to.
-9. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; scenes
+9. **A renderer lives in its platform's domain.** The stage and its output are a value that can't be copied or sent,
+   and each platform says where it lives, in one word: `@MainActor` for SwiftUI, `@PageActor` in a page, a global actor
+   on the page's own thread, and for a video, wherever it's called from.
+10. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; scenes
    take SwiftUI's transitions; time is Fran's continuous time (Elliott and Hudak, 1997), with frames only where
    something is drawn.
 
@@ -219,7 +222,15 @@ scrub them.
 
 In a web page, `WebCanvas` draws scenes on a canvas with Blink itself, as Embedded Swift in WebAssembly, played by a tag:
 `<blink-scene scene="intro">`, or once with `playing="once"`. `WebCanvas/build.sh` builds its demo, whose scenes are at
-`WebCanvas/web/component.html`, opened through a local web server. A player of your own needs two things from its build:
+`WebCanvas/web/component.html`, opened through a local web server.
+
+A player lives where a page's players do: `@PageActor`, the page's own thread as a global actor, which is what
+`@MainActor` is where the main actor runs. So all a player holds is touched only there, and the compiler checks it. A
+player is made loaded, `try await CanvasPlayer.loaded(composition, canvas: "scene")`, after one call from plain code,
+`CanvasPlayer.prepare()`, which has the page run what waits. What a page asks of it, to play, pause or seek, is answered
+in the page's next turn, so each is waited for.
+
+A player of your own needs two things from its build:
 
 - **A bigger stack.** WebAssembly's is 64 KB unless said, too little to lay a scene out. Give the linker the settings
   `WebCanvas/Package.swift` gives the demo, for 1 MB.

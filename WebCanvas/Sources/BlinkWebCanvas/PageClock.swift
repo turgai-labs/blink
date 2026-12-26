@@ -1,66 +1,48 @@
-import BlinkLayout
 import JavaScriptKit
 
-/// A page's frames and its clock: outside. Asked for through a token, in a scope around a page's frames.
-struct Framing: Outside {
-    typealias Performer = PageFrames
+/// Where a page's players live: the page's own thread, as a global actor, which is what `@MainActor` is where the main
+/// actor runs. What's marked with it is one domain: its parts call each other at once, anything else waits a turn of
+/// the page to step in, and the compiler checks both. The day main-actor work runs in a page's build, this goes and
+/// its name is replaced by `@MainActor`.
+@globalActor public actor PageActor {
+    public static let shared = PageActor()
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { PageExecutor.shared.asUnownedSerialExecutor() }
 }
 
-/// A page's call before each time it draws, to whoever asked to hear it, and the page's clock. It owns the call it's
-/// asked the page for and the function the page calls: dropped, the call is taken back and the function let go.
-struct PageFrames: ~Copyable {
-    private var heard: JSTypedClosure<(Double) -> Void>?
-    /// The page's number for the call it's been asked to make: none when none is asked for.
-    private var request: Double?
+/// A page's own thread as an executor, as Swift has them. A job given to it runs in the page's very next turn, before
+/// the page does anything else. It keeps nothing itself, as the page keeps what waits.
+final class PageExecutor: SerialExecutor {
+    static let shared = PageExecutor()
 
-    init() {}
-
-    deinit {
-        let (heard, request) = (heard, request)
-        logged { () throws(JSException) in
-            if let request { try cancelAnimationFrame(request) }
-        }
-        heard?.release()
+    func enqueue(_ job: consuming ExecutorJob) {
+        let job = UnownedJob(job)
+        _ = JSObject.global.queueMicrotask!(
+            JSOneshotClosure { [self] _ in
+                job.runSynchronously(on: asUnownedSerialExecutor())
+                return .undefined
+            })
     }
 
-    fileprivate mutating func hear(_ frame: @escaping () -> Void) {
-        heard?.release()
-        heard = JSTypedClosure<(Double) -> Void> { _ in frame() }
-    }
+    func asUnownedSerialExecutor() -> UnownedSerialExecutor { UnownedSerialExecutor(ordinary: self) }
 
-    fileprivate mutating func ask() throws(JSException) {
-        guard request == nil, let heard else { return }
-        request = try requestAnimationFrame(heard)
-    }
-
-    fileprivate mutating func came() { request = nil }
-
-    fileprivate mutating func cancel() throws(JSException) {
-        if let request { try cancelAnimationFrame(request) }
-        request = nil
-    }
-
-    fileprivate var now: Double {
-        get throws(JSException) { try pagePerformance.now() / 1000 }
-    }
-}
-
-extension Token where Effect == Framing {
-    /// Has the page's frames heard: each one asked for calls this, before the page draws.
-    mutating func hear(_ frame: @escaping () -> Void) { performer.hear(frame) }
-
-    /// Asks the page for its next frame, unless one is asked for already.
-    mutating func ask() throws(JSException) { try performer.ask() }
-
-    /// The frame asked for has come: the next has to be asked for again.
-    mutating func came() { performer.came() }
-
-    /// Takes back the frame asked for.
-    mutating func cancel() throws(JSException) { try performer.cancel() }
+    // A page has one thread: whatever runs is on it.
+    func isIsolatingCurrentContext() -> Bool? { true }
+    func checkIsolated() {}
 
     /// Seconds on the page's clock, since it opened.
     var now: Double {
-        get throws(JSException) { try performer.now }
+        get throws(JSException) { try pagePerformance.now() / 1000 }
+    }
+
+    /// Waits for the page's next frame: whoever waits goes on just before the page draws.
+    nonisolated(nonsending) func frame() async {
+        await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+            _ = JSObject.global.requestAnimationFrame!(
+                JSOneshotClosure { _ in
+                    next.resume()
+                    return .undefined
+                })
+        }
     }
 }
 
@@ -70,10 +52,3 @@ extension Token where Effect == Framing {
 }
 
 @JSGetter(jsName: "performance", from: .global) var pagePerformance: PagePerformance
-
-@JSFunction(jsName: "requestAnimationFrame", from: .global)
-func requestAnimationFrame(_ draw: JSTypedClosure<(Double) -> Void>) throws(JSException) -> Double
-
-/// Takes back a call asked for with `requestAnimationFrame`, by the number that gave.
-@JSFunction(jsName: "cancelAnimationFrame", from: .global)
-func cancelAnimationFrame(_ request: Double) throws(JSException)

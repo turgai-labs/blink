@@ -1,77 +1,89 @@
 public import Blink
 public import BlinkLayout
+internal import JavaScriptEventLoop
 public import JavaScriptKit
 
 /// A scene playing on a page's canvas, as `ScenePlayer` plays one in SwiftUI: looping or paused, at any moment, with
-/// its sound. One clock says which moment shows: the page's sound clock while sound plays, so picture and sound
-/// can't drift, and the page's own clock before the page may make sound or when the scene has none. A scene whose
-/// videos are muted or have no sound plays at once; one with sound plays silent until the viewer does something
-/// in the page, as pages may make no sound before that.
-public final class CanvasPlayer {
+/// its sound. It lives where a page's players do, on the page's own thread, so all it holds, the canvas it draws on,
+/// its sound and where it is, is touched only there, one thing at a time. One clock says which moment shows: the page's sound clock while
+/// sound plays, so picture and sound can't drift, and the page's own clock before the page may make sound or when the
+/// scene has none. A scene whose videos are muted or have no sound plays at once; one with sound plays silent until
+/// the viewer does something in the page, as pages may make no sound before that.
+@PageActor public final class CanvasPlayer {
     private enum Clock { case page, sound }
 
-    public let composition: Composition
+    private let composition: Composition
     /// What it does when the scene ends: played once, it pauses on the scene's last frame.
-    public let playing: Playing
+    private let playing: Playing
     private let renderer: CanvasRenderer
     private let hasVideos: Bool
-    /// The scene's sound: silent until it's loaded, and for a scene with none.
+    /// The scene's sound: silent for a scene with none.
     private var sound: PageSound
     /// Where it's paused, or the moment that showed at a time on a clock, from which it plays on.
     private var paused: Moment? = .start
     private var anchor: (moment: Moment, time: Double, clock: Clock) = (.start, 0, .page)
-    /// The page's frames, asked for only while it plays.
-    private var frames = PageFrames()
+    /// Whether it's drawing a picture before each of the page's frames, which it does only while it plays.
+    private var isRunning = false
+    private var isClosed = false
     /// The moment last drawn while playing.
     private var last = Moment.start
 
-    /// A player for a composition, on the page's canvas of this id, paused at its start.
-    public init(_ composition: Composition, playing: Playing = .loop, canvas: String) throws(JSException) {
-        (self.composition, self.playing, renderer) = (composition, playing, try CanvasRenderer(canvas: canvas))
-        sound = PageSound(silent: composition.scene)
-        hasVideos = !composition.videos.isEmpty
+    /// Has the page run what waits, as loading a player does: called once, from plain code, before the first player
+    /// is loaded. Calling it again does nothing.
+    public nonisolated static func prepare() { JavaScriptEventLoop.installGlobalExecutor() }
+
+    /// A player for a composition, on the page's canvas of this id, with the scene's files loaded and its sound
+    /// decoded: the page waits for it. Its start is drawn, and it's paused there.
+    public nonisolated static func loaded(
+        _ composition: sending Composition, playing: Playing = .loop, canvas: String
+    ) async throws(JSException) -> CanvasPlayer {
+        try await loaded(composition, playing: playing, renderer: try CanvasRenderer(canvas: canvas))
     }
 
-    /// A player for a composition on a canvas, paused at its start.
-    init(_ composition: Composition, playing: Playing = .loop, on canvas: CanvasElement) throws(JSException) {
-        (self.composition, self.playing, renderer) = (composition, playing, try CanvasRenderer(canvas))
-        sound = PageSound(silent: composition.scene)
-        hasVideos = !composition.videos.isEmpty
+    /// A player for a composition on a canvas, loaded, and paused at its start.
+    nonisolated static func loaded(
+        _ composition: sending Composition, playing: Playing = .loop, on canvas: sending CanvasElement
+    ) async throws(JSException) -> CanvasPlayer {
+        try await loaded(composition, playing: playing, renderer: try CanvasRenderer(canvas))
+    }
+
+    /// Loading is done before there's a player, where nothing else can reach what's being loaded.
+    private nonisolated static func loaded(
+        _ composition: sending Composition, playing: Playing, renderer: sending CanvasRenderer
+    ) async throws(JSException) -> CanvasPlayer {
+        var files = PageFiles()
+        var decoded: PageSound? = nil
+        try await withEffect(Loading(), by: &files) { (loading) async throws(JSException) in
+            try await renderer.load(composition, with: &loading)
+            decoded = try await PageSound(composition, videos: { renderer.fileBytes(of: $0) }, with: &loading)
+        }
+        let sound: PageSound
+        if let made = decoded.take() { sound = made } else { sound = PageSound(silent: composition.scene) }
+        let player = await CanvasPlayer(
+            Loaded(composition: composition, renderer: renderer, sound: sound), playing: playing)
+        try await player.draw()
+        return player
+    }
+
+    /// What a player is made of, loaded: handed to it whole, as its parts know of each other.
+    private struct Loaded: ~Copyable {
+        let composition: Composition
+        let renderer: CanvasRenderer
+        var sound: PageSound
+    }
+
+    private init(_ loaded: consuming sending Loaded, playing: Playing) {
+        (composition, renderer, self.playing) = (loaded.composition, loaded.renderer, playing)
+        hasVideos = !loaded.composition.videos.isEmpty
+        sound = loaded.sound
     }
 
     /// Stops for good: its sound ends, it draws no more, and it lets go of all it holds.
     public func close() throws(JSException) {
         try pause()
-        frames = PageFrames()
+        isClosed = true
         sound = PageSound(silent: composition.scene)
         renderer.close()
-    }
-
-    /// Loads the scene's files and decodes its sound: the page waits for it, then the scene's start is drawn.
-    public func load() async throws(JSException) {
-        var files = PageFiles()
-        try await withEffect(Loading(), by: &files) { (loading) async throws(JSException) in
-            try await renderer.load(composition, with: &loading)
-            sound = try await PageSound(
-                composition, videos: { [renderer] in renderer.fileBytes(of: $0) }, with: &loading)
-        }
-        try draw()
-        withEffect(Framing(), by: &frames) { framing in
-            framing.hear { [self] in
-                do {
-                    try tick()
-                } catch {
-                    // What went wrong in the page is the page's to show: the next frame is still asked for.
-                }
-            }
-        }
-        try ask()
-    }
-
-    /// Asks the page for the next frame, while it plays.
-    private func ask() throws(JSException) {
-        guard paused == nil else { return }
-        try withEffect(Framing(), by: &frames) { (framing) throws(JSException) in try framing.ask() }
     }
 
     public var isPlaying: Bool { paused == nil }
@@ -105,16 +117,31 @@ public final class CanvasPlayer {
 
     /// Plays from where it's paused; a scene played once, and over, from its start.
     public func play() throws(JSException) {
-        guard let from = paused else { return }
+        guard let from = paused, !isClosed else { return }
         paused = nil
         try start(from: playing == .once && !(from < end) ? .start : from)
-        try ask()
+        guard !isRunning else { return }
+        isRunning = true
+        Task { await run() }
+    }
+
+    /// While it plays: a picture before each of the page's frames. Paused or closed, it ends with the next frame.
+    private func run() async {
+        defer { isRunning = false }
+        while paused == nil, !isClosed {
+            await PageExecutor.shared.frame()
+            guard paused == nil, !isClosed else { return }
+            do {
+                try tick()
+            } catch {
+                // What went wrong in the page is the page's to show: it plays on from the next frame.
+            }
+        }
     }
 
     public func pause() throws(JSException) {
         guard paused == nil else { return }
         paused = try moment
-        try withEffect(Framing(), by: &frames) { (framing) throws(JSException) in try framing.cancel() }
         try withEffect(Sounding(), by: &sound) { (sounding) throws(JSException) in try sounding.stop() }
     }
 
@@ -145,18 +172,15 @@ public final class CanvasPlayer {
 
     private func now(_ clock: Clock) throws(JSException) -> Double {
         switch clock {
-        case .page:
-            return try withEffect(Framing(), by: &frames) { (framing) throws(JSException) in try framing.now }
+        case .page: return try PageExecutor.shared.now
         case .sound:
             return try withEffect(Sounding(), by: &sound) { (sounding) throws(JSException) in try sounding.now }
         }
     }
 
-    /// Before each time the page draws: the moment showing is drawn while it plays, and sound started when the
-    /// page has just let it play, or the scene has gone round to its start.
+    /// Before each time the page draws: the moment showing is drawn, and sound started when the page has just let
+    /// it play, or the scene has gone round to its start.
     private func tick() throws(JSException) {
-        withEffect(Framing(), by: &frames) { $0.came() }
-        try ask()
         var showing = try moment
         // A moment before the last one drawn: the scene went round to its start, and its sound starts again.
         if showing < last {

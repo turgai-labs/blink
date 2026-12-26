@@ -7,21 +7,26 @@ public import JavaScriptKit
 /// holds its end with `playing="once"`, with its sound once the viewer has done something in the page. Taken out of the
 /// page, it stops. Scenes are Swift an app is built with, so the app says which scene a name means.
 @JS public final class SceneElements {
-    private let scene: (String) -> Composition?
+    private let scene: (String) -> sending Composition?
     /// The players of the elements in the page, by the number the page gives each.
     private var players: [Int: CanvasPlayer] = [:]
+    /// How many times each element has been given a scene or taken out: a scene that finishes loading after its
+    /// element has moved on isn't played.
+    private var turns: [Int: Int] = [:]
 
-    private init(_ scene: @escaping (String) -> Composition?) { self.scene = scene }
+    private init(_ scene: @escaping (String) -> sending Composition?) { self.scene = scene }
 
     /// Defines a tag for the page, whose `scene` attribute names the scene an element of it plays.
-    public static func define(_ tag: String, scenes: @escaping (String) -> Composition?) throws(JSException) {
+    public static func define(_ tag: String, scenes: @escaping (String) -> sending Composition?) throws(JSException) {
         // An element's scene loads in a task, which runs on the page's own loop.
         JavaScriptEventLoop.installGlobalExecutor()
         try defineSceneElement(tag, SceneElements(scenes))
     }
 
-    /// An element came into the page: it gets a canvas, and its scene is loaded and played.
-    @JS func connect(id: Int, element: HostElement) async throws(JSException) {
+    /// An element came into the page: it gets a canvas, and its scene is loaded and played. The element is asked for
+    /// here, by its number, so it and its canvas are the player's alone from the start.
+    @JS func connect(id: Int) async throws(JSException) {
+        let element = try sceneElement(id)
         guard let name = try element.getAttribute("scene"), let composition = scene(name) else {
             return try pageConsole.error("Blink: an element names no scene this page has")
         }
@@ -37,25 +42,33 @@ public import JavaScriptKit
         }
         try root.replaceChildren(canvas)
         let playing: Playing = try element.getAttribute("playing") == "once" ? .once : .loop
-        let player = try CanvasPlayer(composition, playing: playing, on: canvas)
-        players[id] = player
-        try await player.load()
+        let turn = (turns[id] ?? 0) + 1
+        turns[id] = turn
+        let player = try await CanvasPlayer.loaded(composition, playing: playing, on: canvas)
         // Still the element's: it wasn't taken out, or given another scene, while this one loaded.
-        guard players[id] === player else { return try player.close() }
-        try player.play()
+        guard turns[id] == turn else { return try await player.close() }
+        players[id] = player
+        try await player.play()
     }
 
     /// An element left the page: its scene stops.
-    @JS func disconnect(id: Int) throws(JSException) { try players.removeValue(forKey: id)?.close() }
+    @JS func disconnect(id: Int) async throws(JSException) {
+        turns[id] = (turns[id] ?? 0) + 1
+        try await players.removeValue(forKey: id)?.close()
+    }
 
     /// The viewer did something in the page: sound may play.
-    @JS func allowSound() throws(JSException) {
-        for player in players.values { try player.allowSound() }
+    @JS func allowSound() async throws(JSException) {
+        for player in players.values { try await player.allowSound() }
     }
 }
 
 @JSFunction(from: .snippet("/JavaScript/scene-element.js"))
 func defineSceneElement(_ name: String, _ scenes: SceneElements) throws(JSException)
+
+/// The element of the tag the page gave a number.
+@JSFunction(from: .snippet("/JavaScript/scene-element.js"))
+func sceneElement(_ id: Int) throws(JSException) -> HostElement
 
 /// An element of the tag, in the page.
 @JSClass struct HostElement {
