@@ -4,8 +4,9 @@
 /// of its own over it. Safari draws all of a drawing again when anything in it changes, so on its own a shape that moves
 /// is only moved, and one that changes its colour is all that's drawn again.
 ///
-/// A filled shape that keeps its outline and size is cut out, in the scene or in a group that only holds it in place.
-/// Anything else stays in the drawing around it, which plays as it does in a file.
+/// A filled shape that keeps its outline and size is cut out, in the scene or in a group that only holds it in place, and
+/// so is anything that only moves, whatever it holds: a chip of text on its background is drawn once and moved. Anything
+/// else stays in the drawing around it, which plays as it does in a file.
 ///
 /// In a scene that follows the page's scrolling, it's what only fades that's apart, however much it holds: a page fades
 /// a drawing it has, where inside a drawing Safari draws all of it again, seen or not, whenever something moves.
@@ -16,9 +17,10 @@ extension SVGRenderer.Drawing {
         return pieces.indices.map { index in
             let piece = pieces[index]
             guard scrolling != nil else {
-                return piece.isStill
-                    ? .drawn(piece.layers.map(drawn).joined())
-                    : moving(piece.layers[0].layer, from: piece.layers[0].corner)
+                guard !piece.isStill else { return .drawn(piece.layers.map(drawn).joined()) }
+                return isOneShape(piece.layers[0].layer)
+                    ? moving(piece.layers[0].layer, from: piece.layers[0].corner)
+                    : carried(piece.layers[0], in: composition)
             }
             // The first is behind all the others, and holds what they're drawn with: it's always there.
             if index == 0, piece.isStill { return .drawn(piece.layers.map(drawn).joined()) }
@@ -96,6 +98,13 @@ extension SVGRenderer.Drawing {
     }
 
     private func canBeApart(_ layer: Layer) -> Bool {
+        // One shape, however it changes; or anything at all that's the same drawing all through, only somewhere else.
+        isOneShape(layer)
+            || layer.filters.isEmpty && keys(layer.anchor, timing: .scene).values.count == 1
+                && layer.resting(during: .start...(.start + length)) != nil
+    }
+
+    private func isOneShape(_ layer: Layer) -> Bool {
         guard layer.windows.isEmpty, let (shape, _) = lone(layer), case .constant = shape.outline,
             case .constant(let size) = layer.size, size.width > .zero, size.height > .zero
         else { return false }
@@ -145,6 +154,52 @@ extension SVGRenderer.Drawing {
         return .moving(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(Format.number(width)) \(Format.number(height))\" "
                 + "style=\"\(style.joined(separator: ";"))\">\(drawn)</svg>", keyframes: changing.map(\.rule))
+    }
+
+    /// Anything that only moves, as a drawing of its own as big as what it draws, drawn once: the page moves it, turns it
+    /// around its anchor and fades it by CSS, in shares of its own size, so it's right however wide the scene is.
+    private func carried(_ held: Composition.Held, in composition: Composition) -> Piece {
+        let layer = held.layer
+        guard let rest = layer.resting(during: .start...(.start + length)) else {
+            preconditionFailure("\(layer.identity) is more than a drawing that moves")
+        }
+        // What it draws, around its anchor, which is at the origin while it rests.
+        let items = composition.picture(of: [Composition.Held(layer: rest)], at: .start, keying.inputs).items.all
+        guard let reach = Picture.reach(of: items), reach.size.width > .zero, reach.size.height > .zero
+        else { return .drawn("") }
+        let (left, top) = (reach.origin.x, reach.origin.y)
+        let (width, height) = (reach.size.width.points, reach.size.height.points)
+        let courses: [(property: String, keys: Keys<String>, none: String)] = [
+            (
+                "translate",
+                keys(layer.position, timing: .scene).map {
+                    share(held.corner.x + $0.x + left, width) + " " + share(held.corner.y + $0.y + top, height)
+                }, "0% 0%"
+            ),
+            (
+                "rotate", keys(layer.rotation, timing: .scene).map { Format.number($0.degrees, decimals: 3) + "deg" },
+                "0deg"
+            ),
+            ("opacity", keys(layer.opacity, timing: .scene).map { Format.number($0.value) }, "1"),
+        ].map { ($0.0, $0.1.collapsed, $0.2) }
+        let changing = courses.filter { $0.keys.values.count > 1 }
+            .map { CSSCourse($0.property, $0.keys, length: length, layer: layer.identity).keyframes(on: "svg") }
+        var style = [
+            "left:0", "top:0",
+            "width:\(share(width, scene.size.width.points))", "height:\(share(height, scene.size.height.points))",
+            "overflow:visible", "transform-origin:\(share(-left, width)) \(share(-top, height))",
+        ]
+        style += courses.filter { $0.keys.values.count == 1 && $0.keys.values != [$0.none] }
+            .map { "\($0.property):\($0.keys.values[0])" }
+        if !changing.isEmpty {
+            let ends = if case .playing(.once) = showing { "both" } else { "infinite both" }
+            style.append("animation:\(Format.number(length.seconds))s linear \(ends)")
+            style.append("animation-name:\(changing.map(\.name).joined(separator: ","))")
+        }
+        let box = [left, top, width, height].map { Format.number($0, decimals: 4) }.joined(separator: " ")
+        return .moving(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"\(box)\" style=\"\(style.joined(separator: ";"))\">"
+                + self.layer(rest, timing: .scene) + "</svg>", keyframes: changing.map(\.rule))
     }
 
     /// Pieces with drawings that follow each other made one.

@@ -191,6 +191,14 @@ extension SVGRenderer {
         let glassDrawing: GlassDrawing
         /// The layer being drawn.
         var layer: Identity?
+        /// How much of the space this layer is placed in a mask around it lets through, moment by moment: what's past
+        /// it is never seen, so a filter needn't work there.
+        var seen: Seen?
+
+        struct Seen {
+            let reach: (Moment) -> Rect
+            let changes: Changes
+        }
 
         /// A layer, whose own time is read through `timing`: moved to its position, scaled around its anchor, then
         /// drawn from its frame's top left.
@@ -215,8 +223,13 @@ extension SVGRenderer {
                     timing: timing, moved: carried + shown)
             } else {
                 // What it holds shows only while every window does, the nearest innermost.
-                let held = shows.reversed().reduce(content(layer, timing: timing)) { element("g", $1, holding: $0) }
-                drawn = placed(filtered(held, by: layer, timing: timing), by: moves, opacity: opacity)
+                // What it holds, and its own filters, are in its own space: the mask's reach is told there.
+                var inside = self
+                inside.seen = seen.map { within($0, of: layer, timing: timing) }
+                let held = shows.reversed().reduce(inside.content(layer, timing: timing)) {
+                    element("g", $1, holding: $0)
+                }
+                drawn = placed(inside.filtered(held, by: layer, timing: timing), by: moves, opacity: opacity)
             }
             // A layer glass copies, under an id to copy it by.
             return copied.contains(layer.identity)
@@ -273,6 +286,148 @@ extension SVGRenderer {
                 element("g", [transform(part.type, part.keys)], holding: inner)
             }
             return opacity.values == ["1"] ? placed : element("g", [attribute("opacity", opacity)], holding: placed)
+        }
+
+        /// How far a mask reaches in the space it's placed in, moment by moment: for one made of plain shapes, and
+        /// groups of them, the frames of them all. None for any other, which may show past its frame.
+        private func reach(of mask: [Layer], timing holder: Timing) -> Seen? {
+            let parts = mask.compactMap { corners(of: $0, in: holder) }
+            guard !mask.isEmpty, parts.count == mask.count else { return nil }
+            return Seen(
+                reach: { moment in
+                    let all = parts.flatMap { $0.at(moment) }
+                    let (xs, ys) = (all.map(\.x), all.map(\.y))
+                    return Rect(
+                        origin: Point(x: xs.min()!, y: ys.min()!),
+                        size: Size(
+                            width: Distance(clamping: xs.max()! - xs.min()!),
+                            height: Distance(clamping: ys.max()! - ys.min()!)))
+                }, changes: .union(parts.map(\.changes)))
+        }
+
+        /// The corners of all a mask's layer shows, in the space the layer is placed in: a plain shape's frame, or
+        /// those of all a group holds. None for a layer that may show past its frame.
+        private func corners(of layer: Layer, in holder: Timing) -> (at: (Moment) -> [Point], changes: Changes)? {
+            let timing = shown(layer, in: holder).timing
+            let inner: (at: (Moment) -> [Point], changes: Changes)
+            if lone(layer) != nil {
+                inner = (
+                    { [inputs] moment in
+                        let size = layer.size.value(at: timing.own(moment, inputs), inputs)
+                        let (width, height) = (size.width.points, size.height.points)
+                        return [
+                            Point(x: 0, y: 0), Point(x: width, y: 0), Point(x: 0, y: height),
+                            Point(x: width, y: height),
+                        ]
+                    }, timing.onScene(layer.size.changes, until: end, inputs)
+                )
+            } else if case .group(let layers) = layer.content, layer.filters.isEmpty, !layers.isEmpty {
+                let parts = layers.compactMap { corners(of: $0, in: timing) }
+                guard parts.count == layers.count else { return nil }
+                inner = ({ moment in parts.flatMap { $0.at(moment) } }, .union(parts.map(\.changes)))
+            } else {
+                return nil
+            }
+            let own = Changes.union([
+                timing.onScene(layer.rotation.changes.union(layer.scale.changes), until: end, inputs),
+                layer.position.changes(timing, until: end, inputs), layer.anchor.changes(timing, until: end, inputs),
+            ])
+            return (
+                { [inputs] moment in
+                    let own = timing.own(moment, inputs)
+                    let position = layer.position.value(own: own, scene: moment, inputs)
+                    let anchor = layer.anchor.value(own: own, scene: moment, inputs)
+                    let (turn, scale) = (
+                        layer.rotation.value(at: own, inputs), layer.scale.value(at: own, inputs).factor
+                    )
+                    return inner.at(moment).map { corner in
+                        let (x, y) = ((corner.x - anchor.x) * scale, (corner.y - anchor.y) * scale)
+                        return Point(
+                            x: position.x + turn.cosine * x - turn.sine * y,
+                            y: position.y + turn.sine * x + turn.cosine * y)
+                    }
+                }, inner.changes.union(own)
+            )
+        }
+
+        /// A mask's reach as it is in a layer's own space: the frame around it there, as the layer is moved, scaled and
+        /// turned.
+        private func within(_ seen: Seen, of layer: Layer, timing: Timing) -> Seen {
+            let own = Changes.union([
+                timing.onScene(layer.rotation.changes.union(layer.scale.changes), until: end, inputs),
+                layer.position.changes(timing, until: end, inputs), layer.anchor.changes(timing, until: end, inputs),
+            ])
+            return Seen(
+                reach: { [inputs] moment in
+                    let at = timing.own(moment, inputs)
+                    let position = layer.position.value(own: at, scene: moment, inputs)
+                    let anchor = layer.anchor.value(own: at, scene: moment, inputs)
+                    let turn = layer.rotation.value(at: at, inputs)
+                    let scale = max(layer.scale.value(at: at, inputs).factor, 0.000001)
+                    let reach = seen.reach(moment)
+                    let (width, height) = (reach.size.width.points, reach.size.height.points)
+                    let corners = [(0, 0), (width, 0), (0, height), (width, height)].map { corner -> Point in
+                        let (x, y) = (reach.origin.x + corner.0 - position.x, reach.origin.y + corner.1 - position.y)
+                        return Point(
+                            x: (turn.cosine * x + turn.sine * y) / scale + anchor.x,
+                            y: (turn.cosine * y - turn.sine * x) / scale + anchor.y)
+                    }
+                    let (xs, ys) = (corners.map(\.x), corners.map(\.y))
+                    return Rect(
+                        origin: Point(x: xs.min()!, y: ys.min()!),
+                        size: Size(
+                            width: Distance(clamping: xs.max()! - xs.min()!),
+                            height: Distance(clamping: ys.max()! - ys.min()!)))
+                }, changes: seen.changes.union(own))
+        }
+
+        /// Where a filter works, in its layer's own space: all it could reach, `whole`, unless a mask around the layer
+        /// lets less through. Then it's only that, and as far past it as the filter spreads, following the mask as it
+        /// moves: a browser works over all of a filter's area, seen or not. The mask may be around any layer above.
+        private func region(of whole: Rect, spread: Double, layer: Layer, timing: Timing) -> [Attribute] {
+            func fixed(_ rect: Rect) -> [Attribute] {
+                [
+                    .plain(
+                        "filterUnits=\"userSpaceOnUse\" x=\"\(Format.number(rect.origin.x))\" "
+                            + "y=\"\(Format.number(rect.origin.y))\" width=\"\(Format.number(rect.size.width.points))\" "
+                            + "height=\"\(Format.number(rect.size.height.points))\"")
+                ]
+            }
+            guard let seen else { return fixed(whole) }
+            typealias Sides = (left: Double, top: Double, right: Double, bottom: Double)
+            let ends = (
+                left: whole.origin.x, top: whole.origin.y, right: whole.origin.x + whole.size.width.points,
+                bottom: whole.origin.y + whole.size.height.points
+            )
+            let sides = keying.sampled(at: seen.changes) { moment -> Sides in
+                let reach = seen.reach(moment)
+                return (
+                    max(ends.left, (reach.origin.x - spread).rounded(.down)),
+                    max(ends.top, (reach.origin.y - spread).rounded(.down)),
+                    min(ends.right, (reach.origin.x + reach.size.width.points + spread).rounded(.up)),
+                    min(ends.bottom, (reach.origin.y + reach.size.height.points + spread).rounded(.up))
+                )
+            }
+            // From each sample to the next it reaches as far as either does, so nothing seen on the way is left out.
+            let held = sides.values.indices.map { index -> Sides in
+                let (now, next) = (sides.values[index], sides.values[min(index + 1, sides.values.count - 1)])
+                return (
+                    min(now.left, next.left), min(now.top, next.top), max(now.right, next.right),
+                    max(now.bottom, next.bottom)
+                )
+            }
+            func attribute(_ name: String, _ value: (Sides) -> Double) -> Attribute {
+                stepping(
+                    name,
+                    zip(sides.moments, held).reduce(into: []) { steps, side in
+                        let value = Format.number(value(side.1))
+                        if steps.last?.1 != value { steps.append((side.0, value)) }
+                    })
+            }
+            return [
+                .plain("filterUnits=\"userSpaceOnUse\""), attribute("x", \.left), attribute("y", \.top),
+                attribute("width") { max(1, $0.right - $0.left) }, attribute("height") { max(1, $0.bottom - $0.top) },
+            ]
         }
 
         /// One of a layer's moves, as SVG names it.
@@ -337,11 +492,14 @@ extension SVGRenderer {
                     return glass(look, over: inner, layer: layer, filter: filter.offset, timing: timing)
                 }
                 // A Gaussian is as good as nothing three deviations out.
-                let margin = 3 * (radius.values.map(\.points).max() ?? 0) + reach + max(width, height)
-                let region =
-                    "filterUnits=\"userSpaceOnUse\" x=\"\(Format.number(-margin))\" y=\"\(Format.number(-margin))\" "
-                    + "width=\"\(Format.number(width + 2 * margin))\" height=\"\(Format.number(height + 2 * margin))\""
-                return element("filter", [.plain("id=\"\(id)\" \(region)")], holding: primitive)
+                let spread = 3 * (radius.values.map(\.points).max() ?? 0) + reach
+                let margin = spread + max(width, height)
+                let whole = Rect(
+                    origin: Point(x: -margin, y: -margin),
+                    size: Size(
+                        width: Distance(clamping: width + 2 * margin), height: Distance(clamping: height + 2 * margin)))
+                let region = self.region(of: whole, spread: spread, layer: layer, timing: timing)
+                return element("filter", [.plain("id=\"\(id)\"")] + region, holding: primitive)
                     + element("g", [.plain("filter=\"url(#\(id))\"")], holding: inner)
             }
         }
@@ -363,9 +521,11 @@ extension SVGRenderer {
                 }.joined()
             case .group(let layers): return layers.map { self.layer($0, timing: timing) }.joined()
             case .masked(let layers, let mask):
+                var through = self
+                through.seen = reach(of: mask, timing: timing)
                 return definitions(of: mask, of: layer.identity, timing: timing)
                     + masked(
-                        layers.map { self.layer($0, timing: timing) }.joined(), through: mask, of: layer.identity,
+                        layers.map { through.layer($0, timing: timing) }.joined(), through: mask, of: layer.identity,
                         timing: timing)
             }
         }

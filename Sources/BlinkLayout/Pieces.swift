@@ -128,12 +128,16 @@ extension Layer {
             rotation: rotation, opacity: .constant(.solid), filters: filters, windows: windows, says: says)
     }
 
-    /// The same drawing with its anchor at the origin, unturned and solid; none when it's more than a drawing that
-    /// moves: one that's drawn again, grows, or comes and goes.
+    /// The same drawing with its anchor at the origin, unturned and solid, where all it covers is known; none when it
+    /// isn't, or it's more than a drawing that moves.
     package func atRest(during stretch: ClosedRange<Moment>) -> Layer? {
-        guard change(during: stretch) == .moved, windows.isEmpty, case .constant = scale,
-            area(during: stretch) != nil
-        else { return nil }
+        area(during: stretch) == nil ? nil : resting(during: stretch)
+    }
+
+    /// The same drawing with its anchor at the origin, unturned and solid, whatever it holds; none when it's more than
+    /// a drawing that moves: one that's drawn again, grows, or comes and goes.
+    package func resting(during stretch: ClosedRange<Moment>) -> Layer? {
+        guard change(during: stretch) == .moved, windows.isEmpty, case .constant = scale else { return nil }
         return Layer(
             identity: identity, content: content, position: .own(.constant(.zero)), anchor: anchor, size: size,
             scale: scale, rotation: .constant(.zero), opacity: .constant(.solid), filters: filters, windows: windows,
