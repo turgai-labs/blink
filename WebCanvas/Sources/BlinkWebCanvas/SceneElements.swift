@@ -41,7 +41,7 @@ public import JavaScriptKit
         players[id] = player
         try await player.load()
         // Still the element's: it wasn't taken out, or given another scene, while this one loaded.
-        guard players[id] === player else { return }
+        guard players[id] === player else { return try player.close() }
         try player.play()
     }
 

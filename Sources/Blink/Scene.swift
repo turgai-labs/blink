@@ -40,8 +40,8 @@ public enum Playing: Hashable {
 
 /// Which element an element is: the path to it through the scene, each step its kind and place among its siblings, or
 /// the name it was given.
-public struct Identity: Hashable, CustomStringConvertible {
-    public enum Step: Hashable, CustomStringConvertible {
+public struct Identity: Hashable, CustomStringConvertible, Sendable {
+    public enum Step: Hashable, CustomStringConvertible, Sendable {
         case placed(kind: String, place: Int)
         /// A part, by its type and its place, as SwiftUI's structural identity is: the same type at the same place is
         /// the same part. Its type is known by its identifier, which needs no reflection.

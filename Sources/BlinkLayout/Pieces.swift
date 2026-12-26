@@ -65,18 +65,28 @@ extension Composition {
         var evaluation = Evaluation(in: space, inputs)
         return Picture(
             size: scene.size, background: scene.background,
-            items: layers.flatMap { held in
-                Picture.items(
-                    [held.layer], at: moment, scene: moment, &evaluation,
-                    in: Picture.Space(origin: held.corner, scale: .none, rotation: .zero, opacity: .solid))
-            })
+            items: Picture.uncovered(
+                layers.flatMap { held in
+                    Picture.items(
+                        [held.layer], at: moment, scene: moment, &evaluation,
+                        in: Picture.Space(origin: held.corner, scale: .none, rotation: .zero, opacity: .solid))
+                }, in: nil))
     }
 
     /// The stretches of the scene some layers change in, in order and apart: to an eighth of a second, never too short.
     package func stretches(changing layers: [Held]) -> [ClosedRange<Moment>] {
+        stretches { stretch in layers.contains { $0.layer.change(during: stretch) != .none } }
+    }
+
+    /// The stretches of the scene any of some layers can be seen in, as finely.
+    package func stretches(showing layers: [Held]) -> [ClosedRange<Moment>] {
+        stretches { stretch in layers.contains { !$0.layer.isUnseen(during: stretch) } }
+    }
+
+    private func stretches(where holds: (ClosedRange<Moment>) -> Bool) -> [ClosedRange<Moment>] {
         var stretches: [ClosedRange<Moment>] = []
         func add(_ stretch: ClosedRange<Moment>) {
-            guard layers.contains(where: { $0.layer.change(during: stretch) != .none }) else { return }
+            guard holds(stretch) else { return }
             let length = stretch.upperBound.since(stretch.lowerBound)
             guard length <= .milliseconds(125) else {
                 let middle = stretch.lowerBound.advanced(by: length / 2)

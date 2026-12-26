@@ -3,7 +3,7 @@ import BlinkWeb
 import Foundation
 import Testing
 
-@testable import BlinkLayout
+@_spi(Reading) @testable import BlinkLayout
 
 struct TrackTests {
     let track = Track<Double>(0).hold(for: .seconds(1)).linear(to: 10, over: .seconds(2)).spring(
@@ -92,10 +92,10 @@ struct CompositionTests {
     }
 
     func items(_ scene: Scene, at moment: Moment = .start) -> [Picture.Item] {
-        Composition(scene, measure: Self.measure).picture(at: moment).items
+        Composition(scene, measure: Self.measure).picture(at: moment).items.all
     }
-    func boxes(_ scene: Scene, at moment: Moment = .start) -> [Picture.Box] {
-        items(scene, at: moment).compactMap { if case .box(let box) = $0 { box } else { nil } }
+    func boxes(_ scene: Scene, at moment: Moment = .start) -> [Picture.Rectangle] {
+        items(scene, at: moment).compactMap { if case .rectangle(let rectangle) = $0 { rectangle } else { nil } }
     }
     func texts(_ scene: Scene, at moment: Moment = .start) -> [Picture.Text] {
         items(scene, at: moment).compactMap { if case .text(let text) = $0 { text } else { nil } }
@@ -357,7 +357,7 @@ struct ImageTests {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             element.at(Point(x: 500, y: 250))
         }
-        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
             if case .picture(let image) = $0.paint { image } else { nil }
         }.first
     }
@@ -443,7 +443,7 @@ struct ImageTests {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) {
             element.at(Point(x: 500, y: 250))
         }
-        return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
+        return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.all
     }
 
     /// As a path does: a picture in a frame fills it, fitted inside.
@@ -459,7 +459,9 @@ struct ImageTests {
         #expect(image(Circle().fill(asset).size(side))?.size == Size(width: 200, height: 100))
         #expect(image(Circle().fill(asset, contentMode: .fit).size(side))?.size == Size(width: 100, height: 50))
         func isWhole(_ element: some Element) -> Bool? {
-            Self.items(element).compactMap { if case .box(let box) = $0 { box.whole != nil } else { nil } }.first
+            Self.items(element).compactMap {
+                if case .rectangle(let rectangle) = $0 { rectangle.whole != nil } else { nil }
+            }.first
         }
         #expect(isWhole(Image(asset)) == true && isWhole(Image(asset).size(side)) == true)
         #expect(isWhole(Image(asset).size(side, contentMode: .fill)) == false)
@@ -473,7 +475,7 @@ struct ImageTests {
         let asset = try ImageAsset(name: "photo", bytes: Self.png(width: 400, height: 200))
         let bordered = Self.items(Image(asset).stroke(.white, width: 4).trim(to: 0.5))
         #expect(bordered.count == 2 && Set(bordered.map(\.identity)).count == 2)
-        guard case .box(let photo) = bordered.first, case .path(let edge) = bordered.last else {
+        guard case .rectangle(let photo) = bordered.first, case .path(let edge) = bordered.last else {
             Issue.record("not a photo and part of its edge")
             return
         }
@@ -547,7 +549,7 @@ struct VideoTests {
     /// The moment of its clip a video in a scene shows at a moment of the scene.
     static func showing(at moment: Moment, @ElementBuilder _ elements: () -> Elements) throws -> Moment {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(12), elements)
-        let items = Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
+        let items = Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.all
         let video = items.compactMap { $0.video }.first
         return try #require(video?.moment)
     }
@@ -592,9 +594,9 @@ struct TimingTests {
             .at(Track(Point(x: 0, y: 50)).linear(to: Point(x: 400, y: 50), over: .seconds(4)))
     }
 
-    static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
+    static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Rectangle] {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).everyItem.compactMap {
-            if case .box(let box) = $0 { box } else { nil }
+            if case .rectangle(let rectangle) = $0 { rectangle } else { nil }
         }
     }
 
@@ -696,7 +698,7 @@ struct FilterTests {
 
     static func filtered(_ items: [Picture.Item]) -> [Picture.Filtered] {
         items.flatMap { item -> [Picture.Filtered] in
-            if case .filtered(let filtered) = item { [filtered] + Self.filtered(filtered.items) } else { [] }
+            if case .filtered(let filtered) = item { [filtered] + Self.filtered(filtered.items.all) } else { [] }
         }
     }
 
@@ -704,21 +706,21 @@ struct FilterTests {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Rectangle().size(Size(width: 40, height: 40)).blur(radius: 3).shadow(color: .white, radius: 8, x: 2, y: 4)
         }
-        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
+        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all)
         #expect(
             found.map(\.filter) == [
                 .shadow(color: .white, radius: 8, offset: Point(x: 2, y: 4)), .blur(radius: 3),
             ])
         // The blurred box is what the shadow is of.
-        #expect(found.first?.items.count == 1 && found.last?.items.count == 1)
-        if case .box? = found.last?.items.first {} else { Issue.record("the blur holds the box") }
+        #expect(found.first?.items.all.count == 1 && found.last?.items.all.count == 1)
+        if case .rectangle? = found.last?.items.all.first {} else { Issue.record("the blur holds the box") }
     }
 
     @Test func anEffectYouMakeIsItsBodysFilters() {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Text("a").effect(Glow(color: .white))
         }
-        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
+        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all)
         #expect(found.map(\.filter) == [.shadow(color: .white, radius: 24, offset: .zero), .blur(radius: 2)])
     }
 
@@ -730,7 +732,7 @@ struct FilterTests {
             .scale(2)
         }
         let composition = Composition(scene, measure: CompositionTests.measure)
-        #expect(Self.filtered(composition.picture(at: .seconds(1)).items).map(\.filter) == [.blur(radius: 10)])
+        #expect(Self.filtered(composition.picture(at: .seconds(1)).items.all).map(\.filter) == [.blur(radius: 10)])
     }
 
     @Test func aFilterGivenAfterAPlacementIsOnTheElementWhereItIs() throws {
@@ -738,9 +740,11 @@ struct FilterTests {
         let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
             Rectangle().size(Size(width: 40, height: 40)).at(Point(x: 100, y: 50)).blur(radius: 4)
         }
-        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items)
+        let found = Self.filtered(Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all)
         #expect(found.count == 1)
-        if case .box(let box)? = found.first?.items.first { #expect(box.center == Point(x: 100, y: 50)) }
+        if case .rectangle(let rectangle)? = found.first?.items.all.first {
+            #expect(rectangle.center == Point(x: 100, y: 50))
+        }
     }
 }
 
@@ -859,7 +863,7 @@ struct RecordedMeasureTests {
         let measured = Composition(scene, measure: CompositionTests.measure.recording(into: record))
         let replayed = Composition(scene, measure: .replaying(record.answers))
         func texts(_ composition: Composition) -> [Picture.Text] {
-            composition.picture(at: .start).items.compactMap { if case .text(let text) = $0 { text } else { nil } }
+            composition.picture(at: .start).items.all.compactMap { if case .text(let text) = $0 { text } else { nil } }
         }
         #expect(texts(replayed) == texts(measured))
         // The same words at two widths are two questions.
@@ -868,7 +872,7 @@ struct RecordedMeasureTests {
 
     @Test func aTextsBaselineComesWithItsPicture() {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { Text("ab") }
-        let text = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+        let text = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
             if case .text(let text) = $0 { text } else { nil }
         }.first
         #expect(text?.baseline == 15)
@@ -877,13 +881,13 @@ struct RecordedMeasureTests {
 
 struct CameraTests {
     func picture(_ scene: Scene, at moment: Moment = .start) -> [Picture.Item] {
-        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.all
     }
-    func boxes(_ items: [Picture.Item]) -> [Picture.Box] {
-        items.flatMap { item -> [Picture.Box] in
+    func boxes(_ items: [Picture.Item]) -> [Picture.Rectangle] {
+        items.flatMap { item -> [Picture.Rectangle] in
             switch item {
-            case .box(let box): [box]
-            case .masked(let masked): boxes(masked.items)
+            case .rectangle(let rectangle): [rectangle]
+            case .masked(let masked): boxes(masked.items.all)
             default: []
             }
         }
@@ -962,25 +966,27 @@ struct MaskTests {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) {
             element.at(Point(x: 500, y: 250))
         }
-        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
             if case .masked(let masked) = $0 { masked } else { nil }
         }.first
     }
 
     @Test func aClippedElementShowsThroughABoxFillingItsFrame() {
         let clipped = masked(Rectangle().size(Size(width: 100, height: 50)).clipped())
-        guard case .box(let mask) = clipped?.mask.first, case .box(let box) = clipped?.items.first else {
+        guard case .rectangle(let mask) = clipped?.mask.all.first,
+            case .rectangle(let rectangle) = clipped?.items.all.first
+        else {
             Issue.record("not a box through a box")
             return
         }
-        #expect(mask.center == box.center && mask.size == box.size)
+        #expect(mask.center == rectangle.center && mask.size == rectangle.size)
     }
 
     @Test func aMasksElementsAreLaidOutInTheFramesMiddleAndMove() {
         let wipe = masked(
             Rectangle().size(Size(width: 200, height: 100))
                 .mask { Rectangle().size(Size(width: 50, height: 100)).at(Track(Point(x: 25, y: 50))) })
-        guard case .box(let mask) = wipe?.mask.first else {
+        guard case .rectangle(let mask) = wipe?.mask.all.first else {
             Issue.record("no mask")
             return
         }
@@ -990,18 +996,19 @@ struct MaskTests {
 
     @Test func aMaskDoesntTakeTheOpacityOfWhatItsOver() {
         let faded = masked(Rectangle().size(Size(width: 100, height: 100)).clipped().opacity(0.5))
-        guard case .box(let mask) = faded?.mask.first, case .box(let box) = faded?.items.first else {
+        guard case .rectangle(let mask) = faded?.mask.all.first, case .rectangle(let rectangle) = faded?.items.all.first
+        else {
             Issue.record("not a box through a box")
             return
         }
-        #expect(mask.opacity == 1 && box.opacity == 0.5)
+        #expect(mask.opacity == 1 && rectangle.opacity == 0.5)
     }
 }
 
 struct PathTests {
     func shape(_ path: some Element) -> Picture.PaintedPath? {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) { path.at(Point(x: 500, y: 250)) }
-        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
             if case .path(let painted) = $0 { painted } else { nil }
         }.first
     }
@@ -1075,7 +1082,7 @@ struct PathTests {
 struct RevealTests {
     func texts(_ text: Text, at moment: Moment = .start) -> [Picture.Text] {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(2)) { text.at(Point(x: 500, y: 250)) }
-        return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
+        return Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.all.compactMap {
             if case .text(let text) = $0 { text } else { nil }
         }
     }
@@ -1090,9 +1097,9 @@ struct RevealTests {
 
     @Test func eachPieceFadesInAsItsShareOfTheFractionPasses() {
         let revealed = Text("ab cd ef").reveal(by: .words, Track(0).linear(to: 1, over: .seconds(2)))
-        #expect(texts(revealed).map(\.opacity.value) == [0, 0, 0])
+        #expect(texts(revealed).isEmpty)
         // Halfway, a word and a half of three show.
-        #expect(texts(revealed, at: .seconds(1)).map(\.opacity.value) == [1, 0.5, 0])
+        #expect(texts(revealed, at: .seconds(1)).map(\.opacity.value) == [1, 0.5])
     }
 
     @Test func charactersLeaveOutTheSpaces() {
@@ -1116,8 +1123,8 @@ struct GradientTests {
                         ],
                         from: .top, to: .bottom))
         }
-        let box = Composition(scene, measure: CompositionTests.measure).picture(at: .seconds(1)).items
-            .compactMap { if case .box(let box) = $0 { box } else { nil } }.first
+        let box = Composition(scene, measure: CompositionTests.measure).picture(at: .seconds(1)).items.all
+            .compactMap { if case .rectangle(let rectangle) = $0 { rectangle } else { nil } }.first
         guard case .gradient(let gradient) = box?.paint else {
             Issue.record("not a gradient")
             return
@@ -1131,7 +1138,7 @@ struct GradientTests {
     /// middle of one from side to side.
     @Test func aShapesGradientGoesAcrossItsFrame() {
         let across = LinearGradient.linearGradient([.white, .black], from: .leading, to: .trailing)
-        let circle = ShapeTests.box(
+        let circle = ShapeTests.rectangle(
             ShapeTests.scene { Circle().fill(across).frame(width: 100, height: 60) })
         guard case .gradient(let gradient) = circle?.paint else {
             Issue.record("not a gradient")
@@ -1154,7 +1161,7 @@ struct GradientTests {
     /// and across all of it however much is drawn on, so SVG gives each part of a trimmed one the same gradient.
     @Test func anEdgeTakesAGradient() {
         let across = LinearGradient.linearGradient([.white, .black], from: .leading, to: .trailing)
-        let card = ShapeTests.box(
+        let card = ShapeTests.rectangle(
             ShapeTests.scene { Rectangle().stroke(across, width: 4).frame(width: 100, height: 60) })
         guard case .gradient(let gradient) = card?.paint else {
             Issue.record("not a gradient")
@@ -1182,7 +1189,7 @@ struct ElbowTests {
             Rectangle().size(Size(width: 100, height: 50)).at(Point(x: 600, y: 400)).named("to")
             Line(from: .place(of: "from", at: .trailing), to: .place(of: "to", at: .top), elbow: elbow).radius(radius)
         }
-        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+        return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
             if case .path(let line) = $0 { line.path } else { nil }
         }.first
     }
@@ -1214,9 +1221,9 @@ struct ElbowTests {
 }
 
 struct RotationTests {
-    func boxes(_ scene: Scene) -> [Picture.Box] {
-        Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
-            if case .box(let box) = $0 { box } else { nil }
+    func boxes(_ scene: Scene) -> [Picture.Rectangle] {
+        Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
+            if case .rectangle(let rectangle) = $0 { rectangle } else { nil }
         }
     }
     func near(_ a: Point?, _ b: Point) -> Bool {
@@ -1253,7 +1260,7 @@ struct RotationTests {
             Line(from: .point(x: 0, y: 0), to: .place(of: "turned", at: .trailing))
         }
         // Its trailing side, 50 right of its middle, turns to 50 below it.
-        let line = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
+        let line = Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
             if case .path(let line) = $0 { line } else { nil }
         }.first
         guard case .line(let end) = line?.path.segments.first else {
@@ -1270,7 +1277,7 @@ struct LineTests {
         paths(scene, at: moment).filter { $0.stroke != nil }
     }
     func paths(_ scene: Scene, at moment: Moment = .start) -> [Picture.PaintedPath] {
-        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.all.compactMap {
             if case .path(let path) = $0 { path } else { nil }
         }
     }
@@ -1376,7 +1383,7 @@ struct LineTests {
         func reach(@ElementBuilder _ content: () -> Elements) throws -> Rect {
             let scene = Scene(size: Size(width: 400, height: 400), length: .seconds(1)) { content() }
             let picture = Composition(scene, measure: CompositionTests.measure).picture(at: .start)
-            return try #require(Picture.reach(of: picture.items))
+            return try #require(Picture.reach(of: picture.items.all))
         }
         let box = Rectangle().size(Size(width: 100, height: 100)).fill(.white)
         let shadowed = try reach { box.shadow(color: .black, radius: 10, x: 0, y: 50).at(Point(x: 200, y: 200)) }
@@ -1443,9 +1450,9 @@ struct LineTests {
 }
 
 struct SceneGroupTests {
-    func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
-        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.compactMap {
-            if case .box(let box) = $0 { box } else { nil }
+    func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Rectangle] {
+        Composition(scene, measure: CompositionTests.measure).picture(at: moment).items.all.compactMap {
+            if case .rectangle(let rectangle) = $0 { rectangle } else { nil }
         }
     }
     /// A scene with one 10-point box at a point, on a background of its own.
@@ -1728,8 +1735,8 @@ struct SeedTests {
         let asset = try Self.asset()
         func boxes(@ElementBuilder _ elements: () -> Elements) -> [Point] {
             let scene = Scene(length: .seconds(1)) { Stack(.vertical, spacing: 20) { elements() } }
-            return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.compactMap {
-                if case .box(let box) = $0 { box.center } else { nil }
+            return Composition(scene, measure: CompositionTests.measure).picture(at: .start).items.all.compactMap {
+                if case .rectangle(let rectangle) = $0 { rectangle.center } else { nil }
             }
         }
         let size = Size(width: 100, height: 50)
@@ -1745,7 +1752,7 @@ struct SeedTests {
         }
         #expect(with == without && with.count == 2)
         let alone = Scene(length: .seconds(1)) { Audio(asset) }
-        #expect(Composition(alone, measure: CompositionTests.measure).picture(at: .start).items.isEmpty)
+        #expect(Composition(alone, measure: CompositionTests.measure).picture(at: .start).items.all.isEmpty)
     }
 }
 
@@ -1847,6 +1854,6 @@ struct TextOnAPathTests {
         let scene = Self.scene {
             Text("ab cd").on(Self.across).reveal(by: .words, .constant(0.5)).at(Point(x: 200, y: 100))
         }
-        #expect(Self.texts(scene).map(\.opacity) == [.solid, .solid, .unseen, .unseen])
+        #expect(Self.texts(scene).map(\.opacity) == [.solid, .solid])
     }
 }

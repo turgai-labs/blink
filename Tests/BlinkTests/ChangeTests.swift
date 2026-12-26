@@ -1,7 +1,7 @@
 import Blink
 import Testing
 
-@testable import BlinkLayout
+@_spi(Reading) @testable import BlinkLayout
 
 /// What a composition says changes, ahead of drawing it, against the pictures it then makes.
 struct ChangeTests {
@@ -52,31 +52,31 @@ struct ChangeTests {
         ]
     }
 
-    /// From any frame to the next, and over a few: nothing said means the same picture, and an area holds all that's
-    /// different.
+    /// From any frame to the next, and over a few: a layer that's said to be still draws the same, and what one draws is
+    /// within its area.
     @Test(arguments: 0..<7) func whatItSaysIsWhatItsPicturesShow(_ index: Int) {
         let composition = Self.scenes[index]
-        var said = Set<Composition.Changed>()
+        var said = Set<Layer.Change>()
         for step in [1, 7] {
             let moments = stride(from: 0, to: composition.scene.frames.count, by: step).map {
                 composition.scene.rate.moment(of: composition.scene.frames[$0])
             }
             for (before, after) in zip(moments, moments.dropFirst()) {
-                let changed = composition.changed(during: before...after)
-                said.insert(changed)
-                let (old, new) = (composition.picture(at: before), composition.picture(at: after))
-                switch changed {
-                case .nothing: #expect(old == new)
-                case .within(let area):
-                    let different = zip(old.items, new.items).filter { $0 != $1 }.flatMap { [$0, $1] }
-                    guard let reach = Picture.reach(of: different) else { continue }
+                for layer in composition.layers {
+                    let change = layer.change(during: before...after)
+                    said.insert(change)
+                    let held = [Composition.Held(layer: layer)]
+                    let drawn = [before, after].map { composition.picture(of: held, at: $0).items.all }
+                    if change == .none { #expect(drawn[0] == drawn[1]) }
+                    guard let area = layer.area(during: before...after),
+                        let reach = Picture.reach(of: drawn[0] + drawn[1])
+                    else { continue }
                     #expect(area.grown(by: 0.001).joined(reach) == area.grown(by: 0.001))
-                case .everywhere: break
                 }
             }
         }
         // It tells when nothing changes, and that something does.
-        #expect(said.contains(.nothing) && said.count > 1)
+        #expect(said.contains(.none) && said.count > 1)
     }
 
     @Test func aLayerIsStillMovedOrRedrawn() {
@@ -133,9 +133,9 @@ struct PiecesTests {
         for milliseconds in [0, 700, 1300, 2500] {
             let moment = ChangeTests.ms(Int64(milliseconds))
             let inPieces = composition.pieces { _ in true }.flatMap {
-                composition.picture(of: $0.layers, at: moment).items
+                composition.picture(of: $0.layers, at: moment).items.all
             }
-            #expect(Set(inPieces) == Set(composition.picture(at: moment).items))
+            #expect(Set(inPieces) == Set(composition.picture(at: moment).items.all))
         }
     }
 

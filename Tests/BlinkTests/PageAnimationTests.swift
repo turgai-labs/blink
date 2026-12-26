@@ -1,5 +1,5 @@
 import Blink
-import BlinkLayout
+@_spi(Reading) import BlinkLayout
 import Elementary
 import Testing
 
@@ -96,7 +96,8 @@ struct OffsetTests {
     static func center(_ element: some Element, at moment: Moment = .start) -> Point? {
         let scene = Scene(size: Size(width: 1000, height: 500), length: .seconds(1)) { element }
         let picture = Composition(scene, measure: CompositionTests.measure).picture(at: moment)
-        return picture.items.compactMap { if case .box(let box) = $0 { box.center } else { nil } }.first
+        return picture.items.all.compactMap { if case .rectangle(let rectangle) = $0 { rectangle.center } else { nil } }
+            .first
     }
 
     /// From wherever it is: in the middle, at a point, and moved again.
@@ -143,7 +144,9 @@ struct OffsetTests {
         for moment in stride(from: 0, through: 2, by: 0.05) {
             let picture = composition.picture(at: .start + .seconds(moment))
             let left = (0..<9).reduce(1.0) { $0 * (1 - swaps(Int64($1)).value(at: .start + .seconds(moment), .none)) }
-            let first = picture.items.compactMap { if case .box(let box) = $0 { box.center } else { nil } }.first
+            let first = picture.items.all.compactMap {
+                if case .rectangle(let rectangle) = $0 { rectangle.center } else { nil }
+            }.first
             #expect(first.map { abs($0.x - (300 - 200 * left)) < 1e-6 } == true)
         }
     }
@@ -164,6 +167,7 @@ struct OffsetTests {
             dot.named("right").at(Point(x: 300, y: 100))
         }
         let picture = Composition(scene, measure: CompositionTests.measure).picture(at: .start + .seconds(1))
-        return picture.items.compactMap { if case .box(let box) = $0 { box.center } else { nil } }.first
+        return picture.items.all.compactMap { if case .rectangle(let rectangle) = $0 { rectangle.center } else { nil } }
+            .first
     }
 }

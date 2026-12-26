@@ -64,19 +64,21 @@
         ) async throws -> Int {
             let fileType = Encoding.fileType(format.codec)
             let composition = Composition(scene, measure: .coreText)
-            let stage = try Stage(
-                scene: scene, scale: draft.scale, depth: format.depth, device: device, commands: commands)
+            var stage = Stage(
+                try LayerOutput(
+                    scene: scene, scale: draft.scale, depth: format.depth, device: device, commands: commands))
             let framesPerSecond = Double(scene.rate.perSecond) / Double(draft.everyNthFrame)
+            let (width, height) = withEffect(Showing(), by: &stage) { $0.output { ($0.width, $0.height) } }
             let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
             let input = AVAssetWriterInput(
                 mediaType: .video,
                 outputSettings: Encoding.settings(
-                    format, width: stage.width, height: stage.height, framesPerSecond: framesPerSecond))
+                    format, width: width, height: height, framesPerSecond: framesPerSecond))
             let receiver = writer.inputPixelBufferReceiver(
                 for: input,
                 pixelBufferAttributes: CVPixelBufferCreationAttributes(
                     pixelFormatType: CVPixelFormatType(rawValue: Encoding.pixelFormat(format.depth)),
-                    size: CVImageSize(width: stage.width, height: stage.height),
+                    size: CVImageSize(width: width, height: height),
                     compatibility: [.metalTexture, .ioSurfaceCoreAnimation]))
             // The scene's sounds, mixed, written first, ahead of the picture.
             let sound = try await SoundMix.of(composition.sounds, in: scene).map {
@@ -91,26 +93,28 @@
             let videoFrames = VideoFrames()
             let frames = stride(from: 0, to: scene.frames.count, by: draft.everyNthFrame).map { scene.frames[$0] }
             // A frame that looks as the one before did is that one again, not drawn a second time.
-            var last: (moment: Moment, picture: Picture, buffer: CVReadOnlyPixelBuffer)?
+            var last: (picture: Picture, buffer: CVReadOnlyPixelBuffer)?
             for frame in frames {
-                let moment = scene.rate.moment(of: frame)
                 let time = CMTime(value: CMTimeValue(frame.index), timescale: CMTimeScale(scene.rate.perSecond))
-                // Known ahead, there's no picture to work out.
-                if let last, composition.changed(during: last.moment...moment) == .nothing {
-                    try await receiver.append(last.buffer, with: time)
-                    continue
-                }
                 let picture = composition.picture(at: frame, inputs(frame))
                 let buffer: CVReadOnlyPixelBuffer
                 if let last, last.picture == picture {
                     buffer = last.buffer
                 } else {
-                    try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
+                    let stills = try await videoFrames.frames(of: picture)
+                    try withEffect(Showing(), by: &stage) { showing in
+                        showing.output { $0.take(stills, for: picture) }
+                        try showing.show(picture)
+                    }
                     let drawn = try pool.makeMutablePixelBuffer()
-                    try drawn.withUnsafeBuffer { try stage.copy(into: $0) }
+                    try drawn.withUnsafeBuffer { buffer in
+                        try withEffect(Showing(), by: &stage) { showing in
+                            try showing.output { try $0.copy(into: buffer) }
+                        }
+                    }
                     buffer = CVReadOnlyPixelBuffer(drawn)
                 }
-                last = (moment, picture, buffer)
+                last = (picture, buffer)
                 try await receiver.append(buffer, with: time)
             }
             receiver.finish()
@@ -129,31 +133,26 @@
             inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
         ) async throws -> [URL] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let stage = try Stage(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands)
+            var stage = Stage(
+                try LayerOutput(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands))
             let composition = Composition(scene, measure: .coreText)
             let videoFrames = VideoFrames()
             var urls: [URL] = []
             for frame in frames {
                 let picture = composition.picture(at: frame, inputs(frame))
-                try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
+                let stills = try await videoFrames.frames(of: picture)
+                let image = try withEffect(Showing(), by: &stage) { showing in
+                    showing.output { $0.take(stills, for: picture) }
+                    try showing.show(picture)
+                    return try showing.output { try $0.image() }
+                }
                 let name =
                     String(repeating: "0", count: max(0, 4 - String(frame.index).count)) + String(frame.index)
                 let url = directory.appending(path: "frame-\(name).png")
-                try Self.writePNG(try stage.image(), to: url)
+                try Self.writePNG(image, to: url)
                 urls.append(url)
             }
             return urls
-        }
-
-        /// The frames of the videos a picture shows, those inside masks too, decoded for drawing it.
-        static func frames(
-            of picture: Picture, from videoFrames: VideoFrames, isolation: isolated (any Actor)? = #isolation
-        ) async throws -> [Identity: CGImage] {
-            var frames: [Identity: CGImage] = [:]
-            for video in picture.videos {
-                frames[video.identity] = try await videoFrames.frame(of: video.asset, at: video.moment)
-            }
-            return frames
         }
 
         /// Chosen frames of a scene in a grid, to see a stretch of motion at a glance.
@@ -187,10 +186,16 @@
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { throw Failure.image }
             for (index, (scene, frame)) in cells.enumerated() {
-                let stage = try Stage(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands)
+                var stage = Stage(
+                    try LayerOutput(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands))
                 let picture = Composition(scene, measure: .coreText).picture(at: frame)
-                try stage.draw(picture, frames: try await Self.frames(of: picture, from: videoFrames))
-                context.draw(try stage.image(), in: grid.rect(of: index))
+                let stills = try await videoFrames.frames(of: picture)
+                let image = try withEffect(Showing(), by: &stage) { showing in
+                    showing.output { $0.take(stills, for: picture) }
+                    try showing.show(picture)
+                    return try showing.output { try $0.image() }
+                }
+                context.draw(image, in: grid.rect(of: index))
             }
             guard let image = context.makeImage() else { throw Failure.image }
             try Self.writePNG(image, to: url)

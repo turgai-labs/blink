@@ -1,5 +1,5 @@
 import Blink
-import BlinkLayout
+@_spi(Reading) import BlinkLayout
 import BlinkWeb
 import Testing
 
@@ -11,13 +11,13 @@ struct ShapeTests {
     static func drawn(_ scene: Scene, at moment: Moment = .start) -> Picture.Item? {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).everyItem.first {
             switch $0 {
-            case .box, .path: true
+            case .rectangle, .path: true
             default: false
             }
         }
     }
-    static func box(_ scene: Scene, at moment: Moment = .start) -> Picture.Box? {
-        if case .box(let box) = drawn(scene, at: moment) { box } else { nil }
+    static func rectangle(_ scene: Scene, at moment: Moment = .start) -> Picture.Rectangle? {
+        if case .rectangle(let rectangle) = drawn(scene, at: moment) { rectangle } else { nil }
     }
     static var star: Path {
         Path("M50 5L61 39L97 39L68 60L79 95L50 74L21 95L32 60L3 39L39 39Z", in: Size(width: 100, height: 100))
@@ -26,12 +26,12 @@ struct ShapeTests {
 
     @Test func aRoundedShapeIsABox() {
         let scene = Self.scene { RoundedRectangle(cornerRadius: 12).fill(.white).frame(width: 100, height: 60) }
-        #expect(Self.box(scene)?.radius == 12 && Self.box(scene)?.size == Size(width: 100, height: 60))
+        #expect(Self.rectangle(scene)?.radius == 12 && Self.rectangle(scene)?.size == Size(width: 100, height: 60))
     }
 
     /// 60 across, in the middle of 100, and as round as it goes.
     @Test func aCircleIsTheBiggestInItsFrame() {
-        let box = Self.box(Self.scene { Circle().frame(width: 100, height: 60) })
+        let box = Self.rectangle(Self.scene { Circle().frame(width: 100, height: 60) })
         #expect(box?.size == Size(width: 60, height: 60) && box?.radius == 30)
         #expect(box?.center == Point(x: 200, y: 100))
     }
@@ -39,9 +39,9 @@ struct ShapeTests {
     @Test func glassGoesInAnyShape() {
         let scene = Self.scene { Text("Play").padding(Insets(10)).glassEffect(.regular, in: .circle) }
         let glassy = Composition(scene, measure: CompositionTests.measure).picture(at: .start).everyItem.compactMap {
-            if case .filtered(let filtered) = $0 { filtered.items.first } else { nil }
+            if case .filtered(let filtered) = $0 { filtered.items.all.first } else { nil }
         }
-        guard case .box(let pane) = glassy.first else {
+        guard case .rectangle(let pane) = glassy.first else {
             Issue.record("no pane")
             return
         }
@@ -54,14 +54,14 @@ struct ShapeTests {
         let growing = Track(Size(width: 20, height: 20)).linear(to: Size(width: 60, height: 60), over: .seconds(2))
         func widths(_ element: some Element) -> [Double?] {
             let scene = Self.scene { element }
-            return [Self.box(scene), Self.box(scene, at: .seconds(1))].map { $0?.size.width.points }
+            return [Self.rectangle(scene), Self.rectangle(scene, at: .seconds(1))].map { $0?.size.width.points }
         }
         #expect(widths(Rectangle().size(growing)) == [20, 40])
         #expect(widths(Circle().size(growing)) == [20, 40])
         #expect(widths(Circle().fill(.white).size(growing)) == [20, 40])
         #expect(widths(Capsule().stroke(.white).size(growing)) == [20, 40])
 
-        #expect(Self.box(Self.scene { Text("ab").padding(5).background(Circle().fill(.white)) })?.radius == 15)
+        #expect(Self.rectangle(Self.scene { Text("ab").padding(5).background(Circle().fill(.white)) })?.radius == 15)
         guard case .path(let star) = Self.drawn(Self.scene { Text("ab").padding(5).background(Self.star) }) else {
             Issue.record("no star behind")
             return
@@ -85,7 +85,7 @@ struct ShapeTests {
             Issue.record("not a track")
             return
         }
-        #expect(Self.box(Self.scene { shape.frame(width: 100, height: 60) }, at: .seconds(1))?.radius == 10)
+        #expect(Self.rectangle(Self.scene { shape.frame(width: 100, height: 60) }, at: .seconds(1))?.radius == 10)
     }
 
     /// Between two of the family a morph is a box all the way, which SVG writes as a rectangle.
@@ -94,7 +94,7 @@ struct ShapeTests {
             Morph(from: .circle, to: .rect(cornerRadius: 10), progress: Self.progress).fill(.white)
                 .frame(width: 200, height: 100)
         }
-        let halfway = Self.box(scene, at: .seconds(1))
+        let halfway = Self.rectangle(scene, at: .seconds(1))
         #expect(halfway?.size == Size(width: 150, height: 100) && halfway?.radius == 30)
         let svg = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
         #expect(svg.contains("<rect") && !svg.contains("<path"))

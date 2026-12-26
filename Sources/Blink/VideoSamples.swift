@@ -91,7 +91,9 @@ extension VideoAsset {
                 // The first picture track is the video's, as for its size.
                 guard let mdhd = inMedia.first(where: { $0.type == "mdhd" }),
                     let timescale = Bytes.bigEndian(
-                        bytes, at: mdhd.content.lowerBound + (bytes[mdhd.content.lowerBound] == 1 ? 20 : 12), count: 4),
+                        bytes,
+                        at: mdhd.content.lowerBound
+                            + (Bytes.bigEndian(bytes, at: mdhd.content.lowerBound, count: 1) == 1 ? 20 : 12), count: 4),
                     timescale > 0,
                     let minf = inMedia.first(where: { $0.type == "minf" }),
                     let stbl = Bytes.boxes(bytes, in: minf.content).first(where: { $0.type == "stbl" })
@@ -137,11 +139,11 @@ extension VideoAsset {
         private static func description(_ bytes: [UInt8], _ stsd: Range<Int>)
             -> (codec: Codec, coded: (width: Int, height: Int))?
         {
-            guard let entry = Bytes.boxes(bytes, in: (stsd.lowerBound + 8)..<stsd.upperBound).first,
+            guard let entry = Bytes.boxes(bytes, in: stsd, after: 8).first,
                 entry.type == "avc1", entry.content.count > 78,
                 let width = Bytes.bigEndian(bytes, at: entry.content.lowerBound + 24, count: 2),
                 let height = Bytes.bigEndian(bytes, at: entry.content.lowerBound + 26, count: 2),
-                let avcC = Bytes.boxes(bytes, in: (entry.content.lowerBound + 78)..<entry.content.upperBound).first(
+                let avcC = Bytes.boxes(bytes, in: entry.content, after: 78).first(
                     where: { $0.type == "avcC" }), avcC.content.count >= 7
             else { return nil }
             return (.h264(configuration: Array(bytes[avcC.content])), (width, height))
@@ -155,7 +157,7 @@ extension VideoAsset {
         ) -> [Range<Int>]? {
             guard let stsz, let stsc, let same = Bytes.bigEndian(bytes, at: stsz.lowerBound + 4, count: 4),
                 let count = Bytes.bigEndian(bytes, at: stsz.lowerBound + 8, count: 4),
-                same > 0 || stsz.count >= 12 + count * 4,
+                same > 0 ? count <= bytes.count / same : stsz.count >= 12 + count * 4,
                 let perChunk = table(bytes, stsc, fields: 3),
                 let chunks = stco.flatMap({ table(bytes, $0, fields: 1) })
                     ?? co64.flatMap({ table(bytes, $0, fields: 1, width: 8) })
@@ -168,11 +170,11 @@ extension VideoAsset {
                 while run + 1 < perChunk.count, perChunk[run + 1][0] <= chunk + 1 { run += 1 }
                 guard run < perChunk.count else { return nil }
                 var offset = start[0]
-                for _ in 0..<perChunk[run][1] where ranges.count < count {
+                for _ in 0..<min(perChunk[run][1], count - ranges.count) {
                     guard
                         let size = same > 0
                             ? same : Bytes.bigEndian(bytes, at: stsz.lowerBound + 12 + ranges.count * 4, count: 4),
-                        offset + size <= bytes.count
+                        offset >= 0, size <= bytes.count - offset
                     else { return nil }
                     ranges.append(offset..<(offset + size))
                     offset += size

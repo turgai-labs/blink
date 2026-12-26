@@ -84,12 +84,12 @@ extension ImageAsset.Format {
             let meta = top.first(where: { $0.type == "meta" })
         else { return nil }
         // meta is a full box: its version and flags come before its boxes.
-        let inMeta = Bytes.boxes(bytes, in: (meta.content.lowerBound + 4)..<meta.content.upperBound)
+        let inMeta = Bytes.boxes(bytes, in: meta.content, after: 4)
         guard let pitm = inMeta.first(where: { $0.type == "pitm" }),
             let iprp = inMeta.first(where: { $0.type == "iprp" })
         else { return nil }
-        let pitmVersion = bytes[pitm.content.lowerBound]
-        guard let primary = Bytes.bigEndian(bytes, at: pitm.content.lowerBound + 4, count: pitmVersion == 0 ? 2 : 4)
+        guard let pitmVersion = Bytes.bigEndian(bytes, at: pitm.content.lowerBound, count: 1),
+            let primary = Bytes.bigEndian(bytes, at: pitm.content.lowerBound + 4, count: pitmVersion == 0 ? 2 : 4)
         else {
             return nil
         }
@@ -100,8 +100,11 @@ extension ImageAsset.Format {
         var associated: [Int] = []
         for ipma in inIprp where ipma.type == "ipma" {
             let start = ipma.content.lowerBound
-            let (version, wide) = (bytes[start], bytes[start + 3] & 1 == 1)
-            guard var count = Bytes.bigEndian(bytes, at: start + 4, count: 4) else { return nil }
+            guard let version = Bytes.bigEndian(bytes, at: start, count: 1),
+                let flags = Bytes.bigEndian(bytes, at: start + 1, count: 3),
+                var count = Bytes.bigEndian(bytes, at: start + 4, count: 4)
+            else { return nil }
+            let wide = flags & 1 == 1
             var index = start + 8
             while count > 0 {
                 guard let item = Bytes.bigEndian(bytes, at: index, count: version < 1 ? 2 : 4) else { return nil }
@@ -121,7 +124,9 @@ extension ImageAsset.Format {
             let width = Bytes.bigEndian(bytes, at: ispe.content.lowerBound + 4, count: 4),
             let height = Bytes.bigEndian(bytes, at: ispe.content.lowerBound + 8, count: 4)
         else { return nil }
-        let quarterTurns = own.first(where: { $0.type == "irot" }).map { Int(bytes[$0.content.lowerBound] & 3) } ?? 0
-        return quarterTurns % 2 == 1 ? (height, width) : (width, height)
+        let turns = own.first { $0.type == "irot" }.flatMap {
+            Bytes.bigEndian(bytes, at: $0.content.lowerBound, count: 1)
+        }
+        return (turns ?? 0) % 2 == 1 ? (height, width) : (width, height)
     }
 }

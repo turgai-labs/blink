@@ -23,6 +23,14 @@ public enum Filter {
     case shadow(color: Animated<Color>, radius: Animated<Distance>, offset: Point)
     /// Glass in the shape of the picture: what's drawn behind it, seen through it.
     case glass(Glass)
+
+    /// Whether it's made from what's drawn behind the picture it's on, and not only from that picture.
+    public var readsBehind: Bool {
+        switch self {
+        case .blur, .shadow: false
+        case .glass: true
+        }
+    }
 }
 
 /// Effects one after another, in the order they apply: what a body holds.

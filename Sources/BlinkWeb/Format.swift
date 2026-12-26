@@ -71,8 +71,6 @@ enum Format {
         [curve.x1, curve.y1, curve.x2, curve.y2].map { number($0, decimals: 3) }.joined(separator: " ")
     }
 
-    /// A colour in Display P3, as CSS writes it: browsers that show P3 show it exactly. Chromium draws a colour
-    /// that animates in sRGB; one that doesn't change stays P3.
     /// What stands in ids for the drawing's own name until it's all written: its name is made from what's in it, so
     /// drawings on one page never take each other's definitions, and the same drawing is always written the same.
     /// A character XML has no way to hold, so nothing else is taken for it.
@@ -92,6 +90,8 @@ enum Format {
             }.joined()
     }
 
+    /// A colour in Display P3, as CSS writes it: browsers that show P3 show it exactly. Chromium draws a colour
+    /// that animates in sRGB; one that doesn't change stays P3.
     static func color(_ color: Blink.Color) -> String {
         let channels = [color.red, color.green, color.blue].map { number($0, decimals: 4) }.joined(separator: " ")
         return "color(display-p3 \(channels)"

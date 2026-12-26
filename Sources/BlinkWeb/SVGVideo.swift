@@ -13,13 +13,13 @@ extension SVGRenderer.Drawing {
         case video(String)
         /// A shape that moves, as a drawing of its own, and the keyframes it moves by.
         case moving(String, keyframes: [String])
-        /// What only fades, as a drawing of its own.
-        case fading(String)
+        /// A drawing of its own, which a page that's scrolled has only while it can be seen.
+        case shown(String)
 
         /// Whether it's apart from what's drawn together.
         var isApart: Bool {
             switch self {
-            case .moving, .fading: true
+            case .moving, .shown: true
             case .drawn, .video: false
             }
         }
@@ -96,7 +96,7 @@ extension SVGRenderer.Drawing {
                     box(
                         "opacity", opacity, none: "1",
                         holding: box(moves, holding: shows.reversed().reduce(video) { box($1, holding: $0) })))
-            case .moving, .fading: piece
+            case .moving, .shown: piece
             }
         }
     }
@@ -175,7 +175,12 @@ extension SVGRenderer.Drawing {
     // MARK: The page
 
     /// The scene's pieces over each other, as wide as what holds them unless the page says otherwise by the class
-    /// `blink-scene`. A video's box is the scene's size in points, scaled to how wide the scene is, so what moves in it
+    /// `blink-scene`. Nothing shows outside the scene's box, unless the page says how far past each side it may, by
+    /// `--blink-past-top`, `-right`, `-bottom` and `-left` on the scene, each a length: then it shows that far and no
+    /// further, so
+    /// the browser never holds more of a drawing than that, however big what's drawn is. The pieces are in a box
+    /// that clips there, and in it a box that's the scene's again, where each sits as it would with none. A drawing
+    /// doesn't clip at its own edge, as that box does it for all of them. A video's box is the scene's size in points, scaled to how wide the scene is, so what moves in it
     /// moves as in the drawings. A loop rests out of sight. What plays once doesn't: browsers differ in whether its
     /// time goes on meanwhile.
     func page(_ pieces: [Piece], definitions: String) -> String {
@@ -185,27 +190,44 @@ extension SVGRenderer.Drawing {
         let keyframes = pieces.flatMap { piece in
             if case .moving(_, let keyframes) = piece { keyframes } else { [String]() }
         }.filter { known.insert($0).inserted }
+        // Where it's scrolled to, for the script that has only what's seen in the page.
+        let isParted = pieces.contains { if case .shown = $0 { true } else { false } }
+        let (followed, following, rule) =
+            if isParted, let scrolling {
+                (" \(scrolling.className)", "animation-name:blink-at;", CSSCourse.atRule)
+            } else {
+                ("", "", "")
+            }
+        let past = { (side: String) in "var(--blink-past-\(side),0px)" }
+        let sides = ["top", "right", "bottom", "left"]
         let style =
-            "<style>:where(.blink-scene){width:100%}.blink-scene>*{position:absolute;left:0;top:0;pointer-events:none}"
-            + ".blink-scene>svg{width:100%;height:100%}.blink-scene>svg>*{pointer-events:auto}\(keyframes.joined())</style>"
+            "<style>\(rule)\(sides.map { "@property --blink-past-\($0){syntax:\"<length>\";inherits:true;initial-value:0px}" }.joined())"
+            + ":where(.blink-scene){width:100%}"
+            + ".blink-shown{position:absolute;inset:\(sides.map { "calc(-1*\(past($0)))" }.joined(separator: " "));"
+            + "overflow:clip;pointer-events:none}"
+            + ".blink-pieces{position:absolute;inset:\(sides.map(past).joined(separator: " "));pointer-events:none}"
+            + ".blink-pieces>*{position:absolute;left:0;top:0;pointer-events:none}"
+            + ".blink-pieces>svg{width:100%;height:100%;overflow:visible}.blink-pieces>svg>*{pointer-events:auto}\(keyframes.joined())</style>"
         // The first drawing holds the definitions and the background, whatever is behind the video.
         var (first, rest) = ("", pieces[...])
         if case .drawn(let drawn) = pieces.first { (first, rest) = (drawn, pieces.dropFirst()) }
         func svg(_ drawn: String) -> String {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(drawn)</svg>"
         }
-        let rests = if case .playing(.loop) = showing { "content-visibility:auto;" } else { "" }
-        return "<div class=\"blink-scene\" style=\"position:relative;overflow:hidden;container-type:inline-size;"
-            + "\(rests)aspect-ratio:\(width)/\(height)\">\(style)\(svg(definitions + first))"
+        let rests = if case .playing(.loop) = showing { " style=\"content-visibility:auto\"" } else { "" }
+        return
+            "<div class=\"blink-scene\(followed)\" style=\"\(following)position:relative;container-type:inline-size;"
+            + "aspect-ratio:\(width)/\(height)\">\(style)<div class=\"blink-shown\"\(rests)><div class=\"blink-pieces\">"
+            + svg(definitions + first)
             + rest.map { piece in
                 switch piece {
                 case .drawn(let drawn): svg(drawn)
                 case .moving(let shape, _): shape
-                case .fading(let drawing): drawing
+                case .shown(let drawing): drawing
                 case .video(let video):
                     "<div style=\"width:\(width)px;height:\(height)px;transform-origin:0 0;"
                         + "transform:scale(tan(atan2(100cqw,\(width)px)))\">\(video)</div>"
                 }
-            }.joined() + "</div>"
+            }.joined() + "</div></div></div>"
     }
 }

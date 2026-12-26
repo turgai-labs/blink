@@ -12,47 +12,75 @@
     internal import Metal
     internal import QuartzCore
 
-    /// Pictures drawn with Core Animation into a Metal texture, offscreen. The shell around the pure picture: it owns
-    /// layers, a texture and a GPU queue, so only the renderer that made it uses it.
-    final class Stage {
+    /// Core Animation as what a stage draws on: layers, drawn into a Metal texture, offscreen. It keeps a layer for every
+    /// item, changed only where the item has; and owns a texture and a GPU queue, so only the renderer that made it
+    /// uses it.
+    struct LayerOutput: ~Copyable, Output {
+        typealias Failure = any Error
+
         let width: Int
         let height: Int
         let pixelFormat: MTLPixelFormat
         private let target: any MTLTexture
         private let commands: any MTLCommandQueue
-        private let renderer: CARenderer
+        /// What Core Animation draws the layers with. It keeps what it softens layers with for as long as it lasts, so
+        /// it's made anew once no layer is softened: nothing else lets go of that.
+        private var renderer: CARenderer
+        /// Whether a layer has been softened in the picture being drawn, and by this renderer in any.
+        private var softens = (now: false, ever: false)
+        /// Whether what's made from what's behind it has been drawn in the picture being drawn.
+        private var glazes = false
         private let content = CALayer()
         private let colorSpace: CGColorSpace
         private let textureCache: CVMetalTextureCache
-        /// What's been drawn for each item, by its identity, kept from picture to picture.
-        private var drawn: [Identity: Drawn] = [:]
-        /// Those of the picture being drawn: every item but what glass holds, drawn only as its shape.
-        private var showing: Set<Identity> = []
+        /// The picture files the picture being drawn shows, decoded before it's drawn.
+        private var images: [ImageAsset: CGImage] = [:]
         /// The frames of the videos in the picture being drawn, decoded before it's drawn.
         private var frames: [Identity: CGImage] = [:]
-        /// Each glass's picture for the picture being drawn, made before it's drawn, and where it goes in the scene's
-        /// points.
-        private var glazed: [Identity: (image: CGImage, frame: CGRect)] = [:]
-        /// Glass drawn on the GPU, made the first time a picture has glass.
+        /// The layer items are drawn in now, and how many have been: each is over those before it.
+        private var parent: CALayer
+        private var place = 0
+        /// The layers of what's been drawn of this picture so far, which are all that show: as each item is drawn,
+        /// what's there is what's behind it.
+        private var shown: [CALayer] = []
+        /// Glass drawn on the GPU, there while a picture has glass.
         private var glazing: Glazing?
-        /// Each glass's shape, made from its drawing and kept while it holds still in itself: what it's made for, how big
-        /// in pixels, and where it was within its first pixel when made.
-        private var shapes:
-            [Identity: (key: GlassMap.Key, size: (Int, Int), phase: (x: Double, y: Double), shape: Glazing.Shape)] = [:]
         private let device: any MTLDevice
         private let scale: Double
         /// The scene's background.
         private let ground: CGColor
-        /// Each picture file decoded once.
-        private var pictures: [ImageAsset: CGImage] = [:]
 
-        /// The layers an item is drawn with.
-        private enum Drawn {
-            case box(DrawnShape)
-            /// A line of text as its glyphs' outlines, those that are pictures on layers in it, and the text they were made
-            /// from.
-            case text(CAShapeLayer, shown: Picture.Text)
-            case shape(DrawnShape)
+        /// A glass's shape: what it's made for, how big in pixels, and where it was within its first pixel when made.
+        fileprivate struct Shaped {
+            let key: GlassMap.Key
+            let size: (width: Int, height: Int)
+            let phase: (x: Double, y: Double)
+            let shape: Glazing.Shape
+        }
+
+        /// What's kept for an item: the layer it's drawn with, the item it was last drawn as, and its shape when it's
+        /// made from what's behind it. Dropped, its layer leaves the tree.
+        struct Kept: ~Copyable {
+            fileprivate let made: Made
+            fileprivate var shown: Picture.Item
+            fileprivate var shape: Shaped?
+
+            fileprivate init(made: Made, shown: Picture.Item) { (self.made, self.shown) = (made, shown) }
+
+            // Dropped once a picture has started, so its leaving is one of that picture's changes.
+            deinit { made.layer.removeFromSuperlayer() }
+        }
+
+        /// The layer an item is drawn with.
+        fileprivate enum Made {
+            /// A path filled or stroked in a colour.
+            case color(CAShapeLayer)
+            /// A gradient, as big as the path it's shown through.
+            case gradient(CAGradientLayer)
+            /// A picture, an image's or a video's frame, as big as it's drawn.
+            case picture(CALayer)
+            /// A line of text as its glyphs' outlines, those that are pictures on layers in it.
+            case text(CAShapeLayer)
             /// A layer holding what a masked item holds, whose mask is a layer holding its mask's items.
             case masked(holder: CALayer, mask: CALayer)
             /// A layer holding what a filtered item holds, with the filter on it.
@@ -60,37 +88,24 @@
             /// A layer showing glass's picture.
             case glass(CALayer)
 
-            /// Its layers in the stage's own tree: hidden together when it isn't in a picture.
-            var layers: [CALayer] {
+            /// Its layer in the stage's own tree.
+            var layer: CALayer {
                 switch self {
-                case .box(let box): box.layers
-                case .text(let layer, _): [layer]
-                case .shape(let shape): shape.layers
-                case .masked(let holder, _): [holder]
-                case .filtered(let holder): [holder]
-                case .glass(let layer): [layer]
+                case .color(let layer), .text(let layer): layer
+                case .gradient(let layer): layer
+                case .picture(let layer), .masked(let layer, _), .filtered(let layer), .glass(let layer): layer
                 }
             }
-        }
-
-        private struct DrawnShape {
-            let shape: CAShapeLayer
-            /// A gradient, as big as the shape it's shown through.
-            let gradient: CAGradientLayer
-            /// A picture, an image's or a video's frame, as big as it's drawn.
-            let picture: CALayer
-
-            var layers: [CALayer] { [shape, gradient, picture] }
         }
 
         init(
             scene: Blink.Scene, scale: Double, depth: VideoRenderer.Format.Depth, device: any MTLDevice,
             commands: any MTLCommandQueue
         ) throws {
-            (self.commands, self.device, self.scale) = (commands, device, scale)
-            width = Int((scene.size.width.points * scale).rounded())
-            height = Int((scene.size.height.points * scale).rounded())
-            (pixelFormat, colorSpace) =
+            // All that can fail comes before anything of it is set: one that can't be copied is whole or not there.
+            let width = Int((scene.size.width.points * scale).rounded())
+            let height = Int((scene.size.height.points * scale).rounded())
+            let (pixelFormat, colorSpace): (MTLPixelFormat, CGColorSpace) =
                 switch depth {
                 case .sRGB8: (.bgra8Unorm, CGColorSpace(name: CGColorSpace.sRGB)!)
                 case .displayP3TenBit: (.bgr10a2Unorm, CGColorSpace(name: CGColorSpace.displayP3)!)
@@ -101,12 +116,14 @@
             descriptor.usage = [.renderTarget, .shaderRead]
             descriptor.storageMode = .shared  // CARenderer leaves a private texture unpainted (pink)
             guard let target = device.makeTexture(descriptor: descriptor) else { throw VideoRenderer.Failure.noTexture }
-            self.target = target
 
             var cache: CVMetalTextureCache?
             CVMetalTextureCacheCreate(nil, nil, device, nil, &cache)
             guard let cache else { throw VideoRenderer.Failure.noTexture }
-            textureCache = cache
+
+            (self.commands, self.device, self.scale) = (commands, device, scale)
+            (self.width, self.height, self.pixelFormat, self.colorSpace) = (width, height, pixelFormat, colorSpace)
+            (self.target, textureCache, parent) = (target, cache, content)
 
             let root = CALayer()
             root.frame = CGRect(x: 0, y: 0, width: width, height: height)
@@ -121,81 +138,60 @@
             content.transform = CATransform3DMakeScale(scale, scale, 1)
             root.addSublayer(content)
 
-            renderer = CARenderer(
+            renderer = Self.renderer(of: root, into: target, commands: commands, colorSpace: colorSpace)
+        }
+
+        private static func renderer(
+            of root: CALayer?, into target: any MTLTexture, commands: any MTLCommandQueue, colorSpace: CGColorSpace
+        ) -> CARenderer {
+            let renderer = CARenderer(
                 mtlTexture: target,
                 options: [kCARendererMetalCommandQueue: commands, kCARendererColorSpace: colorSpace])
             renderer.layer = root
-            renderer.bounds = root.bounds
+            renderer.bounds = root?.bounds ?? .zero
+            return renderer
         }
 
-        /// Draws a picture into the target texture. Each glass in it is drawn first, in
-        /// order, in its own area only: what's drawn before it, then its shape alone, then its picture made from both
-        /// on the GPU.
-        func draw(_ picture: Picture, frames: [Identity: CGImage] = [:]) throws {
+        /// Takes what a picture is drawn with: its videos' frames, decoded, and its picture files, decoded here.
+        mutating func take(_ frames: [Identity: CGImage], for picture: Picture) {
             self.frames = frames
-            glazed = [:]
-            var panes: [(filtered: Picture.Filtered, look: Picture.Glass)] = []
-            picture.visit { item in
-                if case .filtered(let filtered) = item, case .glass(let look) = filtered.filter {
-                    panes.append((filtered, look))
-                }
-            }
-            for (filtered, look) in panes {
-                guard let area = Picture.area(of: filtered, look) else { continue }
-                guard let part = Picture.pixels(of: area, at: scale, in: (width, height)) else { continue }
-                let phase = (x: area.origin.x * scale - Double(part.x), y: area.origin.y * scale - Double(part.y))
-                let glazing = try self.glazing ?? Glazing(device: device, commands: commands)
-                self.glazing = glazing
-                // Its shape, kept while it holds still in itself; else made again from its drawing on black and on
-                // white, where it is as opaque as the two are alike: Core Animation's offscreen frames are opaque, so its
-                // own alpha can't say.
-                let key = GlassMap.Key(filtered, look, in: area)
-                let shape: Glazing.Shape
-                let offset: (x: Double, y: Double)
-                if let kept = shapes[filtered.identity], kept.key == key, kept.size == (part.width, part.height) {
-                    (shape, offset) = (kept.shape, (phase.x - kept.phase.x, phase.y - kept.phase.y))
-                } else {
-                    render(filtered.items, on: CGColor(gray: 0, alpha: 1), in: part)
-                    let onBlack = try glazing.copy(target, part)
-                    render(filtered.items, on: CGColor(gray: 1, alpha: 1), in: part)
-                    let onWhite = try glazing.copy(target, part)
-                    guard let made = try glazing.shape(look, onBlack: onBlack, onWhite: onWhite, scale: scale) else {
-                        continue
-                    }
-                    shapes[filtered.identity] = (key, (part.width, part.height), phase, made)
-                    (shape, offset) = (made, (0, 0))
-                }
-                render(Picture.items(picture.items, before: filtered.identity), on: ground, in: part)
-                let behind = try glazing.copy(target, part)
-                let image = try glazing.glass(
-                    look, behind: behind, shape: shape, offset: offset, scale: scale, colorSpace: colorSpace)
-                glazed[filtered.identity] = (
-                    image,
-                    CGRect(
-                        x: Double(part.x) / scale, y: Double(part.y) / scale, width: Double(part.width) / scale,
-                        height: Double(part.height) / scale)
-                )
-            }
-            render(picture.items, on: ground)
+            let assets = picture.images
+            images = images.filter { assets.contains($0.key) }
+            for asset in assets where images[asset] == nil { images[asset] = Pictures.decoded(asset) }
         }
 
-        /// Draws items into the target texture, for whatever comes after it on the queue; nothing else drawn before shows. Only
-        /// within a part of it, in pixels from its top left, when given one.
-        private func render(
-            _ items: [Picture.Item], on background: CGColor,
-            in part: (x: Int, y: Int, width: Int, height: Int)? = nil
-        ) {
+        mutating func start(_ picture: Picture) {
+            begin()
+            // Nothing of the last picture shows until it's drawn again.
+            for layer in shown { layer.isHidden = true }
+            (shown, parent, place) = ([], content, 0)
+            (softens.now, glazes) = (false, false)
+        }
+
+        /// Draws all that's been drawn of the picture into the target texture, and lets go of what it took to soften
+        /// layers and to draw glass, once the picture has neither.
+        mutating func finish() {
+            render(on: ground)
+            if softens.ever, !softens.now {
+                let root = renderer.layer
+                renderer.layer = nil
+                renderer = Self.renderer(of: root, into: target, commands: commands, colorSpace: colorSpace)
+                softens.ever = false
+            }
+            if !glazes { glazing = nil }
+        }
+
+        private func begin() {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
+        }
+
+        /// Draws what shows now into the target texture, for whatever comes after it on the queue. Only within a part
+        /// of it, in pixels from its top left, when given one.
+        private func render(on background: CGColor, in part: (x: Int, y: Int, width: Int, height: Int)? = nil) {
             renderer.layer?.backgroundColor = background
-            showing.removeAll(keepingCapacity: true)
-            show(items, in: content)
-            for (identity, item) in drawn where !showing.contains(identity) {
-                for layer in item.layers { layer.isHidden = true }
-            }
             CATransaction.commit()
             CATransaction.flush()
-
             renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
             renderer.addUpdate(
                 part.map { CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height) } ?? renderer.bounds)
@@ -203,9 +199,29 @@
             renderer.endFrame()
         }
 
+        /// A layer that's been drawn: over those before it in what holds it, and showing.
+        private mutating func settle(_ layer: CALayer) {
+            layer.zPosition = CGFloat(place * 2 + 1)
+            layer.isHidden = false
+            shown.append(layer)
+            place += 1
+        }
+
+        mutating func draw(_ box: Picture.Rectangle, with kept: inout Kept?) {
+            settle(show(box, as: .rectangle(box), with: &kept))
+        }
+
+        mutating func draw(_ text: Picture.Text, with kept: inout Kept?) {
+            settle(show(text, as: .text(text), with: &kept))
+        }
+
+        mutating func draw(_ path: Picture.PaintedPath, with kept: inout Kept?) {
+            settle(show(path, as: .path(path), with: &kept))
+        }
+
         /// Waits until all that's been drawn is there, for the CPU to read. The renderer draws on our queue, so a buffer
         /// committed after it completes after it; what the GPU itself reads next needs no waiting for.
-        private func finish() {
+        private func wait() {
             let done = commands.makeCommandBuffer()!
             done.commit()
             done.waitUntilCompleted()
@@ -230,7 +246,7 @@
         /// The last drawn frame as an image tagged with its colour space. 8-bit stages only.
         func image() throws -> CGImage {
             guard pixelFormat == .bgra8Unorm else { throw VideoRenderer.Failure.image }
-            finish()
+            wait()
             var bytes = [UInt8](repeating: 0, count: width * height * 4)
             target.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
             let info = CGBitmapInfo(
@@ -246,37 +262,49 @@
 
         // MARK: Layers
 
-        /// Items into a layer, those behind first.
-        private func show(_ items: [Picture.Item], in parent: CALayer) {
-            for (depth, item) in items.enumerated() {
-                showing.insert(item.identity)
-                switch item {
-                case .box(let box): show(box, depth: depth, in: parent)
-                case .text(let text): show(text, depth: depth, in: parent)
-                case .path(let painted): show(painted, depth: depth, in: parent)
-                case .masked(let masked): show(masked, depth: depth, in: parent)
-                case .filtered(let filtered): show(filtered, depth: depth, in: parent)
+        /// What an item was last drawn with, when it can be again: made anew when it's drawn with something else, as a shape
+        /// painted with a colour, then a gradient. And the item it was then, none when it's new.
+        private func made<Layer>(
+            for item: Picture.Item, with kept: inout Kept?, _ reused: (Made) -> Layer?, _ make: () -> (Layer, Made)
+        ) -> (layer: Layer, before: Picture.Item?) {
+            // Taken out to be changed, and put back: changed where it is, through `?.`, Swift 6.4 never lets go of what
+            // a field held before.
+            if var own = kept.take() {
+                if let layer = reused(own.made) {
+                    let before = own.shown
+                    own.shown = item
+                    kept = consume own
+                    return (layer, before)
                 }
             }
+            let (layer, made) = make()
+            parent.addSublayer(made.layer)
+            // What it was drawn with is dropped as this takes its place, and leaves the tree.
+            kept = Kept(made: made, shown: item)
+            return (layer, nil)
         }
 
         /// Filtered items in a layer of their own, which Core Animation blurs or shadows as one picture: a shadow is
         /// of all the layer holds, as the layer has no shadow path of its own.
-        private func show(_ filtered: Picture.Filtered, depth: Int, in parent: CALayer) {
-            if case .glass = filtered.filter { return show(glass: filtered, depth: depth, in: parent) }
-            let holder: CALayer
-            if case .filtered(let existing) = drawn[filtered.identity] {
-                holder = existing
-            } else {
-                holder = CALayer()
-                holder.frame = parent.bounds
-                parent.addSublayer(holder)
-                drawn[filtered.identity] = .filtered(holder: holder)
+        mutating func draw(
+            _ filtered: Picture.Filtered, with kept: inout Kept?, on stage: inout Stage<LayerOutput>.Held
+        )
+            throws
+        {
+            if case .glass(let look) = filtered.filter {
+                return try draw(glass: filtered, look, with: &kept, on: &stage)
             }
-            holder.zPosition = CGFloat(depth * 2 + 1)
-            holder.isHidden = false
+            let bounds = parent.bounds
+            let holder = made(for: .filtered(filtered), with: &kept) { made in
+                if case .filtered(let holder) = made { holder } else { nil }
+            } _: {
+                let holder = CALayer()
+                holder.frame = bounds
+                return (holder, .filtered(holder: holder))
+            }.layer
             switch filtered.filter {
             case .blur(let radius):
+                softens = (true, true)
                 holder.shadowOpacity = 0
                 let blur = (holder.filters?.first as? CIFilter)?.value(forKey: kCIInputRadiusKey) as? Double
                 if blur != radius.points {
@@ -292,102 +320,179 @@
                     radius.points * Self.shadowRadiusPerDeviation, CGSize(width: offset.x, height: offset.y)
                 )
             }
-            show(filtered.items, in: holder)
+            // It shows before what it holds is drawn, as what's behind one of those is seen through it.
+            settle(holder)
+            let (outer, drawn) = (parent, place)
+            (parent, place) = (holder, 0)
+            defer { (parent, place) = (outer, drawn) }
+            try stage.draw(filtered.items, on: &self)
         }
 
-        /// Glass's picture, made before the picture was drawn, over its area.
-        private func show(glass filtered: Picture.Filtered, depth: Int, in parent: CALayer) {
-            let layer: CALayer
-            if case .glass(let existing) = drawn[filtered.identity] {
-                layer = existing
-            } else {
-                layer = CALayer()
+        /// What's drawn behind its items, seen through glass in their shape: all that's been drawn so far, copied in
+        /// its area, and its shape, made into its picture on the GPU. Its shape is kept while it holds still in itself;
+        /// else made again from its own drawing alone, on black and on white, where it is as opaque as the two are alike:
+        /// Core Animation's offscreen frames are opaque, so its own alpha can't say.
+        private mutating func draw(
+            glass filtered: Picture.Filtered, _ look: Picture.Glass, with kept: inout Kept?,
+            on stage: inout Stage<LayerOutput>.Held
+        ) throws {
+            let layer = made(for: .filtered(filtered), with: &kept) { made in
+                if case .glass(let layer) = made { layer } else { nil }
+            } _: {
+                let layer = CALayer()
                 layer.contentsGravity = .resize
-                parent.addSublayer(layer)
-                drawn[filtered.identity] = .glass(layer)
+                return (layer, .glass(layer))
+            }.layer
+            // Not showing yet: what it was isn't behind what it becomes.
+            (layer.frame, layer.contents) = (.zero, nil)
+            defer { settle(layer) }
+            guard let area = Picture.area(of: filtered, look),
+                let part = Picture.pixels(of: area, at: scale, in: (width, height))
+            else { return }
+            let phase = (x: area.origin.x * scale - Double(part.x), y: area.origin.y * scale - Double(part.y))
+            let glazing = try self.glazing ?? Glazing(device: device, commands: commands)
+            (self.glazing, glazes) = (glazing, true)
+            render(on: ground, in: part)
+            begin()
+            let behind = try glazing.copy(target, part)
+            let key = GlassMap.Key(filtered, look, in: area)
+            let shape: Glazing.Shape
+            let offset: (x: Double, y: Double)
+            if let known = kept?.shape, known.key == key, known.size == (part.width, part.height) {
+                (shape, offset) = (known.shape, (phase.x - known.phase.x, phase.y - known.phase.y))
+            } else {
+                // Its own drawing alone: all else is out of sight while it's drawn, and back after.
+                let (others, outer, drawn) = (shown, parent, place)
+                for layer in others { layer.isHidden = true }
+                (shown, parent, place) = ([], content, 0)
+                defer {
+                    for layer in shown { layer.isHidden = true }
+                    for layer in others { layer.isHidden = false }
+                    (shown, parent, place) = (others, outer, drawn)
+                }
+                try stage.draw(filtered.items, on: &self)
+                render(on: CGColor(gray: 0, alpha: 1), in: part)
+                let onBlack = try glazing.copy(target, part)
+                begin()
+                render(on: CGColor(gray: 1, alpha: 1), in: part)
+                let onWhite = try glazing.copy(target, part)
+                begin()
+                guard let made = try glazing.shape(look, onBlack: onBlack, onWhite: onWhite, scale: scale) else {
+                    return
+                }
+                // Taken out and put back, as changing it where it is would keep the shape it had.
+                if var own = kept.take() {
+                    own.shape = Shaped(key: key, size: (part.width, part.height), phase: phase, shape: made)
+                    kept = consume own
+                }
+                (shape, offset) = (made, (0, 0))
             }
-            layer.frame = glazed[filtered.identity]?.frame ?? .zero
-            layer.contents = glazed[filtered.identity]?.image
-            layer.zPosition = CGFloat(depth * 2 + 1)
-            layer.isHidden = false
+            layer.contents = try glazing.glass(
+                look, behind: behind, shape: shape, offset: offset, scale: scale, colorSpace: colorSpace)
+            layer.frame = CGRect(
+                x: Double(part.x) / scale, y: Double(part.y) / scale, width: Double(part.width) / scale,
+                height: Double(part.height) / scale)
         }
 
         /// How much of Core Animation's shadow radius blurs as much as one standard deviation does.
         private static var shadowRadiusPerDeviation: Double { 1 }
 
-        private func show(_ masked: Picture.Masked, depth: Int, in parent: CALayer) {
-            let layers: (holder: CALayer, mask: CALayer)
-            if case .masked(let holder, let mask) = drawn[masked.identity] {
-                layers = (holder, mask)
-            } else {
-                layers = (CALayer(), CALayer())
-                layers.holder.frame = parent.bounds
-                layers.mask.frame = parent.bounds
-                layers.holder.mask = layers.mask
-                parent.addSublayer(layers.holder)
-                drawn[masked.identity] = .masked(holder: layers.holder, mask: layers.mask)
-            }
-            layers.holder.zPosition = CGFloat(depth * 2 + 1)
-            layers.holder.isHidden = false
-            show(masked.items, in: layers.holder)
-            show(masked.mask, in: layers.mask)
+        /// Masked items in a layer whose mask is another, holding the mask's items: those are drawn first, so the mask
+        /// is whole when what's behind one of the items is seen through it.
+        mutating func draw(_ masked: Picture.Masked, with kept: inout Kept?, on stage: inout Stage<LayerOutput>.Held)
+            throws
+        {
+            let bounds = parent.bounds
+            let layers = made(for: .masked(masked), with: &kept) { made in
+                if case .masked(let holder, let mask) = made { (holder: holder, mask: mask) } else { nil }
+            } _: {
+                let (holder, mask) = (CALayer(), CALayer())
+                (holder.frame, mask.frame) = (bounds, bounds)
+                holder.mask = mask
+                return ((holder: holder, mask: mask), .masked(holder: holder, mask: mask))
+            }.layer
+            settle(layers.holder)
+            let (outer, drawn) = (parent, place)
+            defer { (parent, place) = (outer, drawn) }
+            (parent, place) = (layers.mask, 0)
+            try stage.draw(masked.mask, on: &self)
+            (parent, place) = (layers.holder, 0)
+            try stage.draw(masked.items, on: &self)
         }
 
-        /// Takes away what an element was drawn with, when it's now drawn with something else: a shape on its way from a
-        /// star to a circle is a path, then a box.
-        private func forget(_ identity: Identity) {
-            for layer in drawn.removeValue(forKey: identity)?.layers ?? [] { layer.removeFromSuperlayer() }
-        }
-
-        private func show(_ box: Picture.Box, depth: Int, in parent: CALayer) {
-            let layers: DrawnShape
-            if case .box(let existing) = drawn[box.identity] {
-                layers = existing
-            } else {
-                forget(box.identity)
-                layers = made(in: parent)
-                drawn[box.identity] = .box(layers)
-            }
-            let whole = box.whole != nil
-            let path = CGPath(
-                roundedRect: CGRect(
-                    x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
-                    width: box.size.width.points, height: box.size.height.points),
-                cornerWidth: box.radius.points, cornerHeight: box.radius.points,
-                transform: [Self.turning(around: box.center, by: box.rotation)])
+        private func show(
+            _ box: Picture.Rectangle, as item: Picture.Item, with kept: inout Kept?
+        )
+            -> CALayer
+        {
             paint(
-                layers, path, with: box.paint, frame: frames[box.identity], stroke: box.stroke, isWhole: whole,
-                opacity: box.opacity, depth: depth)
-        }
-
-        private func made(in parent: CALayer) -> DrawnShape {
-            let layers = DrawnShape(shape: CAShapeLayer(), gradient: CAGradientLayer(), picture: CALayer())
-            layers.picture.contentsGravity = .resize
-            for layer in layers.layers { parent.addSublayer(layer) }
-            return layers
-        }
-
-        /// A path painted inside or along its edge: a colour is the shape layer's own, and a gradient or a picture shows
-        /// through it, a picture that's whole as it is.
-        private func paint(
-            _ layers: DrawnShape, _ path: CGPath, with paint: Picture.Paint, frame: CGImage?, stroke: Picture.Stroke?,
-            isWhole: Bool = false, opacity: Opacity, depth: Int
-        ) {
-            for layer in layers.layers {
-                layer.opacity = Float(opacity.value)
-                layer.zPosition = CGFloat(depth * 2 + 1)
-                layer.isHidden = true
+                item, with: box.paint, stroke: box.stroke, isWhole: box.whole != nil, opacity: box.opacity, with: &kept
+            ) {
+                CGPath(
+                    roundedRect: CGRect(
+                        x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
+                        width: box.size.width.points, height: box.size.height.points),
+                    cornerWidth: box.radius.points, cornerHeight: box.radius.points,
+                    transform: [Self.turning(around: box.center, by: box.rotation)])
             }
-            guard stroke?.shows ?? true else { return }
+        }
+
+        private func show(
+            _ shape: Picture.PaintedPath, as item: Picture.Item, with kept: inout Kept?
+        ) -> CALayer {
+            // Cut already, not with the layer's own `strokeEnd`, which measures a curve otherwise.
+            paint(item, with: shape.paint, stroke: shape.stroke, opacity: shape.opacity, with: &kept) {
+                Self.cgPath(shape.shown)
+            }
+        }
+
+        /// A path painted inside or along its edge: a colour is a shape layer's own, and a gradient or a picture shows
+        /// through it, a picture that's whole as it is. One that's as it was is left as it is.
+        private func paint(
+            _ item: Picture.Item, with paint: Picture.Paint, stroke: Picture.Stroke?, isWhole: Bool = false,
+            opacity: Opacity, with kept: inout Kept?, _ path: () -> CGPath
+        ) -> CALayer {
+            let painted: CALayer
             switch paint {
             case .color(let color):
-                layers.shape.isHidden = false
-                draw(path, stroke: stroke, in: Self.cgColor(color), on: layers.shape)
-            case .gradient(let gradient): show(gradient, through: path, stroke: stroke, on: layers.gradient)
+                let (layer, before) = made(for: item, with: &kept) { made in
+                    if case .color(let layer) = made { layer } else { nil }
+                } _: {
+                    let layer = CAShapeLayer()
+                    return (layer, .color(layer))
+                }
+                painted = layer
+                if before != item { draw(path(), stroke: stroke, in: Self.cgColor(color), on: layer) }
+            case .gradient(let gradient):
+                let (layer, before) = made(for: item, with: &kept) { made in
+                    if case .gradient(let layer) = made { layer } else { nil }
+                } _: {
+                    let layer = CAGradientLayer()
+                    return (layer, .gradient(layer))
+                }
+                painted = layer
+                if before != item { show(gradient, through: path(), stroke: stroke, on: layer) }
             case .picture(let image):
-                let picture: CGImage? = if case .image(let asset) = image.content { decoded(asset) } else { frame }
-                show(image, picture, through: isWhole ? nil : path, stroke: stroke, on: layers.picture)
+                let (layer, before) = made(for: item, with: &kept) { made in
+                    if case .picture(let layer) = made { layer } else { nil }
+                } _: {
+                    let layer = CALayer()
+                    layer.contentsGravity = .resize
+                    return (layer, .picture(layer))
+                }
+                painted = layer
+                let picture: CGImage? =
+                    if case .image(let asset) = image.content { images[asset] } else {
+                        frames[item.identity]
+                    }
+                if before == item {
+                    layer.contents = picture
+                } else {
+                    show(image, picture, through: isWhole ? nil : path(), stroke: stroke, on: layer)
+                }
             }
+            painted.opacity = Float(opacity.value)
+            return painted
         }
 
         private func draw(_ path: CGPath, stroke: Picture.Stroke?, in color: CGColor, on layer: CAShapeLayer) {
@@ -406,7 +511,10 @@
             // Square ends reach past half the width, never past all of it.
             let edge = stroke?.width.points ?? 0
             let shown = path.boundingBoxOfPath.insetBy(dx: -edge, dy: -edge)
-            guard shown.width > 0, shown.height > 0 else { return }
+            guard shown.width > 0, shown.height > 0 else {
+                layer.frame = .zero
+                return
+            }
             // Square, as Core Animation slants a gradient's colours with its layer's sides: only in a square do they stay
             // straight across the way it goes.
             let side = max(shown.width, shown.height)
@@ -414,7 +522,6 @@
             func end(_ point: Point) -> CGPoint {
                 CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height)
             }
-            layer.isHidden = false
             layer.frame = frame
             layer.colors = gradient.stops.map { Self.cgColor($0.color) }
             layer.locations = gradient.stops.map { NSNumber(value: $0.location) }
@@ -425,16 +532,20 @@
             layer.mask = shape
         }
 
-        private func show(_ text: Picture.Text, depth: Int, in parent: CALayer) {
-            let layer: CAShapeLayer
-            var previous: Picture.Text?
-            if case .text(let existing, let shown) = drawn[text.identity] {
-                (layer, previous) = (existing, shown)
-            } else {
-                layer = CAShapeLayer()
-                parent.addSublayer(layer)
+        private func show(
+            _ text: Picture.Text, as item: Picture.Item, with kept: inout Kept?
+        )
+            -> CALayer
+        {
+            let (layer, before) = made(for: item, with: &kept) { made in
+                if case .text(let layer) = made { layer } else { nil }
+            } _: {
+                let layer = CAShapeLayer()
+                return (layer, .text(layer))
             }
-            if previous?.string != text.string || previous?.font != text.font || previous?.scale != text.scale {
+            guard before != item else { return layer }
+            let last: Picture.Text? = if case .text(let text)? = before { text } else { nil }
+            if last?.string != text.string || last?.font != text.font || last?.scale != text.scale {
                 let drawn = Self.glyphs(of: text.string, in: text.font.coreText, scale: text.scale, pixels: scale)
                 layer.path = drawn.outlines
                 layer.sublayers = drawn.pictures.map { picture in
@@ -448,25 +559,7 @@
             layer.position = CGPoint(x: text.center.x, y: text.center.y)
             layer.setAffineTransform(CGAffineTransform(rotationAngle: text.rotation.radians))
             layer.opacity = Float(text.opacity.value)
-            layer.zPosition = CGFloat(depth * 2 + 1)
-            layer.isHidden = false
-            drawn[text.identity] = .text(layer, shown: text)
-        }
-
-        private func show(_ shape: Picture.PaintedPath, depth: Int, in parent: CALayer) {
-            let layers: DrawnShape
-            if case .shape(let existing) = drawn[shape.identity] {
-                layers = existing
-            } else {
-                forget(shape.identity)
-                layers = made(in: parent)
-                drawn[shape.identity] = .shape(layers)
-            }
-            // Cut already, not with the layer's own `strokeEnd`, which measures a curve otherwise.
-            paint(
-                layers, Self.cgPath(shape.shown), with: shape.paint, frame: frames[shape.identity],
-                stroke: shape.stroke,
-                opacity: shape.opacity, depth: depth)
+            return layer
         }
 
         /// A picture turned around its middle, shown through a path or its edge, both where they are in the scene; all of
@@ -475,7 +568,6 @@
             _ image: Picture.Image, _ picture: CGImage?, through path: CGPath?, stroke: Picture.Stroke?,
             on layer: CALayer
         ) {
-            layer.isHidden = false
             layer.contents = picture
             let (width, height) = (image.size.width.points, image.size.height.points)
             layer.bounds = CGRect(x: 0, y: 0, width: width, height: height)
@@ -491,13 +583,6 @@
             let shape = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
             draw(path.copy(using: &toLayer) ?? path, stroke: stroke, in: CGColor(gray: 0, alpha: 1), on: shape)
             layer.mask = shape
-        }
-
-        private func decoded(_ asset: ImageAsset) -> CGImage? {
-            if let picture = pictures[asset] { return picture }
-            let picture = Pictures.decoded(asset)
-            pictures[asset] = picture
-            return picture
         }
 
         /// A line of text as the outlines of its glyphs, where Core Text sets them: the glyphs, kerning and ligatures

@@ -18,8 +18,8 @@
         private let composition: Composition
         private let showing: Showing
         private let inputs: Inputs
-        @State private var frames: DecodedFrames
-        @State private var glass = GlassMaps()
+        /// Its videos' frames, for one that's held complete from the start.
+        private let ready: [Identity: CGImage]
         @State private var cut = SceneCut()
         /// When it began to play once.
         @State private var began: Date?
@@ -27,7 +27,7 @@
         /// Plays a composition, looping, or once from when it appears.
         public init(_ composition: Composition, playing: Playing = .loop, inputs: Inputs = .none) {
             (self.composition, showing, self.inputs) = (composition, .playing(playing), inputs)
-            _frames = State(initialValue: DecodedFrames())
+            ready = [:]
         }
         /// Holds a composition at a frame.
         public init(_ composition: Composition, at frame: Frame, inputs: Inputs = .none) {
@@ -35,18 +35,14 @@
         }
         private init(_ composition: Composition, at frame: Frame, inputs: Inputs, frames: [Identity: CGImage]) {
             (self.composition, showing, self.inputs) = (composition, .held(frame), inputs)
-            _frames = State(initialValue: DecodedFrames(ready: frames))
+            ready = frames
         }
         /// Holds a composition at a frame, its videos' frames decoded first: a view that's complete the moment it's
         /// drawn, for a still made with `ImageRenderer`.
         public static func ready(_ composition: Composition, at frame: Frame, inputs: Inputs = .none) async throws
             -> SceneView
         {
-            let decoder = VideoFrames()
-            var frames: [Identity: CGImage] = [:]
-            for video in composition.picture(at: frame, inputs).videos {
-                frames[video.identity] = try await decoder.frame(of: video.asset, at: video.moment)
-            }
+            let frames = try await VideoFrames().frames(of: composition.picture(at: frame, inputs))
             return SceneView(composition, at: frame, inputs: inputs, frames: frames)
         }
         /// Plays a scene, looping, or once from when it appears, laid out with Core Text each time the view is made: for
@@ -70,14 +66,11 @@
         @ViewBuilder private var content: some View {
             switch showing {
             case .held(let frame):
-                Canvas { context, size in
-                    composition.picture(at: frame, inputs).draw(
-                        in: &context, fitting: size, frames: frames.frame(for:), glass: glass)
-                }
+                PictureView(fitting: composition.picture(at: frame, inputs), ready: ready)
             case .playing(let playing):
                 ScenePieces(
                     composition: composition, pieces: cut.pieces(of: composition),
-                    clock: SceneClock(playing, scene, began: began), inputs: inputs, frames: frames, glass: glass
+                    clock: SceneClock(playing, scene, began: began), inputs: inputs
                 )
                 .onAppear { began = began ?? .now }
             }
@@ -85,70 +78,10 @@
     }
 
     extension BlinkLayout.Picture {
-        /// Draws the picture with SwiftUI, scaled to fit and centred. Text uses the very Core Text font the video draws with.
-        func draw(
-            in context: inout GraphicsContext, fitting space: CGSize,
-            frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?, glass: GlassMaps
-        ) {
-            let fit = Fit(size, in: space)
-            context.translateBy(x: fit.origin.x, y: fit.origin.y)
-            context.scaleBy(x: fit.scale, y: fit.scale)
-            context.fill(
-                SwiftUI.Path(CGRect(x: 0, y: 0, width: size.width.points, height: size.height.points)),
-                with: .color(Self.swiftUI(background)))
-            drawItems(in: context, frames: frames, glass: glass)
-        }
+        // Each kind of item drawn with SwiftUI, in the scene's points. Text uses the very Core Text font the video draws
+        // with.
 
-        /// Draws its items over what's there, in the scene's points.
-        func drawItems(
-            in context: GraphicsContext, frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?, glass: GlassMaps
-        ) {
-            Self.draw(
-                items, in: context, frames: frames,
-                glass: Glazed(all: items, background: background, maps: glass.maps(for: self, frames: frames)))
-        }
-
-        static func draw(
-            _ items: [Item], in context: GraphicsContext, frames: (BlinkLayout.Picture.Video) -> CGImage?,
-            glass: Glazed
-        ) {
-            for item in items {
-                switch item {
-                case .box(let box): draw(box, picture: shown(by: item, frames: frames), in: context)
-                case .text(let text): draw(text, in: context)
-                case .path(let painted): draw(painted, picture: shown(by: item, frames: frames), in: context)
-                case .masked(let masked):
-                    var through = context
-                    through.clipToLayer { mask in draw(masked.mask, in: mask, frames: frames, glass: glass) }
-                    draw(masked.items, in: through, frames: frames, glass: glass)
-                case .filtered(let filtered):
-                    if case .glass(let look) = filtered.filter {
-                        draw(glass: filtered, look, in: context, frames: frames, glass: glass)
-                        continue
-                    }
-                    // Its items as one picture, which SwiftUI blurs or shadows: the filter goes on the context the layer
-                    // is drawn into, as on the layer's own it would work on each item alone.
-                    var filtering = context
-                    switch filtered.filter {
-                    case .blur(let radius): filtering.addFilter(.blur(radius: radius.points))
-                    case .shadow(let color, let radius, let offset):
-                        filtering.addFilter(
-                            .shadow(color: swiftUI(color), radius: radius.points, x: offset.x, y: offset.y))
-                    case .glass: break
-                    }
-                    filtering.drawLayer { layer in draw(filtered.items, in: layer, frames: frames, glass: glass) }
-                }
-            }
-        }
-
-        /// The picture an item is painted with: an image's, or the frame its video shows; none while there's none.
-        private static func shown(by item: Item, frames: (BlinkLayout.Picture.Video) -> CGImage?) -> CGImage? {
-            if let video = item.video { return frames(video) }
-            guard case .picture(let image) = item.paint, case .image(let asset) = image.content else { return nil }
-            return decoded(asset)
-        }
-
-        private static func draw(_ box: BlinkLayout.Picture.Box, picture: CGImage?, in context: GraphicsContext) {
+        static func draw(_ box: BlinkLayout.Picture.Rectangle, picture: CGImage?, in context: GraphicsContext) {
             let rect = CGRect(
                 x: box.center.x - box.size.width.points / 2, y: box.center.y - box.size.height.points / 2,
                 width: box.size.width.points, height: box.size.height.points)
@@ -195,7 +128,7 @@
                 endPoint: CGPoint(x: gradient.end.x, y: gradient.end.y))
         }
 
-        private static func draw(_ text: BlinkLayout.Picture.Text, in context: GraphicsContext) {
+        static func draw(_ text: BlinkLayout.Picture.Text, in context: GraphicsContext) {
             var writing = context
             writing.opacity = text.opacity.value
             writing.concatenate(turning(around: text.center, by: text.rotation))
@@ -209,7 +142,7 @@
         }
 
         /// A shape that's no rounded rectangle.
-        private static func draw(
+        static func draw(
             _ shape: BlinkLayout.Picture.PaintedPath, picture: CGImage?, in context: GraphicsContext
         ) {
             var drawing = context
@@ -229,16 +162,6 @@
                 in: CGRect(
                     x: image.center.x - image.size.width.points / 2, y: image.center.y - image.size.height.points / 2,
                     width: image.size.width.points, height: image.size.height.points))
-        }
-
-        /// Each picture file decoded once, as views are drawn every frame on the main actor.
-        private static var pictures: [ImageAsset: CGImage] = [:]
-
-        private static func decoded(_ asset: ImageAsset) -> CGImage? {
-            if let picture = pictures[asset] { return picture }
-            let picture = Pictures.decoded(asset)
-            pictures[asset] = picture
-            return picture
         }
 
         /// A path as SwiftUI draws it.

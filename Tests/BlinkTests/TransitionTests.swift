@@ -5,9 +5,9 @@ import Testing
 /// An element in a run comes in as the run starts and goes out once it's cut, as its transition says and over the run's
 /// animation, as a SwiftUI view does when an animated change inserts and removes it.
 struct TransitionTests {
-    static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Box] {
+    static func boxes(_ scene: Scene, at moment: Moment) -> [Picture.Rectangle] {
         Composition(scene, measure: CompositionTests.measure).picture(at: moment).everyItem.compactMap {
-            if case .box(let box) = $0 { box } else { nil }
+            if case .rectangle(let rectangle) = $0 { rectangle } else { nil }
         }
     }
 
@@ -27,7 +27,7 @@ struct TransitionTests {
     @Test func anElementFadesInAndOut() {
         let scene = Self.scene(.opacity)
         let opacities = [1, 1.25, 2, 3, 3.25, 3.5].map { Self.boxes(scene, at: .seconds($0)).map(\.opacity) }
-        #expect(opacities == [[0], [0.5], [1], [1], [0.5], []])
+        #expect(opacities == [[], [0.5], [1], [1], [0.5], []])
     }
 
     /// `.move(edge:)` moves an element by its own size: a box 20 high comes in from 20 below where it's placed.
@@ -67,11 +67,13 @@ struct TransitionTests {
 
     /// What doesn't go out is gone at the cut, whether or not something beside it stays to.
     @Test func whatDoesNotGoOutIsCut() {
+        // Seen through, as what's all under something solid isn't in the picture at all.
+        let seen = Color.white.with(alpha: 0.5)
         let scene = Scene(size: Size(width: 400, height: 300), length: .seconds(4)) {
             Run(from: Cue("in", at: .seconds(1)), until: Cue("out", at: .seconds(3))) {
-                Rectangle().size(Size(width: 10, height: 10)).fill(.white)
-                Rectangle().size(Size(width: 20, height: 20)).fill(.white).transition(.opacity)
-                Rectangle().size(Size(width: 30, height: 30)).fill(.white)
+                Rectangle().size(Size(width: 10, height: 10)).fill(seen)
+                Rectangle().size(Size(width: 20, height: 20)).fill(seen).transition(.opacity)
+                Rectangle().size(Size(width: 30, height: 30)).fill(seen)
                     .transition(.asymmetric(insertion: .opacity, removal: .identity))
             }
             .animation(.linear, over: .seconds(0.5))

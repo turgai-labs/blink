@@ -1,7 +1,7 @@
 import Blink
 import Testing
 
-@testable import BlinkLayout
+@_spi(Reading) @testable import BlinkLayout
 @testable import BlinkWeb
 
 /// Where elements placed by others are, at each moment.
@@ -16,8 +16,8 @@ struct SpaceTests {
             measure: CompositionTests.measure)
     }
     static func centers(_ composition: Composition, at moment: Moment, _ inputs: Inputs = .none) -> [Point] {
-        composition.picture(at: moment, inputs).items.compactMap {
-            if case .box(let box) = $0 { box.center } else { nil }
+        composition.picture(at: moment, inputs).items.all.compactMap {
+            if case .rectangle(let rectangle) = $0 { rectangle.center } else { nil }
         }
     }
     static func isNear(_ a: Point, _ b: Point) -> Bool { abs(a.x - b.x) < 1e-6 && abs(a.y - b.y) < 1e-6 }

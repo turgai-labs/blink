@@ -121,7 +121,7 @@ extension Layer {
 
     /// A path: where it starts, then segments, one after another: a line's, straight or curved, with its corners
     /// rounded by short curves, or a shape's, with moves to new subpaths. Every renderer draws these same segments.
-    public struct Path: Hashable {
+    public struct Path: Hashable, Sendable {
         public typealias Segment = Blink.Path.Segment
 
         public let start: Point

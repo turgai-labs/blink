@@ -1,5 +1,5 @@
 /// A position, in the scene's points, from its top left.
-public struct Point: Hashable {
+public struct Point: Hashable, Sendable {
     public let x: Double
     public let y: Double
 
@@ -8,7 +8,7 @@ public struct Point: Hashable {
 }
 
 /// A distance in the scene's points: a radius, a line's width, a font's size. Never negative.
-public struct Distance: Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+public struct Distance: Hashable, Comparable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, Sendable {
     public let points: Double
 
     /// A distance, if `points` is finite and not negative.
@@ -30,7 +30,7 @@ public struct Distance: Hashable, Comparable, ExpressibleByFloatLiteral, Express
 }
 
 /// A width and a height.
-public struct Size: Hashable {
+public struct Size: Hashable, Sendable {
     public let width: Distance
     public let height: Distance
 
@@ -58,7 +58,7 @@ public struct Scale: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLi
 
 /// How far something is turned, as SwiftUI's `Angle`: clockwise in a scene, whose y grows downwards. Any number of
 /// whole turns: `.degrees(720)` spins twice.
-public struct Angle: Hashable {
+public struct Angle: Hashable, Sendable {
     public let radians: Double
 
     private init(radians: Double) { self.radians = radians.isFinite ? radians : 0 }
@@ -75,7 +75,7 @@ public struct Angle: Hashable {
 }
 
 /// How opaque something is, from 0 (unseen) to 1 (solid).
-public struct Opacity: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+public struct Opacity: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, Sendable {
     public let value: Double
 
     /// An opacity, with anything outside 0...1 brought to its nearest end.
@@ -92,7 +92,7 @@ public struct Opacity: Hashable, ExpressibleByFloatLiteral, ExpressibleByInteger
 }
 
 /// A colour in Display P3, which holds more vivid colours than sRGB. Components are gamma-encoded and inside P3.
-public struct Color: Hashable {
+public struct Color: Hashable, Sendable {
     public let red: Double
     public let green: Double
     public let blue: Double

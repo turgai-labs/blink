@@ -13,10 +13,10 @@
         /// How a clip played faster or slower keeps its pitch.
         public static var pitch: AVAudioTimePitchAlgorithm { .spectral }
 
-        /// The mix of a scene's sounds, followed at each of its frames; none when it has no sound.
         /// The shortest stretch or silence a track is given: a tenth of a millisecond, a few samples.
         private static var shortest: CMTime { CMTime(value: 100, timescale: 1_000_000) }
 
+        /// The mix of a scene's sounds, followed at each of its frames; none when it has no sound.
         public static func of(_ sounds: [Composition.Sound], in scene: Blink.Scene) async throws -> SoundMix? {
             guard !sounds.isEmpty else { return nil }
             let composition = AVMutableComposition()

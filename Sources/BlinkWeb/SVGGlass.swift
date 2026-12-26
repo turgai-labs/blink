@@ -1,4 +1,5 @@
 internal import BlinkGlassMap
+@_spi(Reading) internal import BlinkLayout
 
 extension SVGRenderer {
     /// What a glass sees behind it in a drawing, which SVG can't read: the layers drawn before it that ever pass
@@ -51,7 +52,7 @@ extension SVGRenderer {
                     case .masked: break
                     case .filtered(let filtered):
                         if case .glass(let look) = filtered.filter { panes.append((filtered, look)) }
-                    case .box, .text, .path:
+                    case .rectangle, .text, .path:
                         guard let rect = Picture.bounds(of: [item]) else { return }
                         bounds[item.identity] = bounds[item.identity].map { $0.union(rect) } ?? rect
                     }
@@ -59,7 +60,7 @@ extension SVGRenderer {
                 for (glass, (chain, _)) in found.enumerated() {
                     let identity = chain[chain.count - 1].identity
                     let pane = panes.first { pane in
-                        pane.filtered.items.contains {
+                        pane.filtered.items.all.contains {
                             $0.contains { $0.identity.steps.starts(with: identity.steps) }
                         }
                     }

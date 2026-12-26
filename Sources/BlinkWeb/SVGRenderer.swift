@@ -202,7 +202,8 @@ extension SVGRenderer {
 
         private func drawn(_ layer: Layer, in holder: Timing) -> String {
             let (timing, shows, isShown) = shown(layer, in: holder)
-            guard isShown else { return "" }
+            // What's never seen isn't in the drawing, as it's not in a picture.
+            guard isShown, !layer.isUnseen(during: still.map { $0...$0 } ?? .start...end, on: holder) else { return "" }
             let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
             let moves = moves(of: layer, timing: timing)
             let drawn: String

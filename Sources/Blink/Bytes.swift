@@ -2,17 +2,17 @@
 /// MOV, AVIF and HEIF are all made of. Never past the bytes there are.
 enum Bytes {
     static func bigEndian(_ bytes: [UInt8], at index: Int, count: Int) -> Int? {
-        guard index >= 0, index + count <= bytes.count else { return nil }
+        guard index >= 0, index <= bytes.count - count else { return nil }
         return bytes[index..<(index + count)].reduce(0) { $0 << 8 | Int($1) }
     }
 
     static func littleEndian(_ bytes: [UInt8], at index: Int, count: Int) -> Int? {
-        guard index >= 0, index + count <= bytes.count else { return nil }
+        guard index >= 0, index <= bytes.count - count else { return nil }
         return bytes[index..<(index + count)].reversed().reduce(0) { $0 << 8 | Int($1) }
     }
 
     static func text(_ bytes: [UInt8], at index: Int) -> String? {
-        guard index >= 0, index + 4 <= bytes.count else { return nil }
+        guard index >= 0, index <= bytes.count - 4 else { return nil }
         return String(decoding: bytes[index..<(index + 4)], as: UTF8.self)
     }
 
@@ -22,10 +22,12 @@ enum Bytes {
     }
 
     /// The boxes one after another in a stretch of an ISO media file, as AVIF, HEIF and MP4 keep everything: each its
-    /// size, its type, then what it holds.
-    static func boxes(_ bytes: [UInt8], in range: Range<Int>) -> [(type: String, content: Range<Int>)] {
+    /// size, its type, then what it holds. Some come after a header of the box they're in; none when it's shorter.
+    static func boxes(_ bytes: [UInt8], in range: Range<Int>, after header: Int = 0)
+        -> [(type: String, content: Range<Int>)]
+    {
         var found: [(type: String, content: Range<Int>)] = []
-        var index = range.lowerBound
+        var index = range.lowerBound + header
         while index + 8 <= range.upperBound {
             guard let size = bigEndian(bytes, at: index, count: 4), let type = text(bytes, at: index + 4) else { break }
             var header = 8
@@ -37,7 +39,7 @@ enum Bytes {
             } else if size == 0 {
                 length = range.upperBound - index
             }
-            guard length >= header, index + length <= range.upperBound else { break }
+            guard length >= header, length <= range.upperBound - index else { break }
             found.append((type, (index + header)..<(index + length)))
             index += length
         }

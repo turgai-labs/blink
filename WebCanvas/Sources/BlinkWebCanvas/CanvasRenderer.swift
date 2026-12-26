@@ -5,26 +5,11 @@ internal import JavaScriptEventLoop
 public import JavaScriptKit
 
 /// Draws a scene's pictures on a browser's canvas, as `SceneView` draws them with SwiftUI: every position comes from
-/// layout, and the canvas only draws. Text is set from its left on its baseline, both as the engine that measured it
-/// gave them, so the browser places nothing itself. One renderer for one canvas: it keeps the layers it draws masked
-/// items on.
+/// layout, and the canvas only draws. One renderer for one canvas: a stage with the canvas as its output, which owns
+/// all it draws with.
 public final class CanvasRenderer {
     private let context: CanvasContext
-    /// Canvases to draw layers on before they're shown, made when first needed.
-    private var layers: [LayerKind: (canvas: CanvasElement, context: CanvasContext)] = [:]
-    private var size = Size.zero
-    /// The scene's pictures as the page loads them, by their names.
-    private var images: [String: CanvasImage] = [:]
-    /// The scene's videos as the page decodes them, by their names.
-    private var videos: [String: DecodedVideo] = [:]
-    /// Whether the picture last drawn showed every video's own frame for its moment.
-    private var drewEveryFrame = true
-    /// Whether the canvas has CSS filters, once it's been asked.
-    private var filterKnown: Bool?
-    /// Canvases a layer is drawn smaller and smaller on, to soften it where the canvas has no filter.
-    private var smalls: [(canvas: CanvasElement, context: CanvasContext)] = []
-    /// Glass drawn with WebGL, made the first time a picture has glass.
-    private var glass: CanvasGlass?
+    private var stage: Stage<CanvasOutput>
 
     /// A renderer for the page's canvas of this id, keeping colours in Display P3 as Blink's are.
     public convenience init(canvas id: String) throws(JSException) {
@@ -34,6 +19,7 @@ public final class CanvasRenderer {
     /// A renderer for a canvas, keeping colours in Display P3 as Blink's are.
     init(_ canvas: CanvasElement) throws(JSException) {
         context = try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))
+        stage = Stage(CanvasOutput(context))
         // What waits for the page, a fetch for one, runs on the page's own loop.
         JavaScriptEventLoop.installGlobalExecutor()
     }
@@ -42,120 +28,208 @@ public final class CanvasRenderer {
     /// every weight a variable file has, its pictures and its videos, each from its file or its URL. What the
     /// browser already has comes from its cache. One that can't be loaded is logged, and isn't drawn.
     public func load(_ composition: Composition) async throws(JSException) {
+        var files = PageFiles()
+        try await withEffect(Loading(), by: &files) { (loading) async throws(JSException) in
+            try await load(composition, with: &loading)
+        }
+    }
+
+    func load(_ composition: Composition, with loading: inout Token<Loading>) async throws(JSException) {
         // Everything starts loading before anything is waited for.
-        var loading: [(name: String, loaded: JSObject)] = []
-        for typeface in composition.typefaces {
-            let address =
-                switch typeface.source {
-                case .file(.trueType, let bytes): try Self.address(of: bytes, type: "font/ttf")
-                case .file(.openType, let bytes): try Self.address(of: bytes, type: "font/otf")
-                case .url(let url): url.absoluteString
-                }
-            let face = try FontFace(typeface.name, "url(\"\(address)\")", FontFaceDescriptors(weight: "1 1000"))
-            try pageDocument.fonts.add(face)
-            loading.append((typeface.name, try face.load()))
+        var typefaces: [(name: String, arriving: PageFiles.Arriving)] = []
+        for typeface in composition.typefaces { typefaces.append((typeface.name, try loading.begin(typeface))) }
+        let has = withEffect(Showing(), by: &stage) {
+            $0.output { (images: Set($0.images.keys), videos: $0.videoNames) }
         }
-        var decoding: [(name: String, image: CanvasImage, decoded: JSObject)] = []
-        for asset in composition.images where images[asset.name] == nil {
-            let address: String
-            switch asset.source {
-            case .file(let bytes):
-                let type =
-                    switch asset.format {
-                    case .png: "image/png"
-                    case .jpeg: "image/jpeg"
-                    case .webP: "image/webp"
-                    case .avif: "image/avif"
-                    }
-                address = try Self.address(of: bytes, type: type)
-            case .url(let url): address = url.absoluteString
-            }
-            let image = try CanvasImage()
-            try image.setSrc(address)
-            decoding.append((asset.name, image, try image.decode()))
+        var pictures: [(name: String, image: CanvasImage, arriving: PageFiles.Arriving)] = []
+        for asset in composition.images where !has.images.contains(asset.name) {
+            let begun = try loading.begin(asset)
+            pictures.append((asset.name, begun.image, begun.arriving))
         }
-        var unpacking: [DecodedVideo] = []
-        for asset in composition.videos where videos[asset.name] == nil {
-            let video = DecodedVideo(asset)
-            videos[asset.name] = video
-            unpacking.append(video)
-        }
-        for typeface in loading where await !Self.arrived(typeface.loaded) {
+        for typeface in typefaces where await !loading.arrived(typeface.arriving) {
             try pageConsole.error("Blink: the typeface \(typeface.name) couldn't be loaded")
         }
-        for picture in decoding {
-            if await Self.arrived(picture.decoded) {
-                images[picture.name] = picture.image
+        for picture in pictures {
+            if await loading.arrived(picture.arriving) {
+                withEffect(Showing(), by: &stage) { $0.output { $0.images[picture.name] = picture.image } }
             } else {
                 try pageConsole.error("Blink: the picture \(picture.name) couldn't be loaded")
             }
         }
-        for video in unpacking { await video.load() }
+        try loading.settle()
+        for asset in composition.videos where !has.videos.contains(asset.name) {
+            var video: PageVideo? = await PageVideo(asset, with: &loading)
+            withEffect(Showing(), by: &stage) { $0.output { $0.add(video.take(), named: asset.name) } }
+        }
     }
 
     /// A video's file, once loaded: its sound is decoded from the same bytes.
-    func fileBytes(of asset: VideoAsset) -> [UInt8]? { videos[asset.name]?.bytes }
-
-    /// Whether what the page promised came.
-    private static func arrived(_ promise: JSObject) async -> Bool {
-        do {
-            _ = try await JSPromise(promise)?.value
-            return true
-        } catch {
-            return false
-        }
+    func fileBytes(of asset: VideoAsset) -> [UInt8]? {
+        withEffect(Showing(), by: &stage) { $0.output { $0.fileBytes(of: asset) } }
     }
 
     /// Whether the picture last drawn showed every video's own frame for its moment, which may still be decoding:
     /// what a still waits for, drawing again until it is.
-    public var isReady: Bool { drewEveryFrame }
+    public var isReady: Bool { withEffect(Showing(), by: &stage) { $0.output { $0.drewEveryFrame } } }
 
-    /// An address the page gives a file's bytes, so it loads them as it loads any file.
-    private static func address(of bytes: [UInt8], type: String) throws(JSException) -> String {
-        try PageURL.createObjectURL(Blob([JSTypedArray<UInt8>(bytes)], BlobOptions(type: type)))
+    /// Draws a picture over the whole canvas, in the scene's points. The videos of a picture that comes soon start
+    /// decoding, so they're there when it does.
+    public func draw(_ picture: Picture, before next: Picture? = nil) throws(JSException) {
+        try withEffect(Showing(), by: &stage) { (showing) throws(JSException) in
+            try showing.output { (output) throws(JSException) in try output.decode(for: picture, before: next) }
+            try showing.show(picture)
+        }
     }
 
-    /// Draws a picture over the whole canvas, in the scene's points.
-    public func draw(_ picture: Picture) throws(JSException) {
-        if picture.size != size {
-            // Layers made for another size are made again.
-            (size, layers) = (picture.size, [:])
-        }
+    /// Lets go of all it holds: a new stage is in the place of the one that held it.
+    func close() { stage = Stage(CanvasOutput(context)) }
+
+    /// A colour as CSS writes Display P3, which Blink's colours are in.
+    static func css(_ color: Color) -> String {
+        "color(display-p3 \(number(color.red)) \(number(color.green)) \(number(color.blue)) / \(number(color.alpha.value)))"
+    }
+
+    /// A number with four decimals, written from whole numbers: Embedded Swift prints no fractions itself.
+    static func number(_ value: Double) -> String {
+        guard value.isFinite else { return "0" }
+        let scaled = Int((abs(value) * 10_000).rounded())
+        let fraction = String(scaled % 10_000)
+        return (value < 0 && scaled > 0 ? "-" : "") + "\(scaled / 10_000)."
+            + String(repeating: "0", count: 4 - fraction.count) + fraction
+    }
+}
+
+/// A browser's canvas as what a stage draws on. Text is set from its left on its baseline, both as the engine that
+/// measured it gave them, so the browser places nothing itself. It owns the canvases it draws layers on and the
+/// videos it decodes; of a picture's items only glass keeps anything, its textures.
+struct CanvasOutput: ~Copyable, Output {
+    private let context: CanvasContext
+    /// Where items are drawn now: the canvas itself, or the layer of what holds them.
+    private var surface: Surface
+    /// How deep in layers what's drawn now is.
+    private var depth = 0
+    /// Canvases to draw layers on before they're shown, each out of here while it's drawn on. One the last picture
+    /// picture didn't draw on is dropped as the picture ends.
+    private var canvases = Owned<CanvasUse, CanvasLayer>()
+    private var used: Set<CanvasUse> = []
+    private var size = Size.zero
+    /// The scene's pictures as the page loads them, by their names.
+    var images: [String: CanvasImage] = [:]
+    /// The scene's videos as the page decodes them, by their names. Dropped with it, each ends its decoder.
+    private var videos = Owned<String, PageVideo>()
+    /// Whether the picture last drawn showed every video's own frame for its moment.
+    private(set) var drewEveryFrame = true
+    /// Whether the canvas has CSS filters, once it's been asked.
+    private var filterKnown: Bool?
+    /// Glass drawn with WebGL, made the first time a picture has glass.
+    private var glass: CanvasGlass?
+
+    init(_ context: CanvasContext) {
+        self.context = context
+        surface = Surface(context: context, x: 0, y: 0)
+    }
+
+    mutating func start(_ picture: Picture) throws(JSException) {
+        size = picture.size
+        (surface, depth, drewEveryFrame) = (Surface(context: context, x: 0, y: 0), 0, true)
         try context.setTransform(1, 0, 0, 1, 0, 0)
         try context.setGlobalAlpha(1)
-        try context.setFillStyle(Self.css(picture.background))
+        try context.clearRect(0, 0, size.width.points, size.height.points)
+        try context.setFillStyle(CanvasRenderer.css(picture.background))
         try context.fillRect(0, 0, size.width.points, size.height.points)
-        drewEveryFrame = true
-        try draw(picture.items, on: Surface(context: context, x: 0, y: 0), depth: 0)
     }
 
-    /// Items in order, those behind first.
-    private func draw(_ items: [Picture.Item], on surface: Surface, depth: Int) throws(JSException) {
-        for item in items {
-            switch item {
-            case .box(let box): try draw(box, on: surface)
-            case .text(let text): try draw(text, on: surface)
-            case .path(let painted): try draw(painted, on: surface)
-            case .masked(let masked): try draw(masked, on: surface, depth: depth)
-            case .filtered(let filtered): try draw(filtered, on: surface, depth: depth)
+    mutating func finish() {
+        let drawnOn = used
+        canvases.keep { drawnOn.contains($0) }
+        used = []
+        if var glass {
+            withEffect(Glazing(), by: &glass) { $0.finish() }
+        }
+    }
+
+    mutating func draw(_ box: Picture.Rectangle, with kept: inout CanvasGlass.Kept?) throws(JSException) {
+        try draw(box, on: surface)
+    }
+
+    mutating func draw(_ text: Picture.Text, with kept: inout CanvasGlass.Kept?) throws(JSException) {
+        try draw(text, on: surface)
+    }
+
+    mutating func draw(_ path: Picture.PaintedPath, with kept: inout CanvasGlass.Kept?) throws(JSException) {
+        try draw(path, on: surface)
+    }
+
+    /// Has each video decode the moments of it a picture shows, and those one that comes soon will; one neither
+    /// shows rests.
+    mutating func decode(for picture: Picture, before next: Picture?) throws(JSException) {
+        var moments: [String: [Moment]] = [:]
+        for video in picture.videos + (next?.videos ?? []) {
+            moments[video.asset.name, default: []].append(video.moment)
+        }
+        for name in Array(videos.keys) {
+            _ = try decoding(name) { (video) throws(JSException) in
+                if let moments = moments[name] { try video.show(moments) } else { try video.rest() }
             }
         }
+    }
+
+    /// The names of the videos it has.
+    var videoNames: Set<String> { Set(videos.keys) }
+
+    /// Takes a video the page has loaded; none is nothing to take.
+    mutating func add(_ video: consuming PageVideo?, named name: String) {
+        if let video { videos.insert(video, for: name) }
+    }
+
+    /// A video's file, once loaded: its sound is decoded from the same bytes.
+    func fileBytes(of asset: VideoAsset) -> [UInt8]? {
+        videos.read(asset.name) { $0.bytes } ?? nil
+    }
+
+    /// A scope for decoding one of its videos, which is out of here for as long. None when it has no such video.
+    private mutating func decoding<Result>(
+        _ name: String, _ body: (inout Token<Decoding>) throws(JSException) -> Result
+    ) throws(JSException) -> Result? {
+        guard var video = videos.remove(name) else { return nil }
+        do throws(JSException) {
+            let result = try withEffect(Decoding(), by: &video, body)
+            videos.insert(video, for: name)
+            return result
+        } catch {
+            videos.insert(video, for: name)
+            throw error
+        }
+    }
+
+    /// Items drawn on a layer, whose corner is a part's.
+    private mutating func draw(
+        _ items: Picture.Items, on layer: borrowing CanvasLayer, at part: Part,
+        _ stage: inout Stage<CanvasOutput>.Held
+    ) throws(JSException) {
+        let outer = surface
+        (surface, depth) = (Surface(context: layer.context, x: part.x, y: part.y), depth + 1)
+        defer { (surface, depth) = (outer, depth - 1) }
+        try stage.draw(items, on: &self)
     }
 
     /// Filtered items: drawn on a layer of their own, then drawn where they belong through the filter. A shadow is
     /// the canvas's own, of all the layer shows. A blur is the canvas's filter where it has one; where it doesn't,
     /// as Safari's doesn't, the layer is drawn small and enlarged again, which softens it about as much but isn't
     /// the same blur.
-    private func draw(_ filtered: Picture.Filtered, on surface: Surface, depth: Int) throws(JSException) {
+    mutating func draw(
+        _ filtered: Picture.Filtered, with kept: inout CanvasGlass.Kept?, on stage: inout Stage<CanvasOutput>.Held
+    ) throws(JSException) {
+        let surface = surface
         let context = surface.context
         guard let (area, part) = try part(for: filtered) else { return }
-        let held = try layer(for: part, depth: depth)
-        try draw(filtered.items, on: held.surface, depth: depth + 1)
+        let held = try layer(for: part)
+        try draw(filtered.items, on: held, at: part, &stage)
         try surface.place()
         try context.setGlobalAlpha(1)
         switch filtered.filter {
         case .shadow(let color, let radius, let offset):
-            try context.setShadowColor(Self.css(color))
+            try context.setShadowColor(CanvasRenderer.css(color))
             try context.setShadowBlur(radius.points * 2)
             try context.setShadowOffsetX(offset.x)
             try context.setShadowOffsetY(offset.y)
@@ -163,54 +237,137 @@ public final class CanvasRenderer {
             try context.setShadowColor("transparent")
         case .glass(let look):
             if glass == nil { glass = try CanvasGlass(width: Int(size.width.points), height: Int(size.height.points)) }
-            guard let glass else {
+            if var glass {
+                var own = kept.take() ?? CanvasGlass.Kept()
+                let (key, canvas) = (GlassMap.Key(filtered, look, in: area), held.canvas)
+                do throws(JSException) {
+                    try withEffect(Glazing(), by: &glass) { (glazing) throws(JSException) in
+                        try glazing.draw(
+                            look, key: key, shape: canvas, at: (Int(part.x), Int(part.y)), behind: context, in: area,
+                            with: &own)
+                    }
+                    kept = consume own
+                } catch {
+                    kept = consume own
+                    throw error
+                }
+            } else {
                 try pageConsole.error("Blink: this page has no WebGL 2 to draw glass with")
-                return
             }
-            try glass.draw(
-                look, key: GlassMap.Key(filtered, look, in: area), of: filtered.identity, shape: held.canvas,
-                at: (Int(part.x), Int(part.y)), behind: context, in: area)
         case .blur(let radius) where radius.points < 0.01:
             try draw(part, of: held.canvas, on: context)
         case .blur(let radius) where try hasFilter():
-            try context.setFilter("blur(\(Self.number(radius.points))px)")
+            try context.setFilter("blur(\(CanvasRenderer.number(radius.points))px)")
             try draw(part, of: held.canvas, on: context)
             try context.setFilter("none")
         case .blur(let radius):
-            // Drawn half as big, and half again, until each pixel is so many of the layer's, then enlarged back by
-            // doubles: each step spreads every point over its neighbours.
-            var (current, left, step) = (held.canvas, radius.points * Self.shrinkPerDeviation, 0)
-            guard left > 1.0001 else {
-                return try draw(part, of: held.canvas, on: context)
-            }
-            var sizes: [(width: Double, height: Double)] = []
-            var (width, height) = (part.width, part.height)
-            while left > 1.0001 {
-                let by = min(2, left)
-                left /= by
-                (width, height) = (max(1, (width / by).rounded()), max(1, (height / by).rounded()))
-                let small = try shrunk(step)
-                // Setting its size empties it.
-                try small.canvas.setWidth(width)
-                try small.canvas.setHeight(height)
-                if step == 0 {
-                    try small.context.drawCanvasPart(
-                        current, 0, 0, part.width, part.height, 0, 0, width, height)
-                } else {
-                    try small.context.drawCanvasScaled(current, 0, 0, width, height)
-                }
-                sizes.append((width, height))
-                (current, step) = (small.canvas, step + 1)
-            }
-            // Each smaller one drawn into the one before it, which its own picture has left.
-            for larger in stride(from: step - 2, through: 0, by: -1) {
-                let onto = try shrunk(larger)
-                try onto.context.clearRect(0, 0, sizes[larger].width, sizes[larger].height)
-                try onto.context.drawCanvasScaled(current, 0, 0, sizes[larger].width, sizes[larger].height)
-                current = onto.canvas
-            }
-            try context.drawCanvasScaled(current, part.x, part.y, part.width, part.height)
+            try soften(held, part, by: radius, on: context)
         }
+        put(held)
+    }
+
+    /// A layer drawn softened where the canvas has no filter: drawn half as big, and half again, until each pixel is
+    /// so many of the layer's, then enlarged back by doubles: each step spreads every point over its neighbours.
+    private mutating func soften(
+        _ held: borrowing CanvasLayer, _ part: Part, by radius: Distance, on context: CanvasContext
+    ) throws(JSException) {
+        var left = radius.points * Self.shrinkPerDeviation
+        guard left > 1.0001 else { return try draw(part, of: held.canvas, on: context) }
+        var smalls = UniqueArray<CanvasLayer>()
+        var sizes: [(width: Double, height: Double)] = []
+        var (width, height) = (part.width, part.height)
+        while left > 1.0001 {
+            let by = min(2, left)
+            left /= by
+            (width, height) = (max(1, (width / by).rounded()), max(1, (height / by).rounded()))
+            let small = try smaller(smalls.count)
+            // Setting its size empties it.
+            try small.canvas.setWidth(width)
+            try small.canvas.setHeight(height)
+            if smalls.isEmpty {
+                try small.context.drawCanvasPart(held.canvas, 0, 0, part.width, part.height, 0, 0, width, height)
+            } else {
+                try small.context.drawCanvasScaled(smalls[smalls.count - 1].canvas, 0, 0, width, height)
+            }
+            sizes.append((width, height))
+            smalls.append(small)
+        }
+        // Each smaller one drawn into the one before it, which its own picture has left.
+        for larger in stride(from: smalls.count - 2, through: 0, by: -1) {
+            try smalls[larger].context.clearRect(0, 0, sizes[larger].width, sizes[larger].height)
+            try smalls[larger].context.drawCanvasScaled(
+                smalls[larger + 1].canvas, 0, 0, sizes[larger].width, sizes[larger].height)
+        }
+        try context.drawCanvasScaled(smalls[0].canvas, part.x, part.y, part.width, part.height)
+        while let small = smalls.popLast() { put(small) }
+    }
+
+    /// Masked items: drawn on a layer of their own, kept only where the mask's items, drawn on another, are opaque,
+    /// then drawn where they belong.
+    mutating func draw(
+        _ masked: Picture.Masked, with kept: inout CanvasGlass.Kept?, on stage: inout Stage<CanvasOutput>.Held
+    ) throws(JSException) {
+        let surface = surface
+        guard let reach = Picture.reach(of: [.masked(masked)]), var part = part(of: reach) else { return }
+        if masked.items.readBehind || masked.mask.readBehind { part = whole }
+        let held = try layer(for: part)
+        let mask = try layer(for: part, isMask: true)
+        try draw(masked.items, on: held, at: part, &stage)
+        try draw(masked.mask, on: mask, at: part, &stage)
+        try held.context.setTransform(1, 0, 0, 1, 0, 0)
+        try held.context.setGlobalAlpha(1)
+        try held.context.setGlobalCompositeOperation("destination-in")
+        try held.context.drawCanvasPart(mask.canvas, 0, 0, part.width, part.height, 0, 0, part.width, part.height)
+        try surface.place()
+        try surface.context.setGlobalAlpha(1)
+        try draw(part, of: held.canvas, on: surface.context)
+        put(held)
+        put(mask)
+    }
+
+    /// An empty layer for a part of the scene, handed over: put back when it's been drawn, it's there for the next
+    /// picture. Its canvas is about as big, as a browser copies all of one each time it's drawn and then drawn on
+    /// again, and is kept for every layer of about that size.
+    private mutating func layer(for part: Part, isMask: Bool = false) throws(JSException) -> CanvasLayer {
+        func room(for length: Double, in whole: Distance) -> Double {
+            var room = 64.0
+            while room < length { room *= 2 }
+            return min(room, whole.points)
+        }
+        let (width, height) = (room(for: part.width, in: size.width), room(for: part.height, in: size.height))
+        let layer = try taken(.layer(depth: depth, isMask: isMask, width: width, height: height)) {
+            canvas throws(JSException) in
+            try canvas.setWidth(width)
+            try canvas.setHeight(height)
+        }
+        try layer.context.setTransform(1, 0, 0, 1, 0, 0)
+        try layer.context.setGlobalCompositeOperation("source-over")
+        try layer.context.clearRect(0, 0, width, height)
+        return layer
+    }
+
+    /// A canvas to draw a layer smaller on, by its place among the steps.
+    private mutating func smaller(_ step: Int) throws(JSException) -> CanvasLayer {
+        try taken(.smaller(step)) { _ throws(JSException) in }
+    }
+
+    /// The canvas kept for a use, or a new one.
+    private mutating func taken(_ use: CanvasUse, new: (CanvasElement) throws(JSException) -> Void)
+        throws(JSException) -> CanvasLayer
+    {
+        if let kept = canvases.remove(use) { return kept }
+        let canvas = try pageDocument.createElement("canvas")
+        try new(canvas)
+        return CanvasLayer(
+            use: use, canvas: canvas,
+            context: try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3")))
+    }
+
+    /// Puts a canvas back for the next picture.
+    private mutating func put(_ layer: consuming CanvasLayer) {
+        let use = layer.use
+        used.insert(use)
+        canvases.insert(layer, for: use)
     }
 
     /// How many of a layer's pixels become one, for each point of a blur's standard deviation, where the canvas has
@@ -221,20 +378,11 @@ public final class CanvasRenderer {
     private static var shrinkPerDeviation: Double { 1.5 }
 
     /// Whether the canvas has CSS filters, asked once.
-    private func hasFilter() throws(JSException) -> Bool {
+    private mutating func hasFilter() throws(JSException) -> Bool {
         if let hasFilter = filterKnown { return hasFilter }
         let has = try ObjectProperties.has(context.jsObject, "filter")
         filterKnown = has
         return has
-    }
-
-    /// A canvas to draw a layer smaller on, by its place among the steps, made when first needed.
-    private func shrunk(_ step: Int) throws(JSException) -> (canvas: CanvasElement, context: CanvasContext) {
-        while smalls.count <= step {
-            let canvas = try pageDocument.createElement("canvas")
-            smalls.append((canvas, try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3"))))
-        }
-        return smalls[step]
     }
 
     /// A canvas and where in the scene its corner is: everything's drawn at its own place in the scene, on the scene's
@@ -249,20 +397,13 @@ public final class CanvasRenderer {
         }
     }
 
-    /// What a layer's canvas is kept by: how deep in others it is, whether it's a mask's, and its size.
-    private struct LayerKind: Hashable {
-        let depth: Int
-        let isMask: Bool
-        let width, height: Double
-    }
-
     /// A part of the scene in whole points, which are the canvas's pixels.
     private struct Part {
         let x, y, width, height: Double
     }
 
     /// The part a rectangle is in, its edges on every so many pixels; none when it's outside the canvas.
-    private func part(of area: Rect, on grid: Double = 1) -> Part? {
+    private mutating func part(of area: Rect, on grid: Double = 1) -> Part? {
         func span(_ from: Double, _ length: Distance, in whole: Distance) -> (from: Double, length: Double)? {
             let low = max(0, (from / grid).rounded(.down) * grid)
             let high = min(whole.points, ((from + length.points) / grid).rounded(.up) * grid)
@@ -277,7 +418,7 @@ public final class CanvasRenderer {
     /// Where filtered items are drawn, and the part of the scene their layer has to hold to filter them: glass's own
     /// area, or what they reach. A blur made by drawing small needs what it spreads over too, its edges on the halved
     /// pixels, so those are the same wherever the items are.
-    private func part(for filtered: Picture.Filtered) throws(JSException) -> (area: Rect, part: Part)? {
+    private mutating func part(for filtered: Picture.Filtered) throws(JSException) -> (area: Rect, part: Part)? {
         let area: Rect?
         var (edge, grid) = (0.0, 1.0)
         switch filtered.filter {
@@ -292,7 +433,7 @@ public final class CanvasRenderer {
             }
         }
         guard let area, let part = part(of: area.grown(by: edge), on: grid) else { return nil }
-        return (area, Self.hasGlass(filtered.items) ? whole : part)
+        return (area, filtered.items.readBehind ? whole : part)
     }
 
     /// A layer's part drawn where it is.
@@ -301,60 +442,9 @@ public final class CanvasRenderer {
             layer, 0, 0, part.width, part.height, part.x, part.y, part.width, part.height)
     }
 
-    /// Masked items: drawn on a layer of their own, kept only where the mask's items, drawn on another, are opaque,
-    /// then drawn where they belong.
-    private func draw(_ masked: Picture.Masked, on surface: Surface, depth: Int) throws(JSException) {
-        guard let reach = Picture.reach(of: [.masked(masked)]), var part = part(of: reach) else { return }
-        if Self.hasGlass(masked.items) || Self.hasGlass(masked.mask) { part = whole }
-        let (held, mask) = (try layer(for: part, depth: depth), try layer(for: part, depth: depth, isMask: true))
-        try draw(masked.items, on: held.surface, depth: depth + 1)
-        try draw(masked.mask, on: mask.surface, depth: depth + 1)
-        try held.surface.place()
-        try held.surface.context.setGlobalAlpha(1)
-        try held.surface.context.setGlobalCompositeOperation("destination-in")
-        try draw(part, of: mask.canvas, on: held.surface.context)
-        try surface.place()
-        try surface.context.setGlobalAlpha(1)
-        try draw(part, of: held.canvas, on: surface.context)
-    }
-
     private var whole: Part { Part(x: 0, y: 0, width: size.width.points, height: size.height.points) }
 
-    /// Whether there's glass among items: it's drawn from all that's behind it, on a canvas as big as the scene.
-    private static func hasGlass(_ items: [Picture.Item]) -> Bool {
-        items.contains { $0.contains { $0.isGlass } }
-    }
-
-    /// An empty layer for a part of the scene. Its canvas is about as big, as a browser copies all of one each time
-    /// it's drawn and then drawn on again, and is kept for every layer of about that size.
-    private func layer(for part: Part, depth: Int, isMask: Bool = false) throws(JSException) -> (
-        canvas: CanvasElement, surface: Surface
-    ) {
-        func room(for length: Double, in whole: Distance) -> Double {
-            var room = 64.0
-            while room < length { room *= 2 }
-            return min(room, whole.points)
-        }
-        let kind = LayerKind(
-            depth: depth, isMask: isMask, width: room(for: part.width, in: size.width),
-            height: room(for: part.height, in: size.height))
-        let layer: (canvas: CanvasElement, context: CanvasContext)
-        if let made = layers[kind] {
-            layer = made
-        } else {
-            let canvas = try pageDocument.createElement("canvas")
-            try canvas.setWidth(kind.width)
-            try canvas.setHeight(kind.height)
-            layer = (canvas, try canvas.getContext("2d", CanvasContextOptions(colorSpace: "display-p3")))
-            layers[kind] = layer
-        }
-        try layer.context.setTransform(1, 0, 0, 1, 0, 0)
-        try layer.context.setGlobalCompositeOperation("source-over")
-        try layer.context.clearRect(0, 0, kind.width, kind.height)
-        return (layer.canvas, Surface(context: layer.context, x: part.x, y: part.y))
-    }
-
-    private func draw(_ box: Picture.Box, on surface: Surface) throws(JSException) {
+    private mutating func draw(_ box: Picture.Rectangle, on surface: Surface) throws(JSException) {
         let context = surface.context
         if let whole = box.whole { return try draw(whole, opacity: box.opacity, on: surface) }
         try around(box.center, turned: box.rotation, opacity: box.opacity, on: surface)
@@ -370,9 +460,9 @@ public final class CanvasRenderer {
     }
 
     /// What's traced filled, in the scene's own space.
-    private func fill(_ paint: Picture.Paint, on context: CanvasContext) throws(JSException) {
+    private mutating func fill(_ paint: Picture.Paint, on context: CanvasContext) throws(JSException) {
         switch paint {
-        case .color(let color): try context.setFillStyle(Self.css(color))
+        case .color(let color): try context.setFillStyle(CanvasRenderer.css(color))
         case .gradient(let gradient): try context.setFillGradient(made(gradient, on: context))
         case .picture(let image):
             guard let pattern = try made(image, on: context) else { return }
@@ -382,11 +472,13 @@ public final class CanvasRenderer {
     }
 
     /// How what's stroked next is painted, in the scene's own space, joined round; false while its picture isn't there.
-    private func setStroke(_ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap, on context: CanvasContext)
+    private mutating func setStroke(
+        _ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap, on context: CanvasContext
+    )
         throws(JSException) -> Bool
     {
         switch paint {
-        case .color(let color): try context.setStrokeStyle(Self.css(color))
+        case .color(let color): try context.setStrokeStyle(CanvasRenderer.css(color))
         case .gradient(let gradient): try context.setStrokeGradient(made(gradient, on: context))
         case .picture(let image):
             guard let pattern = try made(image, on: context) else { return false }
@@ -405,15 +497,19 @@ public final class CanvasRenderer {
     }
 
     /// A picture as a paint, where it's drawn in the scene; none while there's none to draw.
-    private func made(_ image: Picture.Image, on context: CanvasContext) throws(JSException) -> CanvasPattern? {
+    private mutating func made(_ image: Picture.Image, on context: CanvasContext) throws(JSException) -> CanvasPattern?
+    {
         let (pattern, pixels): (CanvasPattern, (width: Int, height: Int))
         switch image.content {
         case .image(let asset):
             guard let picture = images[asset.name] else { return nil }
             (pattern, pixels) = (try context.createImagePattern(picture, "no-repeat"), asset.pixels)
         case .video(let asset, let moment):
-            guard let frame = try frame(of: asset, at: moment) else { return nil }
-            (pattern, pixels) = (try context.createFramePattern(frame, "no-repeat"), asset.pixels)
+            let made = try withFrame(of: asset, at: moment) { frame throws(JSException) in
+                try context.createFramePattern(frame, "no-repeat")
+            }
+            guard let made else { return nil }
+            (pattern, pixels) = (made, asset.pixels)
         }
         let (x, y) = (
             image.size.width.points / Double(pixels.width), image.size.height.points / Double(pixels.height)
@@ -427,14 +523,16 @@ public final class CanvasRenderer {
         return pattern
     }
 
-    private func made(_ gradient: Picture.Gradient, on context: CanvasContext) throws(JSException) -> CanvasGradient {
+    private mutating func made(_ gradient: Picture.Gradient, on context: CanvasContext) throws(JSException)
+        -> CanvasGradient
+    {
         let made = try context.createLinearGradient(
             gradient.start.x, gradient.start.y, gradient.end.x, gradient.end.y)
-        for stop in gradient.stops { try made.addColorStop(stop.location, Self.css(stop.color)) }
+        for stop in gradient.stops { try made.addColorStop(stop.location, CanvasRenderer.css(stop.color)) }
         return made
     }
 
-    private func draw(_ text: Picture.Text, on surface: Surface) throws(JSException) {
+    private mutating func draw(_ text: Picture.Text, on surface: Surface) throws(JSException) {
         let context = surface.context
         try around(text.center, turned: text.rotation, opacity: text.opacity, on: surface)
         let family =
@@ -449,23 +547,24 @@ public final class CanvasRenderer {
             text.size.width.points / text.scale, text.size.height.points / text.scale,
             text.baseline.points / text.scale
         )
-        try context.setFont("\(Int(text.font.weight.value)) \(Self.number(text.font.size.points))px \(family)")
+        try context.setFont(
+            "\(Int(text.font.weight.value)) \(CanvasRenderer.number(text.font.size.points))px \(family)")
         try context.setTextAlign("left")
         try context.setTextBaseline("alphabetic")
-        try context.setFillStyle(Self.css(text.color))
+        try context.setFillStyle(CanvasRenderer.css(text.color))
         // As wide as layout measured it: a browser spaces a font a little apart from the engine layout measures with,
         // so the room between its characters is evened out to end where layout's line ends.
         try context.setLetterSpacing("0px")
         let count = text.string.count
         if count > 1 {
             let natural = try context.measureText(text.string).width
-            try context.setLetterSpacing("\(Self.number((width - natural) / Double(count - 1)))px")
+            try context.setLetterSpacing("\(CanvasRenderer.number((width - natural) / Double(count - 1)))px")
         }
         try context.fillText(text.string, -width / 2, -height / 2 + baseline)
     }
 
     /// A picture as it is, turned around its middle.
-    private func draw(_ image: Picture.Image, opacity: Opacity, on surface: Surface) throws(JSException) {
+    private mutating func draw(_ image: Picture.Image, opacity: Opacity, on surface: Surface) throws(JSException) {
         let context = surface.context
         try around(image.center, turned: image.rotation, opacity: opacity, on: surface)
         let (width, height) = (image.size.width.points, image.size.height.points)
@@ -474,22 +573,30 @@ public final class CanvasRenderer {
             guard let picture = images[asset.name] else { return }
             try context.drawImage(picture, -width / 2, -height / 2, width, height)
         case .video(let asset, let moment):
-            guard let frame = try frame(of: asset, at: moment) else { return }
-            try context.drawFrame(frame, -width / 2, -height / 2, width, height)
+            _ = try withFrame(of: asset, at: moment) { frame throws(JSException) in
+                try context.drawFrame(frame, -width / 2, -height / 2, width, height)
+            }
         }
     }
 
-    /// A video's frame for a moment of its clip; while that one decodes, the nearest there is.
-    private func frame(of asset: VideoAsset, at moment: Moment) throws(JSException) -> VideoFrame? {
-        guard let shown = try videos[asset.name]?.frame(at: moment) else {
-            drewEveryFrame = false
-            return nil
+    /// Lends a video's frame for a moment of its clip; while that one decodes, the nearest there is. None when
+    /// there's none yet.
+    private mutating func withFrame<Result>(
+        of asset: VideoAsset, at moment: Moment, _ body: (VideoFrame) throws(JSException) -> Result
+    ) throws(JSException) -> Result? {
+        var isExact = false
+        let result = try decoding(asset.name) { (video) throws(JSException) in
+            try video.withFrame(at: moment) { frame, exact throws(JSException) in
+                isExact = exact
+                return try body(frame)
+            }
         }
-        if !shown.isExact { drewEveryFrame = false }
-        return shown.frame
+        if !isExact { drewEveryFrame = false }
+        // None when it has no such video, and when the video has no frame yet.
+        return result ?? nil
     }
 
-    private func draw(_ shape: Picture.PaintedPath, on surface: Surface) throws(JSException) {
+    private mutating func draw(_ shape: Picture.PaintedPath, on surface: Surface) throws(JSException) {
         let context = surface.context
         try surface.place()
         try context.setGlobalAlpha(shape.opacity.value)
@@ -504,7 +611,7 @@ public final class CanvasRenderer {
 
     /// A path's outline from one fraction of its whole length to another. The canvas starts its dash again at each
     /// subpath, so each is stroked on its own, with its part of what shows, as the other renderers trim across all.
-    private func stroke(
+    private mutating func stroke(
         _ path: Layer.Path, from: Double, to: Double, _ paint: Picture.Paint, width: Distance, cap: Blink.Line.Cap,
         on context: CanvasContext
     ) throws(JSException) {
@@ -525,7 +632,7 @@ public final class CanvasRenderer {
         }
     }
 
-    private func trace(_ path: Layer.Path, on context: CanvasContext) throws(JSException) {
+    private mutating func trace(_ path: Layer.Path, on context: CanvasContext) throws(JSException) {
         try context.beginPath()
         try context.moveTo(path.start.x, path.start.y)
         for segment in path.segments {
@@ -541,7 +648,7 @@ public final class CanvasRenderer {
     }
 
     /// The canvas's space moved to a point and turned around it, drawing this opaque.
-    private func around(_ center: Point, turned rotation: Angle, opacity: Opacity, on surface: Surface)
+    private mutating func around(_ center: Point, turned rotation: Angle, opacity: Opacity, on surface: Surface)
         throws(JSException)
     {
         try surface.place(at: center)
@@ -549,17 +656,25 @@ public final class CanvasRenderer {
         try surface.context.setGlobalAlpha(opacity.value)
     }
 
-    /// A colour as CSS writes Display P3, which Blink's colours are in.
-    static func css(_ color: Color) -> String {
-        "color(display-p3 \(number(color.red)) \(number(color.green)) \(number(color.blue)) / \(number(color.alpha.value)))"
-    }
+}
 
-    /// A number with four decimals, written from whole numbers: Embedded Swift prints no fractions itself.
-    static func number(_ value: Double) -> String {
-        guard value.isFinite else { return "0" }
-        let scaled = Int((abs(value) * 10_000).rounded())
-        let fraction = String(scaled % 10_000)
-        return (value < 0 && scaled > 0 ? "-" : "") + "\(scaled / 10_000)."
-            + String(repeating: "0", count: 4 - fraction.count) + fraction
+/// What a canvas is for.
+enum CanvasUse: Hashable {
+    /// A layer: how deep in others it is, whether it's a mask's, and its size.
+    case layer(depth: Int, isMask: Bool, width: Double, height: Double)
+    /// A layer drawn smaller, by its place among the steps, to soften it where the canvas has no filter.
+    case smaller(Int)
+}
+
+/// A canvas to draw a layer on before it's shown. It holds its pixels until the page gets round to collecting it,
+/// and one of no size holds none: dropped, it's emptied.
+struct CanvasLayer: ~Copyable {
+    let use: CanvasUse
+    let canvas: CanvasElement
+    let context: CanvasContext
+
+    deinit {
+        let canvas = canvas
+        logged { () throws(JSException) in try canvas.setWidth(0) }
     }
 }

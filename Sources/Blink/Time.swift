@@ -1,7 +1,7 @@
 /// A point in a time: a scene's, or an element's own. It's kept as how long after that time's start it is, exactly,
 /// as Swift's `Duration` is; before the start is a moment too. Moments are compared and moved exactly: a number of
 /// seconds is read from one only for a share of something, or to hand to what takes seconds.
-public struct Moment: Hashable, Comparable, CustomStringConvertible {
+public struct Moment: Hashable, Comparable, CustomStringConvertible, Sendable {
     /// How long after the start it is; negative before it.
     public let sinceStart: Duration
 
@@ -33,7 +33,7 @@ public struct Moment: Hashable, Comparable, CustomStringConvertible {
 
 /// How long something takes: a move, a scene, a clip. Never negative, which the gap between two moments can be and
 /// this can't. Kept exactly, as a moment is.
-public struct Length: Hashable, Comparable, CustomStringConvertible {
+public struct Length: Hashable, Comparable, CustomStringConvertible, Sendable {
     /// As Swift's `Duration`; never negative.
     public let duration: Duration
 

@@ -10,6 +10,8 @@ import JavaScriptKit
     @JSFunction func reset() throws(JSException)
     /// Has it finish every sample given: the frames it held back for what might follow come out.
     @JSFunction func flush() throws(JSException)
+    /// Ends it for good, with all it holds.
+    @JSFunction func close() throws(JSException)
 }
 
 /// Setting an object's properties, for those BridgeJS can't write as a struct's: functions.
@@ -51,12 +53,22 @@ import JavaScriptKit
     @JSFunction func close() throws(JSException)
 }
 
-/// Fetching a file: the page's `fetch`, which answers with a promise.
-@JSFunction(jsName: "fetch", from: .global) func fetchFile(_ url: String) throws(JSException) -> JSObject
-
 /// The page's console, where what goes wrong is logged.
 @JSClass struct PageConsole {
     @JSFunction func error(_ message: String) throws(JSException)
 }
 
 @JSGetter(jsName: "console", from: .global) var pageConsole: PageConsole
+
+/// Does what lets go of something, where there's nobody to throw to: what goes wrong is logged.
+func logged(_ work: () throws(JSException) -> Void) {
+    do {
+        try work()
+    } catch {
+        do {
+            try pageConsole.error("Blink: something couldn't be let go of: \(error.description)")
+        } catch {
+            // Nothing more to tell it with.
+        }
+    }
+}

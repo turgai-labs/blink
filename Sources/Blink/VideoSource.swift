@@ -5,7 +5,7 @@
 
 extension VideoAsset {
     /// One of a video's files, compressed one way: what a `<source>` is to a page's `<video>`.
-    public struct Source: Hashable {
+    public struct Source: Hashable, Sendable {
         public let file: FileSource
         public let container: Container
         /// How its picture is compressed, as pages write codecs (RFC 6381), such as `av01.0.05M.08`: what a browser

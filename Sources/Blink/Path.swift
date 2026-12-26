@@ -3,7 +3,7 @@
 /// the middle, as SwiftUI fits a resizable image; with no frame around it, it's as big as its view box.
 public struct Path: Shape {
     /// A piece of a path, as SVG path data and every renderer's paths have them.
-    public enum Segment: Hashable {
+    public enum Segment: Hashable, Sendable {
         /// A new subpath, starting here.
         case move(to: Point)
         case line(to: Point)

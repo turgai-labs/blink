@@ -77,7 +77,13 @@ changes) stops the drawing with a message naming the element.
 A `Video` in such a scene, or a shape filled with one, is the page's own `<video>`, between a drawing of what's behind it
 and one of what's before it. Scrolling moves, cuts and fades it with the rest, while it plays by itself, looping and
 silent. The scene is as wide as what holds it; to cover a window instead, size it by its class:
-`.blink-scene { width: max(100vw, 160vh) }`. A video with several files,
+`.blink-scene { width: max(100vw, 160vh) }`. Nothing shows outside the scene's box. To have it show past a side, as
+up under a page's navigation, say how far, in lengths: `.blink-scene { --blink-past-top: 4.5rem }`, and the same for
+`-right`, `-bottom` and `-left`. It shows that far and no further, so the browser holds no more of a drawing than that.
+
+A scene that follows the page's scrolling comes in pieces. With `SceneScript.source` in the page once, after its scenes,
+only the pieces that can be seen where it's scrolled to are in the page, and the browser keeps nothing of the others;
+without it the scene looks the same, with all of them there. A video with several files,
 `try VideoAsset(name: "sky", sources: [av1, hevc, h264])`, lets each browser load the first it can play. Glass over a video, a mask on one, and a video in a scene that plays by
 itself aren't drawn in a page.
 

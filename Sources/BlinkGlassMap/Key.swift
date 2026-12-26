@@ -1,4 +1,4 @@
-public import BlinkLayout
+@_spi(Reading) public import BlinkLayout
 
 extension GlassMap {
     /// What a glass's map depends on: its kind, how big it's drawn, and what it holds, each where it is in the glass's
@@ -14,7 +14,7 @@ extension GlassMap {
             let origin = area.origin
             (variant, scale) = (look.variant, look.scale)
             size = Spot(Point(x: area.size.width.points, y: area.size.height.points), from: .zero)
-            parts = filtered.items.map { Part($0, from: origin) }
+            parts = filtered.items.all.map { Part($0, from: origin) }
         }
 
         /// A point from the area's corner, in hundredths of a point: a glass that moves is in the same place in
@@ -30,7 +30,7 @@ extension GlassMap {
 
         /// An item, where it is in the area.
         indirect enum Part: Hashable {
-            case box(Spot, Size, Angle, Distance, Picture.Paint, Picture.Stroke?, Opacity)
+            case rectangle(Spot, Size, Angle, Distance, Picture.Paint, Picture.Stroke?, Opacity)
             case text(String, Font, Double, Color, Spot, Size, Angle, Opacity)
             case path([Spot], Picture.Paint, Picture.Stroke?, Opacity)
             case masked([Part], mask: [Part])
@@ -62,10 +62,11 @@ extension GlassMap {
                     }
                 }
                 switch item {
-                case .box(let box):
-                    self = .box(
-                        Spot(box.center, from: origin), box.size, box.rotation, box.radius, inArea(box.paint),
-                        box.stroke, box.opacity)
+                case .rectangle(let rectangle):
+                    self = .rectangle(
+                        Spot(rectangle.center, from: origin), rectangle.size, rectangle.rotation, rectangle.radius,
+                        inArea(rectangle.paint),
+                        rectangle.stroke, rectangle.opacity)
                 case .text(let text):
                     self = .text(
                         text.string, text.font, text.scale, text.color, Spot(text.center, from: origin), text.size,
@@ -75,9 +76,10 @@ extension GlassMap {
                     self = .path(spots(painted.path), inArea(painted.paint), painted.stroke, painted.opacity)
                 case .masked(let masked):
                     self = .masked(
-                        masked.items.map { Part($0, from: origin) }, mask: masked.mask.map { Part($0, from: origin) })
+                        masked.items.all.map { Part($0, from: origin) },
+                        mask: masked.mask.all.map { Part($0, from: origin) })
                 case .filtered(let filtered):
-                    self = .filtered(filtered.filter, filtered.items.map { Part($0, from: origin) })
+                    self = .filtered(filtered.filter, filtered.items.all.map { Part($0, from: origin) })
                 }
             }
         }

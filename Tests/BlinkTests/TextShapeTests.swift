@@ -2,7 +2,7 @@ import Blink
 import BlinkWeb
 import Testing
 
-@testable import BlinkLayout
+@_spi(Reading) @testable import BlinkLayout
 
 /// Text painted as a shape, its letters each a box 8 wide and 10 high standing on the baseline, 10 apart.
 struct TextShapeTests {
@@ -85,7 +85,7 @@ struct TextShapeTests {
 
     @Test func textInOneColourStaysText() {
         for text in [Self.composition(Text("ab")), Self.composition(Text("ab").fill(.black))] {
-            let items = text.picture(at: .start).items
+            let items = text.picture(at: .start).items.all
             #expect(items.count == 1)
             guard case .text(let drawn)? = items.first else {
                 Issue.record("not text")
@@ -174,7 +174,7 @@ struct TextShapeTests {
         /// The system's typeface builds an "a" and a "k" of pieces that overlap: a stroke follows the letters alone.
         @Test func lettersHaveNoSeams() throws {
             let scene = ShapeTests.scene { Text("ak").stroke(.white) }
-            let items = Composition(scene, measure: .coreText).picture(at: .start).items
+            let items = Composition(scene, measure: .coreText).picture(at: .start).items.all
             guard case .path(let drawn)? = items.first else {
                 Issue.record("not outlines")
                 return
@@ -193,7 +193,7 @@ struct TextShapeTests {
             own.applyWithBlock { if $0.pointee.type == .moveToPoint { starts.append($0.pointee.points[0]) } }
             let scene = ShapeTests.scene { Text("w").font(.system(size: 100)).stroke(.white) }
             let composition = Composition(scene, measure: .coreText)
-            guard case .path(let drawn)? = composition.picture(at: .start).items.first,
+            guard case .path(let drawn)? = composition.picture(at: .start).items.all.first,
                 let line = Measure.coreText.lines("w", .system(size: 100), nil).first
             else {
                 Issue.record("not outlines")

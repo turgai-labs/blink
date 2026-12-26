@@ -19,7 +19,7 @@ struct MatchedGeometryTests {
             Run(from: change) { after() }.animation(.linear, over: .seconds(1))
         }
     }
-    static func boxes(_ scene: Scene, at seconds: Double) -> [Picture.Box] {
+    static func boxes(_ scene: Scene, at seconds: Double) -> [Picture.Rectangle] {
         TransitionTests.boxes(scene, at: .seconds(seconds))
     }
 
@@ -100,7 +100,7 @@ struct MatchedGeometryTests {
     }
 
     @Test func onlyWhatIsAskedForIsMatched() {
-        func halfway(_ properties: MatchedGeometryProperties) -> Picture.Box? {
+        func halfway(_ properties: MatchedGeometryProperties) -> Picture.Rectangle? {
             let scene = Self.scene {
                 Self.small.at(Placement.scene(x: 100, y: 100)).matchedGeometryEffect(id: "card", in: Self.hero)
             } then: {

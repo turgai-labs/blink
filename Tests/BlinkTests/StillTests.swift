@@ -2,7 +2,7 @@
     import Blink
     import BlinkCoreText
     import BlinkLayout
-    import BlinkUI
+    @testable import BlinkUI
     import BlinkVideo
     import BlinkWeb
     import CoreGraphics
@@ -60,6 +60,55 @@
             let folder = Self.repository.appending(path: "out/stills")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let sheet = folder.appending(path: name)
+            try before.beside(drawn).write(to: sheet)
+            Issue.record("differs by up to \(difference) of 255: see \(sheet.path(percentEncoded: false))")
+        }
+
+        /// A moment looks the same however it was come to: drawn on one stage after other moments, later and earlier,
+        /// it's the still kept of it, with nothing of the others left in it.
+        @Test(
+            .enabled("needs a GPU, and the macOS the stills were drawn on") { try StillTests.canCompare() },
+            arguments: StillScene.allCases, [Output.video, .swiftUI])
+        func drawsTheSameAfterOtherMoments(_ still: StillScene, _ output: Output) async throws {
+            let typeface = try Typeface(name: "Geist", bytes: Self.bytes(of: "Fonts/Geist/Geist[wght].ttf"))
+            let picture = try ImageAsset(name: "horizon", bytes: Self.bytes(of: "Examples/Assets/horizon.png"))
+            let scene = still.scene(typeface: typeface, picture: picture)
+            let moments: [Moment] = [.milliseconds(100), .milliseconds(1900), .milliseconds(1200), still.moment]
+            let drawn: Pixels
+            switch output {
+            case .video:
+                let folder = FileManager.default.temporaryDirectory.appending(path: "blink-still-\(UUID())")
+                defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
+                let files = try await VideoRenderer().stills(scene, at: moments.map(scene.frame(at:)), to: folder)
+                drawn = try Pixels(contentsOf: #require(files.last))
+            case .swiftUI:
+                let composition = Composition(scene, measure: .coreText)
+                let (width, height) = (scene.size.width.points, scene.size.height.points)
+                let staged = Staged(Decoded())
+                func draw(_ moment: Moment) throws -> Pixels {
+                    let picture = composition.picture(at: scene.frame(at: moment))
+                    let renderer = ImageRenderer(
+                        content: Canvas { context, _ in
+                            context.fill(
+                                Path(CGRect(x: 0, y: 0, width: width, height: height)),
+                                with: .color(BlinkLayout.Picture.swiftUI(picture.background)))
+                            staged.draw(picture, in: context)
+                        }
+                        .frame(width: width, height: height))
+                    renderer.scale = 1
+                    return try Pixels(#require(renderer.cgImage))
+                }
+                for moment in moments.dropLast() { _ = try draw(moment) }
+                drawn = try draw(still.moment)
+            case .svg: return
+            }
+            let name = "\(still.rawValue)-\(output.rawValue).png"
+            let before = try Pixels(contentsOf: Self.kept.appending(path: name))
+            let difference = before.difference(from: drawn)
+            guard difference > Self.tolerance else { return }
+            let folder = Self.repository.appending(path: "out/stills")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let sheet = folder.appending(path: "after-" + name)
             try before.beside(drawn).write(to: sheet)
             Issue.record("differs by up to \(difference) of 255: see \(sheet.path(percentEncoded: false))")
         }

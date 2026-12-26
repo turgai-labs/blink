@@ -30,7 +30,10 @@ let package = Package(
         .target(name: "Blink", swiftSettings: [.defaultIsolation(nil)]),
         // Where elements go and how big they are, the same for every renderer, given how big its engine makes text.
         // Plain Swift, any platform.
-        .target(name: "BlinkLayout", dependencies: ["Blink"], swiftSettings: [.defaultIsolation(nil)]),
+        // Its tokens for what's done outside can't leave their scopes, which the compiler checks with lifetimes.
+        .target(
+            name: "BlinkLayout", dependencies: ["Blink"],
+            swiftSettings: [.defaultIsolation(nil), .enableExperimentalFeature("Lifetimes")]),
         // Text as Core Text draws and measures it, for the renderers on Apple platforms.
         .target(name: "BlinkCoreText", dependencies: ["BlinkLayout"], swiftSettings: [.defaultIsolation(nil)]),
         // Videos' frames and sound as AVFoundation decodes and mixes them, for the renderers on Apple platforms.

@@ -6,7 +6,7 @@
     public typealias URL = Foundation.URL
 #else
     /// A URL as a page writes one, whole or relative to the page: Foundation's, as far as Blink reads one.
-    public struct URL: Hashable {
+    public struct URL: Hashable, Sendable {
         public let absoluteString: String
 
         /// A URL, if a page could write it: not empty, with no spaces, quotes, backslashes or angle brackets.
@@ -21,7 +21,7 @@
 
 /// Where a picture's or a video's file is, as Rive's assets are embedded or referenced and Lottie's are a data URL or
 /// a path: the file itself, which every output can draw from, or its URL.
-public enum FileSource: Hashable {
+public enum FileSource: Hashable, Sendable {
     case file(bytes: [UInt8])
     /// Kept apart, as how big Foundation's is is only known as it runs: held in place, everything that could have a
     /// picture, down to a plain colour, would be as slow to copy.

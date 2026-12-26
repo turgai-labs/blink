@@ -41,8 +41,8 @@ struct PictureTests {
         #expect(abs(offset.x - -10) < 1e-9 && abs(offset.y) < 1e-9, "offset \(offset)")
     }
 
-    static func boxes(@ElementBuilder _ elements: () -> Elements) -> [Picture.Box] {
-        picture(elements).everyItem.compactMap { if case .box(let box) = $0 { box } else { nil } }
+    static func boxes(@ElementBuilder _ elements: () -> Elements) -> [Picture.Rectangle] {
+        picture(elements).everyItem.compactMap { if case .rectangle(let rectangle) = $0 { rectangle } else { nil } }
     }
 
     static func filters(@ElementBuilder _ elements: () -> Elements) -> [Picture.Filter] {

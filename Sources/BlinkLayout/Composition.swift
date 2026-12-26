@@ -110,6 +110,12 @@ public struct Rect: Hashable {
     public let origin: Point
     public let size: Size
 
+    /// Whether some of it is in another.
+    public func meets(_ other: Rect) -> Bool {
+        origin.x < other.origin.x + other.size.width.points && other.origin.x < origin.x + size.width.points
+            && origin.y < other.origin.y + other.size.height.points && other.origin.y < origin.y + size.height.points
+    }
+
     public init(origin: Point, size: Size) { (self.origin, self.size) = (origin, size) }
 
     /// The point a fraction across and down it.
@@ -139,6 +145,25 @@ extension Rect {
         Rect(
             left: min(origin.x, other.origin.x), top: min(origin.y, other.origin.y), right: max(right, other.right),
             bottom: max(bottom, other.bottom))
+    }
+    /// Whether all of another is in it.
+    func holds(_ other: Rect) -> Bool {
+        origin.x <= other.origin.x && origin.y <= other.origin.y && other.right <= right && other.bottom <= bottom
+    }
+    /// The same, a point in from each edge, where a drawn edge is part see-through: but not from an edge that's at
+    /// or past the edge of a room, as nothing shows past that. None when nothing's left.
+    func inside(_ room: Rect?) -> Rect? {
+        guard let room else {
+            return size.width.points > 2 && size.height.points > 2 ? grown(by: -1) : nil
+        }
+        let (left, top) = (
+            origin.x <= room.origin.x ? room.origin.x : origin.x + 1,
+            origin.y <= room.origin.y ? room.origin.y : origin.y + 1
+        )
+        let (right, bottom) = (
+            right >= room.right ? room.right : right - 1, bottom >= room.bottom ? room.bottom : bottom - 1
+        )
+        return left < right && top < bottom ? Rect(left: left, top: top, right: right, bottom: bottom) : nil
     }
     /// What's in both; none when they don't meet.
     func shared(_ other: Rect) -> Rect? {
@@ -254,7 +279,9 @@ public struct Composition {
         var evaluation = Evaluation(in: space, inputs)
         return Picture(
             size: scene.size, background: scene.background,
-            items: Picture.items(layers, at: moment, scene: moment, &evaluation, in: .scene))
+            items: Picture.uncovered(
+                Picture.items(layers, at: moment, scene: moment, &evaluation, in: .scene),
+                in: Rect(origin: .zero, size: scene.size)))
     }
 }
 
@@ -276,6 +303,8 @@ public struct Layer {
     public var opacity: Animated<Opacity> { contents.opacity }
     /// What's done to its picture once it's drawn, in order: all of it, as scaled, turned and opaque as it is.
     public var filters: [Blink.Filter] { contents.filters }
+    /// Whether it's made from what's drawn behind it, and not only from what it holds.
+    public var readsBehind: Bool { filters.contains { $0.readsBehind } }
     /// How its own time is read from the time of what holds it, as Core Animation's timing is of a layer's: each
     /// window read through the next, the first nearest it. Everything it is and holds is on that time, and it shows
     /// only while every window does. None when its time is its holder's.
@@ -479,18 +508,7 @@ public struct Layer {
         }
 
         /// Where each of its characters is in its frame, line after line, without the spaces lines broke at.
-        public var characters: [Rect] {
-            lines.flatMap { line in
-                let (left, top) = (
-                    line.center.x - line.size.width.points / 2, line.center.y - line.size.height.points / 2
-                )
-                return zip(line.offsets, line.offsets.dropFirst()).map { start, end in
-                    Rect(
-                        origin: Point(x: left + start, y: top),
-                        size: Size(width: Distance(clamping: end - start), height: line.size.height))
-                }
-            }
-        }
+        public let characters: [Rect]
 
         /// Its pieces: its lines, or the words or characters of them when it's revealed by them. Set along a path,
         /// it's in characters, each turned its own way; revealed by words or lines, a character is as opaque as its
@@ -506,6 +524,16 @@ public struct Layer {
             (self.string, self.font, self.color, self.lines) = (string, font, color, lines)
             (self.reveal, self.path) = (reveal, path)
             // Worked out once: every frame goes through them.
+            characters = lines.flatMap { line in
+                let (left, top) = (
+                    line.center.x - line.size.width.points / 2, line.center.y - line.size.height.points / 2
+                )
+                return zip(line.offsets, line.offsets.dropFirst()).map { start, end in
+                    Rect(
+                        origin: Point(x: left + start, y: top),
+                        size: Size(width: Distance(clamping: end - start), height: line.size.height))
+                }
+            }
             pieces = Self.pieces(of: lines, by: reveal?.unit ?? .lines, isAlongPath: path != nil)
             revealedPieces = (pieces.map { $0.place }.max() ?? -1) + 1
         }
@@ -692,13 +720,35 @@ extension Size {
 // MARK: Pictures
 
 /// A scene at one moment: boxes and lines of text where they are in the scene, back to front, ready to draw.
-public struct Picture: Hashable {
+public struct Picture: Hashable, Sendable {
     public let size: Size
     public let background: Color
-    public let items: [Item]
+    public let items: Items
 
-    public enum Item: Hashable {
-        case box(Box)
+    init(size: Size, background: Color, items: [Item]) {
+        (self.size, self.background, self.items) = (size, background, Items(items))
+    }
+
+    /// Items in order, those behind first. Closed: a stage goes through them and has its output draw each, and nothing
+    /// else draws them. What only asks about them, as a glass's key does, reads them through `all`, which says so
+    /// where it's imported.
+    public struct Items: Hashable, Sendable {
+        @_spi(Reading) public let all: [Item]
+
+        init(_ all: [Item]) { self.all = all }
+
+        public var isEmpty: Bool { all.isEmpty }
+        /// Whether any of them, or anything they hold, is made from what's drawn behind it.
+        public var readBehind: Bool { all.contains { $0.contains { $0.readsBehind } } }
+    }
+
+    /// A picture of only some of this one's items, as big, on nothing.
+    public func only(_ items: Items) -> Picture {
+        Picture(size: size, background: Color(sRGB: 0, alpha: 0), items: items.all)
+    }
+
+    public enum Item: Hashable, Sendable {
+        case rectangle(Rectangle)
         case text(Text)
         case path(PaintedPath)
         /// Items showing only through others.
@@ -708,7 +758,7 @@ public struct Picture: Hashable {
 
         public var identity: Identity {
             switch self {
-            case .box(let box): box.identity
+            case .rectangle(let rectangle): rectangle.identity
             case .text(let text): text.identity
             case .path(let path): path.identity
             case .masked(let masked): masked.identity
@@ -719,7 +769,7 @@ public struct Picture: Hashable {
         /// What it's painted with; none for what isn't one shape.
         public var paint: Paint? {
             switch self {
-            case .box(let box): box.paint
+            case .rectangle(let rectangle): rectangle.paint
             case .path(let path): path.paint
             case .text, .masked, .filtered: nil
             }
@@ -739,10 +789,10 @@ public struct Picture: Hashable {
             if isOne(self) { return true }
             return switch self {
             case .masked(let masked):
-                masked.items.contains { $0.contains(where: isOne) }
-                    || masked.mask.contains { $0.contains(where: isOne) }
-            case .filtered(let filtered): filtered.items.contains { $0.contains(where: isOne) }
-            case .box, .text, .path: false
+                masked.items.all.contains { $0.contains(where: isOne) }
+                    || masked.mask.all.contains { $0.contains(where: isOne) }
+            case .filtered(let filtered): filtered.items.all.contains { $0.contains(where: isOne) }
+            case .rectangle, .text, .path: false
             }
         }
 
@@ -751,19 +801,24 @@ public struct Picture: Hashable {
             body(self)
             switch self {
             case .masked(let masked):
-                for item in masked.items { item.visit(body) }
-                for item in masked.mask { item.visit(body) }
-            case .filtered(let filtered): for item in filtered.items { item.visit(body) }
-            case .box, .text, .path: break
+                for item in masked.items.all { item.visit(body) }
+                for item in masked.mask.all { item.visit(body) }
+            case .filtered(let filtered): for item in filtered.items.all { item.visit(body) }
+            case .rectangle, .text, .path: break
             }
         }
 
         public var isGlass: Bool {
             if case .filtered(let filtered) = self, case .glass = filtered.filter { true } else { false }
         }
+
+        /// Whether it's made from what's drawn behind it, and not only from what it holds.
+        public var readsBehind: Bool {
+            if case .filtered(let filtered) = self { filtered.filter.readsBehind } else { false }
+        }
     }
 
-    public struct Box: Hashable {
+    public struct Rectangle: Hashable, Sendable {
         public let identity: Identity
         public let center: Point
         public let size: Size
@@ -787,15 +842,24 @@ public struct Picture: Hashable {
     }
 
     /// What's painted at a moment, a shape's inside or its edge.
-    public enum Paint: Hashable {
+    public enum Paint: Hashable, Sendable {
         case color(Color)
         case gradient(Gradient)
         case picture(Image)
+
+        /// Whether nothing painted with it shows.
+        var isClear: Bool {
+            switch self {
+            case .color(let color): color.alpha == .unseen
+            case .gradient(let gradient): gradient.stops.allSatisfy { $0.color.alpha == .unseen }
+            case .picture: false
+            }
+        }
     }
 
     /// An edge at a moment, joined round: how wide it's drawn, its ends, and the part of it that shows, from one
     /// fraction of its length to another.
-    public struct Stroke: Hashable {
+    public struct Stroke: Hashable, Sendable {
         public let width: Distance
         public let cap: Blink.Line.Cap
         public let from: Double
@@ -806,8 +870,8 @@ public struct Picture: Hashable {
     }
 
     /// A gradient at a moment: its colours where they are along it, from one point of the scene to another.
-    public struct Gradient: Hashable {
-        public struct Stop: Hashable {
+    public struct Gradient: Hashable, Sendable {
+        public struct Stop: Hashable, Sendable {
             public let color: Color
             public let location: Double
         }
@@ -824,30 +888,42 @@ public struct Picture: Hashable {
 
     /// Something done to items' picture once they're drawn, at a moment and as big as they're drawn: softened, or a
     /// soft copy of their shape in a colour behind them. A radius is a Gaussian blur's standard deviation.
-    public enum Filter: Hashable {
+    public enum Filter: Hashable, Sendable {
         case blur(radius: Distance)
         case shadow(color: Color, radius: Distance, offset: Point)
         /// What's drawn behind the items, seen through glass in their shape.
         case glass(Glass)
+
+        /// Whether it's made from what's drawn behind its items, and not only from them.
+        public var readsBehind: Bool {
+            switch self {
+            case .blur, .shadow: false
+            case .glass: true
+            }
+        }
     }
 
     /// Glass at a moment: its kind, its tint, and how much bigger than in its own points it's drawn, as how far its
     /// edges bend and how soft it is are.
-    public struct Glass: Hashable {
+    public struct Glass: Hashable, Sendable {
         public let variant: Blink.Glass.Variant
         public let tint: Color?
         public let scale: Double
     }
 
     /// Items drawn as one picture, with a filter on it.
-    public struct Filtered: Hashable {
+    public struct Filtered: Hashable, Sendable {
         public let identity: Identity
-        public let items: [Item]
+        public let items: Items
         public let filter: Filter
+
+        init(identity: Identity, items: [Item], filter: Filter) {
+            (self.identity, self.items, self.filter) = (identity, Items(items), filter)
+        }
     }
 
     /// A video that shows in a picture: which moment of its clip, for the item it's in.
-    public struct Video {
+    public struct Video: Sendable {
         public let identity: Identity
         public let asset: VideoAsset
         public let moment: Moment
@@ -860,9 +936,18 @@ public struct Picture: Hashable {
         return videos
     }
 
+    /// The picture files it shows, those inside masks too.
+    package var images: Set<ImageAsset> {
+        var images: Set<ImageAsset> = []
+        visit {
+            if case .picture(let image) = $0.paint, case .image(let asset) = image.content { images.insert(asset) }
+        }
+        return images
+    }
+
     /// What's drawn before an item, as a renderer draws one after another, those behind first: every item before it,
     /// and of each item holding it, what it holds before it, its mask whole. What glass sees through it.
-    public static func items(_ items: [Item], before identity: Identity) -> [Item] {
+    static func items(_ items: [Item], before identity: Identity) -> [Item] {
         var kept: [Item] = []
         for item in items {
             if item.identity == identity { return kept }
@@ -875,15 +960,15 @@ public struct Picture: Hashable {
                 kept.append(
                     .masked(
                         Masked(
-                            identity: masked.identity, items: Self.items(masked.items, before: identity),
-                            mask: masked.mask)))
+                            identity: masked.identity, items: Self.items(masked.items.all, before: identity),
+                            mask: masked.mask.all)))
             case .filtered(let filtered):
                 kept.append(
                     .filtered(
                         Filtered(
-                            identity: filtered.identity, items: Self.items(filtered.items, before: identity),
+                            identity: filtered.identity, items: Self.items(filtered.items.all, before: identity),
                             filter: filtered.filter)))
-            case .box, .text, .path: break
+            case .rectangle, .text, .path: break
             }
             return kept
         }
@@ -893,6 +978,7 @@ public struct Picture: Hashable {
     /// The smallest rectangle, in the scene's points, that holds everything the items draw, turned as they are:
     /// how far a renderer needs to look for them. Lines and shapes by the points their paths pass through and bend
     /// towards, with a line's width; none when there's nothing.
+    public static func bounds(of items: Items) -> Rect? { bounds(of: items.all) }
     public static func bounds(of items: [Item]) -> Rect? {
         var (left, top, right, bottom) = (Double.infinity, Double.infinity, -Double.infinity, -Double.infinity)
         func include(_ point: Point) {
@@ -931,12 +1017,12 @@ public struct Picture: Hashable {
         }
         func include(_ item: Item) {
             switch item {
-            case .box(let box):
-                let edge = box.stroke?.width.points ?? 0
+            case .rectangle(let rectangle):
+                let edge = rectangle.stroke?.width.points ?? 0
                 let size = Size(
-                    width: Distance(clamping: box.size.width.points + edge),
-                    height: Distance(clamping: box.size.height.points + edge))
-                include(center: box.center, size: size, rotation: box.rotation)
+                    width: Distance(clamping: rectangle.size.width.points + edge),
+                    height: Distance(clamping: rectangle.size.height.points + edge))
+                include(center: rectangle.center, size: size, rotation: rectangle.rotation)
             case .text(let text): include(center: text.center, size: text.size, rotation: text.rotation)
             case .path(let painted):
                 include(painted.path, width: painted.stroke?.width.points ?? 0)
@@ -953,16 +1039,17 @@ public struct Picture: Hashable {
     /// A rectangle, in the scene's points, that nothing the items draw is outside of: their blurs and shadows, their
     /// strokes' corners, and letters that reach out of their line too. Never too small, though it can be bigger than
     /// what shows; none when nothing does.
+    public static func reach(of items: Items) -> Rect? { reach(of: items.all) }
     public static func reach(of items: [Item]) -> Rect? {
         var all: Rect?
         for item in items {
             let own: Rect? =
                 switch item {
-                case .box(let box): bounds(of: [item])?.grown(by: box.stroke?.width.points ?? 0)
+                case .rectangle(let rectangle): bounds(of: [item])?.grown(by: rectangle.stroke?.width.points ?? 0)
                 case .path(let painted): bounds(of: [item])?.grown(by: painted.stroke?.width.points ?? 0)
                 case .text(let text): bounds(of: [item])?.grown(by: text.size.height.points / 2)
                 case .masked(let masked):
-                    reach(of: masked.items).flatMap { items in reach(of: masked.mask).flatMap(items.shared) }
+                    reach(of: masked.items.all).flatMap { items in reach(of: masked.mask.all).flatMap(items.shared) }
                 case .filtered(let filtered):
                     switch filtered.filter {
                     case .blur(let radius): reach(of: filtered.items)?.grown(by: 3 * radius.points)
@@ -981,7 +1068,7 @@ public struct Picture: Hashable {
 
     /// Every item it shows, each followed by the items it holds, those behind first.
     public func visit(_ body: (Item) -> Void) {
-        for item in items { item.visit(body) }
+        for item in items.all { item.visit(body) }
     }
 
     /// Every item it shows in a list, for what keeps them: to only go through them, `visit` makes none.
@@ -992,16 +1079,20 @@ public struct Picture: Hashable {
     }
 
     /// Items showing only where the mask's items are opaque, and as opaque as they are.
-    public struct Masked: Hashable {
+    public struct Masked: Hashable, Sendable {
         public let identity: Identity
-        public let items: [Item]
-        public let mask: [Item]
+        public let items: Items
+        public let mask: Items
+
+        init(identity: Identity, items: [Item], mask: [Item]) {
+            (self.identity, self.items, self.mask) = (identity, Items(items), Items(mask))
+        }
     }
 
     /// A picture where it's drawn in the scene, and how far it's turned around its middle.
-    public struct Image: Hashable {
+    public struct Image: Hashable, Sendable {
         /// An image's, or a video's at a moment of its clip.
-        public enum Content: Hashable {
+        public enum Content: Hashable, Sendable {
             case image(ImageAsset)
             case video(VideoAsset, at: Moment)
         }
@@ -1020,7 +1111,7 @@ public struct Picture: Hashable {
     }
 
     /// A path painted, where it is in the scene.
-    public struct PaintedPath: Hashable {
+    public struct PaintedPath: Hashable, Sendable {
         public let identity: Identity
         public let path: Layer.Path
         public let paint: Paint
@@ -1037,7 +1128,7 @@ public struct Picture: Hashable {
     }
 
     /// A line of text.
-    public struct Text: Hashable {
+    public struct Text: Hashable, Sendable {
         public let identity: Identity
         public let string: String
         /// Its font at the text's own size, as it was declared and measured: an output sets the text at this size
@@ -1140,6 +1231,7 @@ public struct Picture: Hashable {
             add(
                 layer, filtered: filters - 1, at: moment, scene: scene, &evaluation, in: space, to: &held
             )
+            guard !held.isEmpty else { return }
             items.append(
                 .filtered(
                     Filtered(
@@ -1152,6 +1244,9 @@ public struct Picture: Hashable {
             anchor: layer.anchor.value(own: moment, scene: scene, in: &evaluation),
             scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
         let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
+        // What can't be seen isn't in the picture, nor anything it holds: an output draws and keeps only what is. What's
+        // placed by it finds it in the scene's space all the same.
+        guard opacity != .unseen else { return }
         /// A paint where it is in the scene: a gradient across a rectangle of this space, and a picture over another.
         func painted(_ paint: Blink.Paint, across frame: Rect, over drawn: Rect) -> Paint {
             switch paint {
@@ -1182,8 +1277,10 @@ public struct Picture: Hashable {
             let (pieces, count) = (text.pieces, text.revealedPieces)
             let shown = text.reveal.map { value($0.fraction) }
             let start = text.path.map { value($0.start) } ?? 0
+            guard color.alpha != .unseen else { return }
             for piece in pieces {
-                guard let placed = text.placed(piece, startingAt: start) else { continue }
+                let revealed = shown.map { Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0) }
+                guard revealed != .unseen, let placed = text.placed(piece, startingAt: start) else { continue }
                 items.append(
                     .text(
                         Text(
@@ -1192,13 +1289,12 @@ public struct Picture: Hashable {
                             size: piece.size.scaled(scale),
                             baseline: piece.baseline.scaled(scale),
                             rotation: .radians(rotation.radians + placed.rotation.radians),
-                            opacity: shown.map {
-                                opacity * Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0)
-                            } ?? opacity)))
+                            opacity: revealed.map { opacity * $0 } ?? opacity)))
             }
         case .line(let line):
             let drawing = line.drawing(at: moment, scene: scene, in: &evaluation)
             let paint = painted(line.coat.paint, across: drawing.area, over: drawing.area)
+            guard !paint.isClear else { return }
             func path(_ path: Layer.Path, stroke: Stroke?, coat: Int) -> Item {
                 .path(
                     PaintedPath(
@@ -1224,14 +1320,15 @@ public struct Picture: Hashable {
                 let paint = painted(
                     coat.paint, across: frame,
                     over: frame.outset(coat.stroke.map { value($0.width).points / 2 } ?? 0))
+                guard !paint.isClear, stroke?.shows ?? true else { continue }
                 // A rounded rectangle is a box, which every output draws as one, unless only part of its edge shows.
                 if case .rect(let origin, let size, let radius) = geometry,
                     stroke.map({ $0.from == 0 && $0.to == 1 }) ?? true
                 {
                     let middle = Point(x: origin.x + size.width.points / 2, y: origin.y + size.height.points / 2)
                     items.append(
-                        .box(
-                            Box(
+                        .rectangle(
+                            Rectangle(
                                 identity: identity, center: inner.point(middle), size: size.scaled(scale),
                                 rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
                                 opacity: opacity)))
@@ -1248,12 +1345,11 @@ public struct Picture: Hashable {
         case .masked(let layers, let mask):
             // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
             let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
-            items.append(
-                .masked(
-                    Masked(
-                        identity: layer.identity,
-                        items: Self.items(layers, at: moment, scene: scene, &evaluation, in: inner),
-                        mask: Self.items(mask, at: moment, scene: scene, &evaluation, in: masking))))
+            let seen = Self.items(layers, at: moment, scene: scene, &evaluation, in: inner)
+            guard !seen.isEmpty else { return }
+            let through = Self.items(mask, at: moment, scene: scene, &evaluation, in: masking)
+            guard !through.isEmpty else { return }
+            items.append(.masked(Masked(identity: layer.identity, items: seen, mask: through)))
         }
     }
 }

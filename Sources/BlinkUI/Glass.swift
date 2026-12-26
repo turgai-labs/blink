@@ -1,27 +1,97 @@
 #if canImport(SwiftUI)
     internal import BlinkGlassMap
-    public import BlinkLayout
-    public import SwiftUI
+    internal import BlinkLayout
+    internal import SwiftUI
 
-    extension BlinkLayout.Picture {
-        /// What a picture's glass needs to be drawn: every item, as each glass sees what's drawn before it, the
-        /// picture's background, which is behind everything, and each glass's map.
-        struct Glazed {
-            let all: [Item]
-            let background: Blink.Color
-            let maps: [Identity: GlassMaps.Made]
+    /// SwiftUI as what a stage draws on: whatever it hands a view to draw on, which the view sets before each picture.
+    /// Of a picture's items only glass keeps anything, its map. On the main actor, as SwiftUI is.
+    struct ContextOutput: ~Copyable, Output {
+        typealias Kept = GlassMade
+        typealias Failure = Never
 
-            static var none: Glazed { Glazed(all: [], background: .black, maps: [:]) }
+        /// Where items are drawn now: what SwiftUI handed the view, or the layer of what holds them.
+        var context: GraphicsContext?
+        private let decoded: Decoded
+        /// Whether what's made from what's behind it is drawn: not in a glass's own shape, which is drawn alone.
+        private let drawsGlass: Bool
+        /// The picture being drawn.
+        private var picture: BlinkLayout.Picture?
+
+        init(decoded: Decoded, drawsGlass: Bool = true) { (self.decoded, self.drawsGlass) = (decoded, drawsGlass) }
+
+        mutating func start(_ picture: BlinkLayout.Picture) { self.picture = picture }
+        mutating func finish() {}
+
+        mutating func draw(_ box: BlinkLayout.Picture.Rectangle, with kept: inout GlassMade?) {
+            guard let context else { return }
+            BlinkLayout.Picture.draw(box, picture: decoded.picture(of: .rectangle(box)), in: context)
+        }
+
+        mutating func draw(_ text: BlinkLayout.Picture.Text, with kept: inout GlassMade?) {
+            guard let context else { return }
+            BlinkLayout.Picture.draw(text, in: context)
+        }
+
+        mutating func draw(_ path: BlinkLayout.Picture.PaintedPath, with kept: inout GlassMade?) {
+            guard let context else { return }
+            BlinkLayout.Picture.draw(path, picture: decoded.picture(of: .path(path)), in: context)
+        }
+
+        mutating func draw(
+            _ masked: BlinkLayout.Picture.Masked, with kept: inout GlassMade?, on stage: inout Stage<ContextOutput>.Held
+        ) {
+            guard var through = context else { return }
+            through.clipToLayer { mask in inside(mask) { stage.draw(masked.mask, on: &$0) } }
+            inside(through) { stage.draw(masked.items, on: &$0) }
+        }
+
+        mutating func draw(
+            _ filtered: BlinkLayout.Picture.Filtered, with kept: inout GlassMade?,
+            on stage: inout Stage<ContextOutput>.Held
+        ) {
+            guard var filtering = context else { return }
+            // Its items as one picture, which SwiftUI blurs or shadows: the filter goes on the context the layer is
+            // drawn into, as on the layer's own it would work on each item alone.
+            switch filtered.filter {
+            case .glass(let look): return draw(glass: filtered, look, with: &kept, on: &stage)
+            case .blur(let radius): filtering.addFilter(.blur(radius: radius.points))
+            case .shadow(let color, let radius, let offset):
+                filtering.addFilter(
+                    .shadow(
+                        color: BlinkLayout.Picture.swiftUI(color), radius: radius.points, x: offset.x, y: offset.y))
+            }
+            filtering.drawLayer { layer in inside(layer) { stage.draw(filtered.items, on: &$0) } }
+        }
+
+        /// Draws on a layer what a body draws, then goes on where it was.
+        private mutating func inside(_ layer: GraphicsContext, _ body: (inout ContextOutput) -> Void) {
+            let outer = context
+            context = layer
+            body(&self)
+            context = outer
         }
 
         /// Glass drawn with SwiftUI: what's drawn before it, drawn again in its area, softened by SwiftUI's blur and
         /// bent, coloured and lit by Blink's glass shader with its map, then clipped to the glass's own drawing; its
-        /// shadow under it, its outline around it.
-        static func draw(
-            glass filtered: Filtered, _ look: BlinkLayout.Picture.Glass, in context: GraphicsContext,
-            frames: (BlinkLayout.Picture.Video) -> CGImage?, glass glazed: Glazed
+        /// shadow under it, its outline around it. Its map is made from its own drawing and kept while that holds still
+        /// in itself: a glass that only moves keeps its map.
+        private mutating func draw(
+            glass filtered: BlinkLayout.Picture.Filtered, _ look: BlinkLayout.Picture.Glass,
+            with kept: inout GlassMade?, on stage: inout Stage<ContextOutput>.Held
         ) {
-            guard let made = glazed.maps[filtered.identity] else { return }
+            guard drawsGlass, let context, let picture, let area = BlinkLayout.Picture.area(of: filtered, look) else {
+                return
+            }
+            let rect = CGRect(
+                x: area.origin.x, y: area.origin.y, width: area.size.width.points, height: area.size.height.points)
+            let key = GlassMap.Key(filtered, look, in: area)
+            if let known = kept, known.key == key {
+                kept = known.moved(to: rect)
+            } else {
+                kept = Self.map(of: picture.only(filtered.items), look, in: rect, key: key, decoded: decoded)
+            }
+            guard let made = kept else { return }
+            let background = picture.background
             let optics = GlassOptics(look.variant)
             let scale = look.scale
             // Filters go on the context a layer is drawn into, so they work on the layer as one picture: on a layer's
@@ -32,7 +102,7 @@
                     .shadow(
                         color: .black.opacity(optics.shadow.darkness), radius: optics.shadow.softness * scale, x: 0,
                         y: optics.shadow.drop * scale, options: .shadowOnly))
-                shadowed.drawLayer { layer in draw(filtered.items, in: layer, frames: frames, glass: glazed) }
+                shadowed.drawLayer { layer in inside(layer) { stage.draw(filtered.items, on: &$0) } }
             }
             // Its tint as a table of sRGB colours, the shader's space; untinted, a table of black that isn't read.
             let tinting = look.tint.map { GlassOptics.Tinting($0, in: .sRGB) }
@@ -55,14 +125,13 @@
                 .floatArray(table), .float2(tinting?.amount ?? 0, tinting?.reads == .channels ? 0 : 1))
             // Clipped to the glass's own drawing: what's behind, softened, then bent, coloured and lit.
             var glass = context
-            glass.clipToLayer { mask in draw(filtered.items, in: mask, frames: frames, glass: glazed) }
+            glass.clipToLayer { mask in inside(mask) { stage.draw(filtered.items, on: &$0) } }
             glass.addFilter(
                 .layerShader(
                     shader, maxSampleOffset: CGSize(width: GlassMap.reach * scale, height: GlassMap.reach * scale)))
             // What's behind, softened by the glass's core, then lightened towards its halo, softened wide, as much as
             // its share of the difference where the halo's lighter.
             let halo = optics.halo(inner: made.inner)
-            let under = under(made.rect, BlinkLayout.Picture.items(glazed.all, before: filtered.identity))
             glass.drawLayer { behind in
                 behind.clip(to: SwiftUI.Path(made.rect))
                 for (softness, share, blend) in [
@@ -73,89 +142,33 @@
                     (soft.opacity, soft.blendMode) = (share, blend)
                     soft.addFilter(.blur(radius: softness * scale))
                     soft.drawLayer { copy in
-                        copy.fill(SwiftUI.Path(made.rect), with: .color(swiftUI(glazed.background)))
-                        draw(under, in: copy, frames: frames, glass: glazed)
+                        copy.fill(SwiftUI.Path(made.rect), with: .color(BlinkLayout.Picture.swiftUI(background)))
+                        // What the picture has before it, drawn again: SwiftUI can't be asked what it's drawn.
+                        inside(copy) { stage.draw(before: filtered.identity, reaching: area, on: &$0) }
                     }
                 }
             }
             context.draw(made.outline, in: made.rect)
         }
-    }
 
-    extension BlinkLayout.Picture {
-        /// The items that reach into a rectangle, the rest left out: what a glass needs drawn behind it. Earlier glass
-        /// that doesn't reach it isn't drawn again, nor what's behind that.
-        static func under(_ rect: CGRect, _ items: [Item]) -> [Item] {
-            items.filter { item in
-                let reach: Rect? =
-                    if case .filtered(let filtered) = item, case .glass(let look) = filtered.filter {
-                        area(of: filtered, look)
-                    } else {
-                        bounds(of: [item])
-                    }
-                guard let reach else { return false }
-                return CGRect(
-                    x: reach.origin.x, y: reach.origin.y, width: reach.size.width.points,
-                    height: reach.size.height.points
-                ).intersects(rect)
-            }
-        }
-    }
-
-    /// The maps a view's glass is drawn with, each made from its glass's own drawing and kept while that holds still in
-    /// itself: a glass that only moves keeps its map. Each view has its own, as two can show glass known the same, and
-    /// they go when it does. On the main actor, as SwiftUI is.
-    final class GlassMaps {
-        /// A glass's map, as images SwiftUI draws with, where it lies in the scene, and how big the glass is.
-        struct Made {
-            let key: GlassMap.Key
-            let bending: SwiftUI.Image
-            let outline: SwiftUI.Image
-            let rect: CGRect
-            let inner: Double
-
-            func moved(to rect: CGRect) -> Made {
-                Made(key: key, bending: bending, outline: outline, rect: rect, inner: inner)
-            }
-        }
-
-        private var made: [Identity: Made] = [:]
-        /// Pixels a point its maps are made at.
-        private static let pixels = 2.0
-
-        /// Every glass's map in a picture: kept, moved with it, or made again where its drawing changed. What isn't in
-        /// the picture isn't kept.
-        func maps(
-            for picture: BlinkLayout.Picture, frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?
-        ) -> [Identity: Made] {
-            var maps: [Identity: Made] = [:]
-            picture.visit { item in
-                guard case .filtered(let filtered) = item, case .glass(let look) = filtered.filter,
-                    let area = BlinkLayout.Picture.area(of: filtered, look)
-                else { return }
-                let rect = CGRect(
-                    x: area.origin.x, y: area.origin.y, width: area.size.width.points, height: area.size.height.points)
-                let key = GlassMap.Key(filtered, look, in: area)
-                if let kept = made[filtered.identity], kept.key == key {
-                    maps[filtered.identity] = kept.moved(to: rect)
-                } else if let new = Self.make(filtered, look, in: rect, key: key, frames: frames) {
-                    maps[filtered.identity] = new
-                }
-            }
-            made = maps
-            return maps
-        }
+        /// Pixels a point a glass's map is made at.
+        private static var pixels: Double { 2 }
 
         /// A glass's map, from its own drawing's opacity in its area.
-        private static func make(
-            _ filtered: BlinkLayout.Picture.Filtered, _ look: BlinkLayout.Picture.Glass, in rect: CGRect,
-            key: GlassMap.Key, frames: @escaping (BlinkLayout.Picture.Video) -> CGImage?
-        ) -> Made? {
+        private static func map(
+            of shape: BlinkLayout.Picture, _ look: BlinkLayout.Picture.Glass, in rect: CGRect, key: GlassMap.Key,
+            decoded: Decoded
+        ) -> GlassMade? {
             let renderer = ImageRenderer(
                 content: Canvas { context, _ in
                     var context = context
                     context.translateBy(x: -rect.minX, y: -rect.minY)
-                    BlinkLayout.Picture.draw(filtered.items, in: context, frames: frames, glass: .none)
+                    // On a stage of its own, where glass isn't drawn.
+                    var stage = Stage(ContextOutput(decoded: decoded, drawsGlass: false))
+                    withEffect(Showing(), by: &stage) { showing in
+                        showing.output { $0.context = context }
+                        showing.show(shape)
+                    }
                 }
                 .frame(width: rect.width, height: rect.height))
             renderer.scale = pixels
@@ -194,7 +207,20 @@
             guard let bent = image(bending, .noneSkipLast), let lined = image(outline, .premultipliedLast) else {
                 return nil
             }
-            return Made(key: key, bending: bent, outline: lined, rect: rect, inner: map.inner)
+            return GlassMade(key: key, bending: bent, outline: lined, rect: rect, inner: map.inner)
+        }
+    }
+
+    /// A glass's map, as images SwiftUI draws with, where it lies in the scene, and how big the glass is.
+    struct GlassMade {
+        let key: GlassMap.Key
+        let bending: SwiftUI.Image
+        let outline: SwiftUI.Image
+        let rect: CGRect
+        let inner: Double
+
+        func moved(to rect: CGRect) -> GlassMade {
+            GlassMade(key: key, bending: bending, outline: outline, rect: rect, inner: inner)
         }
     }
 #endif

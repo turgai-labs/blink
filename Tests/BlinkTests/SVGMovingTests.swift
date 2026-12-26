@@ -94,6 +94,9 @@ struct SVGMovingTests {
         #expect(!drawings[1][start...].contains("animation-name:"))
         #expect(drawings[1].ranges(of: "<rect").count == 2)
         #expect(!page.contains("content-visibility"))
+        // Only as big as what it draws, as a page keeps all of it: from 160 to 200 across and 80 to 100 down.
+        #expect(drawings[1].contains("viewBox=\"160 80 40 20\""))
+        #expect(drawings[1].contains("width:20%;height:20%;translate:400% 400%"))
     }
 
     /// With nothing to set apart, a page's drawing is a file's.

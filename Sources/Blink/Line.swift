@@ -27,7 +27,7 @@ public struct Line: Element {
     }
 
     /// How a line's ends are drawn, as SwiftUI's `CGLineCap` draws them.
-    public enum Cap: Hashable {
+    public enum Cap: Hashable, Sendable {
         /// Square, at the end.
         case butt
         /// Rounded, half the line's width past the end.

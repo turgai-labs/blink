@@ -1,8 +1,8 @@
 /// A video file, MP4 or QuickTime, to play in scenes: the name outputs know it by, how many pixels it shows, how long
 /// it lasts and whether it has sound, and where the file is, which each output decodes. Like an `ImageAsset`, it's
 /// made once, outside any scene, and fails there when it isn't a video.
-public struct VideoAsset: Hashable {
-    public enum Container: Hashable {
+public struct VideoAsset: Hashable, Sendable {
+    public enum Container: Hashable, Sendable {
         case mp4, quickTime
     }
 
@@ -61,7 +61,7 @@ public struct VideoAsset: Hashable {
             }
             // The track's size, 16.16 fixed point, after its matrix; a quarter turn in the matrix swaps it.
             let start = tkhd.content.lowerBound
-            let wide = bytes[start] == 1
+            let wide = Bytes.bigEndian(bytes, at: start, count: 1) == 1
             let (matrix, size) = (start + (wide ? 52 : 40), start + (wide ? 88 : 76))
             guard let width = Bytes.bigEndian(bytes, at: size, count: 4),
                 let height = Bytes.bigEndian(bytes, at: size + 4, count: 4),

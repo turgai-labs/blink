@@ -15,8 +15,6 @@
 
         private let composition: Composition
         @State private var playback: Playback = .playing(since: .now)
-        @State private var frames = DecodedFrames()
-        @State private var glass = GlassMaps()
         @State private var sound: SoundPlayer?
 
         /// Plays a composition made once.
@@ -30,12 +28,9 @@
             TimelineView(.animation(paused: isPaused)) { timeline in
                 let moment = moment(at: timeline.date)
                 VStack(spacing: 12) {
-                    Canvas { context, size in
-                        composition.picture(at: moment).draw(
-                            in: &context, fitting: size, frames: frames.frame(for:), glass: glass)
-                    }
-                    .aspectRatio(
-                        CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
+                    PictureView(fitting: composition.picture(at: moment))
+                        .aspectRatio(
+                            CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
                     HStack(spacing: 12) {
                         Button(isPaused ? "Play" : "Pause", systemImage: isPaused ? "play.fill" : "pause.fill") {
                             toggle(at: moment)

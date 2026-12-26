@@ -3,7 +3,7 @@
 /// along the edges, light catches it. The element's own picture only says where the pane is: its letters, its
 /// outline, its box. Its kinds and tint are Apple's own, as SwiftUI's `Glass` names them.
 public struct Glass: Effect {
-    public enum Variant: Hashable {
+    public enum Variant: Hashable, Sendable {
         /// Softened, so what's on it reads over anything.
         case regular
         /// Clearer: what's behind shows more as it is.

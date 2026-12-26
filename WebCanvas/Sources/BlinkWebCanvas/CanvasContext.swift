@@ -155,4 +155,6 @@ public import JavaScriptKit
 
 @JSClass(jsName: "URL", from: .global) struct PageURL {
     @JSFunction static func createObjectURL(_ blob: Blob) throws(JSException) -> String
+    /// Lets go of the bytes an address was made for: what's loaded from it already stays.
+    @JSFunction static func revokeObjectURL(_ address: String) throws(JSException)
 }

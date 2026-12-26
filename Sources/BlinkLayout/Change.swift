@@ -15,6 +15,8 @@ extension Layer {
     /// What happens to it in a stretch of the scene, given the timing of what holds it.
     package func change(during stretch: ClosedRange<Moment>, on timing: Timing = .scene) -> Change {
         let own = own(timing)
+        // Unseen all through, nothing it does shows.
+        if isUnseen(during: stretch, on: timing, own: own) { return .none }
         if comesOrGoes(during: stretch, on: timing) || drawingChanges(during: stretch, on: own) { return .redrawn }
         guard moves(during: stretch, on: own) else { return .none }
         // A filter is on its picture as it's scaled and turned.
@@ -67,10 +69,50 @@ extension Layer {
     /// The timing of all it is and holds, given that of what holds it.
     package func own(_ timing: Timing) -> Timing { windows.reversed().reduce(timing) { $0.inside($1) } }
 
+    /// Whether nothing of it shows at any moment of a stretch of the scene.
+    package func isUnseen(during stretch: ClosedRange<Moment>, on timing: Timing = .scene) -> Bool {
+        isUnseen(during: stretch, on: timing, own: own(timing))
+    }
+
+    /// The same on its own time: it's faded out, or all it holds or is painted with is.
+    private func isUnseen(during stretch: ClosedRange<Moment>, on timing: Timing, own: Timing) -> Bool {
+        func areUnseen(_ layers: [Layer]) -> Bool {
+            layers.allSatisfy { $0.isUnseen(during: stretch, on: own) }
+        }
+        func isClear(_ paint: Paint) -> Bool {
+            if case .color(let color) = paint {
+                own.constant(of: color, during: stretch)?.alpha == .unseen
+            } else {
+                false
+            }
+        }
+        if isAway(during: stretch, on: timing) || own.constant(of: opacity, during: stretch) == .unseen { return true }
+        return switch content {
+        case .group(let layers): areUnseen(layers)
+        case .masked(let layers, let mask): areUnseen(layers) || areUnseen(mask)
+        case .shape(let shape): shape.coats.allSatisfy { isClear($0.paint) }
+        case .line(let line): isClear(line.coat.paint)
+        case .text(let text): own.constant(of: text.color, during: stretch)?.alpha == .unseen
+        }
+    }
+
     private func moves(during stretch: ClosedRange<Moment>, on own: Timing) -> Bool {
         own.changes(position, during: stretch) || own.changes(anchor, during: stretch)
             || own.changes(scale, during: stretch) || own.changes(rotation, during: stretch)
             || own.changes(opacity, during: stretch)
+    }
+
+    /// Whether its time hasn't come yet all through a stretch, or is over.
+    private func isAway(during stretch: ClosedRange<Moment>, on timing: Timing) -> Bool {
+        var timing = timing
+        for window in windows.reversed() {
+            guard let shift = timing.shift else { return false }
+            let start = shift.advanced(by: window.start.sinceStart)
+            if stretch.upperBound < start { return true }
+            if case .after(let length) = window.end, !(stretch.lowerBound < start + length) { return true }
+            timing = timing.inside(window)
+        }
+        return false
     }
 
     /// Whether a window it's in opens or closes in a stretch.
@@ -122,46 +164,6 @@ extension Layer {
     }
 }
 
-extension Composition {
-    /// What looks different in a scene from one moment to another.
-    package enum Changed: Hashable {
-        case nothing
-        /// Nothing outside a rectangle of the scene.
-        case within(Rect)
-        /// Anything might.
-        case everywhere
-    }
-
-    /// What looks different at any moment of a stretch from how it looks at another of it.
-    package func changed(during stretch: ClosedRange<Moment>) -> Changed {
-        var area: Rect?
-        /// Adds where layers change; false when that isn't known.
-        func add(_ layers: [Layer], from corner: Point, on timing: Timing) -> Bool {
-            layers.allSatisfy { layer in
-                guard layer.change(during: stretch, on: timing) != .none else { return true }
-                if let own = layer.area(during: stretch, on: timing) {
-                    let placed = own.moved(x: corner.x, y: corner.y)
-                    area = area?.joined(placed) ?? placed
-                    return true
-                }
-                guard case .group(let held) = layer.content, layer.windows.isEmpty,
-                    !layer.opacityChanges(during: stretch, on: timing),
-                    let inner = layer.corner(during: stretch, on: timing)
-                else { return false }
-                return add(held, from: Point(x: corner.x + inner.x, y: corner.y + inner.y), on: layer.own(timing))
-            }
-        }
-        let isKnown = add(layers, from: .zero, on: .scene)
-        return isKnown ? area.map { .within($0) } ?? .nothing : .everywhere
-    }
-}
-
-extension Layer {
-    fileprivate func opacityChanges(during stretch: ClosedRange<Moment>, on timing: Timing) -> Bool {
-        own(timing).changes(opacity, during: stretch)
-    }
-}
-
 extension Timing {
     /// Values that all a value on this time is in a stretch of the scene is between; none when that isn't known, as
     /// while its time does more than start later.
@@ -181,7 +183,18 @@ extension Timing {
         return values(of: animated, during: stretch)
     }
 
-    /// The same of a value that can't be compared.
+    /// The one value a value on this time has all through a stretch of the scene; none when it has more, or may.
+    fileprivate func constant<Value: Equatable>(of animated: Animated<Value>, during stretch: ClosedRange<Moment>)
+        -> Value?
+    {
+        if case .constant(let value) = animated { return value }
+        guard let shift else { return nil }
+        return animated.constant(
+            from: Moment(sinceStart: stretch.lowerBound.since(shift)),
+            to: Moment(sinceStart: stretch.upperBound.since(shift)))
+    }
+
+    /// Whether it may change, for a value that can't be compared.
     fileprivate func mayChange<Value>(_ animated: Animated<Value>, during stretch: ClosedRange<Moment>) -> Bool {
         guard !animated.isConstant else { return false }
         guard let shift else { return true }
@@ -193,10 +206,11 @@ extension Timing {
     fileprivate func changes<Value: Equatable>(_ animated: Animated<Value>, during stretch: ClosedRange<Moment>)
         -> Bool
     {
-        values(of: animated, during: stretch).map { all in all.contains { $0 != all[0] } } ?? true
+        constant(of: animated, during: stretch) == nil
     }
     fileprivate func changes<Value: Equatable>(_ course: Course<Value>, during stretch: ClosedRange<Moment>) -> Bool {
-        values(of: course, during: stretch).map { all in all.contains { $0 != all[0] } } ?? true
+        guard case .own(let animated) = course.storage else { return true }
+        return constant(of: animated, during: stretch) == nil
     }
 }
 

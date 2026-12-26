@@ -1,8 +1,8 @@
 /// A picture file, PNG, JPEG, WebP or AVIF, to draw in scenes: the name outputs know it by, its format and size, and
 /// where the file is, as Rive's runtime and Lottie keep images as assets. Like a `Typeface`, it's made once, outside
 /// any scene, and fails there when it isn't a picture.
-public struct ImageAsset: Hashable {
-    public enum Format: Hashable {
+public struct ImageAsset: Hashable, Sendable {
+    public enum Format: Hashable, Sendable {
         case png, jpeg, webP, avif
     }
 

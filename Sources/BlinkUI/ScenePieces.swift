@@ -10,8 +10,6 @@
         let pieces: [SceneCut.Piece]
         let clock: SceneClock
         let inputs: Inputs
-        let frames: DecodedFrames
-        let glass: GlassMaps
 
         var body: some View {
             GeometryReader { room in
@@ -35,25 +33,29 @@
         {
             switch piece.drawing {
             case .again(let layers, let area):
-                let frame = area.map { fit.pixels(of: $0, in: room) } ?? CGRect(origin: .zero, size: room)
-                Canvas { context, _ in
-                    context.translateBy(x: fit.origin.x - frame.minX, y: fit.origin.y - frame.minY)
-                    context.scaleBy(x: fit.scale, y: fit.scale)
-                    composition.picture(of: layers, at: moment, inputs).drawItems(
-                        in: context, frames: frames.frame(for:), glass: glass)
+                let picture = composition.picture(of: layers, at: moment, inputs)
+                // With nothing to see, there's no view, nor anything it keeps.
+                if !picture.items.isEmpty {
+                    let frame = area.map { fit.pixels(of: $0, in: room) } ?? CGRect(origin: .zero, size: room)
+                    PictureView(picture) { context, _ in
+                        context.translateBy(x: fit.origin.x - frame.minX, y: fit.origin.y - frame.minY)
+                        context.scaleBy(x: fit.scale, y: fit.scale)
+                    }
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
                 }
-                .frame(width: frame.width, height: frame.height)
-                .offset(x: frame.minX, y: frame.minY)
             case .moved(let layer, let rest, let corner, let reach):
                 let place = layer.place(at: moment, inputs)
-                let side = (reach * fit.scale).rounded(.up) * 2 + 2
-                AtRest(composition: composition, rest: rest, side: side, scale: fit.scale)
-                    .equatable()
-                    .rotationEffect(.radians(place.rotation.radians))
-                    .opacity(place.opacity.value)
-                    .offset(
-                        x: fit.origin.x + (corner.x + place.position.x) * fit.scale - side / 2,
-                        y: fit.origin.y + (corner.y + place.position.y) * fit.scale - side / 2)
+                if place.opacity != .unseen {
+                    let side = (reach * fit.scale).rounded(.up) * 2 + 2
+                    AtRest(composition: composition, rest: rest, side: side, scale: fit.scale)
+                        .equatable()
+                        .rotationEffect(.radians(place.rotation.radians))
+                        .opacity(place.opacity.value)
+                        .offset(
+                            x: fit.origin.x + (corner.x + place.position.x) * fit.scale - side / 2,
+                            y: fit.origin.y + (corner.y + place.position.y) * fit.scale - side / 2)
+                }
             }
         }
     }
@@ -71,11 +73,9 @@
         }
 
         var body: some View {
-            Canvas { context, _ in
+            PictureView(composition.picture(of: [rest], at: .start)) { context, _ in
                 context.translateBy(x: side / 2, y: side / 2)
                 context.scaleBy(x: scale, y: scale)
-                composition.picture(of: [rest], at: .start).drawItems(
-                    in: context, frames: { _ in nil }, glass: GlassMaps())
             }
             .frame(width: side, height: side)
         }
@@ -245,16 +245,13 @@
         }
 
         private static func cut(_ composition: Composition) -> [Piece] {
-            let isGlass = { (layer: Layer) in
-                layer.filters.contains { if case .glass = $0 { true } else { false } }
-            }
-            // Glass shows all that's behind it: they're drawn together.
-            let hasGlass = composition.layers.contains { $0.contains(where: isGlass) }
+            // What's made from what's behind it shows all of that: they're drawn together.
+            let readsBehind = composition.layers.contains { $0.contains { $0.readsBehind } }
             func whole() -> [Piece] {
                 let all = composition.layers.map { Composition.Held(layer: $0) }
                 return [again(all, nil, in: composition)]
             }
-            guard !hasGlass else { return whole() }
+            guard !readsBehind else { return whole() }
             var pieces = composition.pieces { _ in true }
             let stretches = pieces.map { $0.isStill ? [] : composition.stretches(changing: $0.layers) }
             // Too many at once are one drawing; what covers all of the scene joins what's next to it that does.

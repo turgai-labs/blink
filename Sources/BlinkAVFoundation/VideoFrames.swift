@@ -2,6 +2,7 @@
     public import Blink
     public import CoreGraphics
     internal import AVFoundation
+    public import BlinkLayout
     internal import Foundation
     internal import OSLog
     internal import VideoToolbox
@@ -12,56 +13,76 @@
     /// which decodes from the frame before it that stands alone. It keeps each clip's last frame, so a frame held
     /// for a while is decoded once. Used in the isolation of whoever asks.
     public final class VideoFrames {
-        private var assets: [VideoAsset: AVURLAsset] = [:]
-        private var last: [VideoAsset: (moment: Moment, image: CGImage)] = [:]
-        /// Each clip being read in order, from where it was last looked for.
-        private var readings: [VideoAsset: Reading] = [:]
-        /// How many units to a second each clip's picture counts its time in.
-        private var timescales: [VideoAsset: Int] = [:]
+        /// What's known of a clip, and its reading in order from where it was last looked for.
+        private final class Clip {
+            let file: AVURLAsset
+            /// How many units to a second its picture counts its time in, once it's asked.
+            var timescale: Int?
+            var last: (moment: Moment, image: CGImage)?
+            var reading: Reading?
+
+            init(_ file: AVURLAsset) { self.file = file }
+        }
+        private var clips: [VideoAsset: Clip] = [:]
 
         public init() {}
 
+        /// The frames of the videos a picture shows, those inside masks too. Clips it shows nothing of are let go of.
+        public func frames(of picture: Picture) async throws -> [Identity: CGImage] {
+            var frames: [Identity: CGImage] = [:]
+            let videos = picture.videos
+            for video in videos { frames[video.identity] = try await frame(of: video.asset, at: video.moment) }
+            keep(only: videos)
+            return frames
+        }
+
+        /// Lets go of every clip but those of some videos.
+        package func keep(only videos: [Picture.Video]) {
+            let shown = Set(videos.map(\.asset))
+            clips = clips.filter { shown.contains($0.key) }
+        }
+
         /// The frame of a clip showing at a moment of it.
         public func frame(of asset: VideoAsset, at moment: Moment) async throws -> CGImage {
-            if let last = last[asset], last.moment == moment { return last.image }
-            let clip =
-                try assets[asset]
-                ?? {
-                    let made = AVURLAsset(url: try Clips.url(of: asset))
-                    assets[asset] = made
-                    return made
-                }()
+            let clip: Clip
+            if let known = clips[asset] {
+                clip = known
+            } else {
+                clip = Clip(AVURLAsset(url: try Clips.url(of: asset)))
+                clips[asset] = clip
+            }
+            if let last = clip.last, last.moment == moment { return last.image }
             // The moment in the clip's own units, as its frames' times are: a frame's own moment is exactly its time.
             // A clip's end is the moment after its last frame: at or past it, the last frame shows.
-            let perSecond = try await timescale(of: asset, clip)
+            let perSecond = try await timescale(of: clip)
             let end = (Moment.start + asset.length).units(perSecond: perSecond)
             let units = max(0, min(moment.units(perSecond: perSecond), end - 1))
             let time = CMTime(value: CMTimeValue(units), timescale: CMTimeScale(perSecond))
-            if let image = try readings[asset]?.frame(at: time.seconds) {
-                last[asset] = (moment, image)
+            if let image = try clip.reading?.frame(at: time.seconds) {
+                clip.last = (moment, image)
                 return image
             }
             // A generator for this frame alone: AVFoundation decodes off this isolation, so nothing kept is handed over.
-            let generator = AVAssetImageGenerator(asset: clip)
+            let generator = AVAssetImageGenerator(asset: clip.file)
             generator.appliesPreferredTrackTransform = true
             (generator.requestedTimeToleranceBefore, generator.requestedTimeToleranceAfter) = (.zero, .zero)
             let image = try await generator.image(at: time).image
             // Going forward, the frames after this one are read in order from here.
-            let forward = last[asset].map { moment > $0.moment } ?? true
-            last[asset] = (moment, image)
-            readings[asset] = forward ? await Reading.started(clip, at: time.seconds, named: asset.name) : nil
+            let forward = clip.last.map { moment > $0.moment } ?? true
+            clip.last = (moment, image)
+            clip.reading = forward ? await Reading.started(clip.file, at: time.seconds, named: asset.name) : nil
             return image
         }
 
         /// How many units to a second a clip's picture counts its time in.
-        private func timescale(of asset: VideoAsset, _ clip: AVURLAsset) async throws -> Int {
-            if let known = timescales[asset] { return known }
+        private func timescale(of clip: Clip) async throws -> Int {
+            if let known = clip.timescale { return known }
             // A video always has a picture track: its asset is only made when it does.
-            guard let track = try await clip.loadTracks(withMediaType: .video).first else {
+            guard let track = try await clip.file.loadTracks(withMediaType: .video).first else {
                 throw CocoaError(.fileReadCorruptFile)
             }
             let found = max(1, Int(try await track.load(.naturalTimeScale)))
-            timescales[asset] = found
+            clip.timescale = found
             return found
         }
     }

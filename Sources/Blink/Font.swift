@@ -1,7 +1,7 @@
 /// A typeface at a size and weight. Renderers draw text, and measure it, with their own engines.
-public struct Font: Hashable {
+public struct Font: Hashable, Sendable {
     /// Which typeface a font is in.
-    public enum Face: Hashable {
+    public enum Face: Hashable, Sendable {
         /// The platform's own, whichever platform a renderer draws on.
         case system
         /// A font file of our own, drawn the same by every output.
@@ -10,7 +10,7 @@ public struct Font: Hashable {
 
     /// How heavy the strokes are, from 1 (thinnest) to 1000; 400 is regular, 700 bold. A variable typeface draws any
     /// weight between; one that isn't draws the weight it has.
-    public struct Weight: Hashable, Comparable, ExpressibleByIntegerLiteral {
+    public struct Weight: Hashable, Comparable, ExpressibleByIntegerLiteral, Sendable {
         public let value: Double
 
         /// A weight, with anything outside 1...1000 brought to its nearest end.
@@ -55,9 +55,9 @@ public struct Font: Hashable {
 
 /// A font of our own, under a name we give it, and where its file is: the file's bytes, which every output can draw
 /// with and carry, or the address of the file, for a page that loads it. Nothing else reads inside the file.
-public struct Typeface: Hashable {
+public struct Typeface: Hashable, Sendable {
     /// How a file's outlines are stored.
-    public enum Format: Hashable {
+    public enum Format: Hashable, Sendable {
         /// TrueType outlines: a `.ttf`.
         case trueType
         /// PostScript (CFF) outlines: an `.otf`.
@@ -65,7 +65,7 @@ public struct Typeface: Hashable {
     }
 
     /// Where a typeface's file is.
-    public enum Source: Hashable {
+    public enum Source: Hashable, Sendable {
         /// The file itself.
         case file(Format, bytes: [UInt8])
         /// The file's address: only outputs shown in a browser can draw with it.

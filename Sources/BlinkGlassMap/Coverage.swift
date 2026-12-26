@@ -60,16 +60,18 @@ public struct Coverage {
         for (a, b) in paths.flatMap({ Self.edges(of: $0, place, closing: false) }) {
             let (left, right) = (min(a.x, b.x) - half, max(a.x, b.x) + half)
             let (top, bottom) = (min(a.y, b.y) - half, max(a.y, b.y) + half)
-            let columnRange =
-                max(
-                    0, Int((left - origin.x) * pixels))...min(
-                    columns - 1, Int((right - origin.x) * pixels))
-            let rowRange = max(0, Int((top - origin.y) * pixels))...min(rows - 1, Int((bottom - origin.y) * pixels))
-            guard !columnRange.isEmpty, !rowRange.isEmpty else { continue }
+            let (firstColumn, lastColumn) = (
+                max(0, Int((left - origin.x) * pixels)), min(columns - 1, Int((right - origin.x) * pixels))
+            )
+            let (firstRow, lastRow) = (
+                max(0, Int((top - origin.y) * pixels)), min(rows - 1, Int((bottom - origin.y) * pixels))
+            )
+            // All of it can be past the area.
+            guard firstColumn <= lastColumn, firstRow <= lastRow else { continue }
             let (dx, dy) = (b.x - a.x, b.y - a.y)
             let length = dx * dx + dy * dy
-            for row in rowRange {
-                for column in columnRange {
+            for row in firstRow...lastRow {
+                for column in firstColumn...lastColumn {
                     let p = middle(column, row)
                     let t = length > 0 ? max(0, min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0
                     let (x, y) = (a.x + t * dx - p.x, a.y + t * dy - p.y)
@@ -92,12 +94,13 @@ public struct Coverage {
         func curve(_ steps: Int, _ point: (Double) -> Point) {
             for step in 1...steps { to(place(point(Double(step) / Double(steps)))) }
         }
-        var unplaced = path.start
+        // Where it is, and where the part it's in began, before they're placed.
+        var (unplaced, began) = (path.start, path.start)
         for segment in path.segments {
             switch segment {
             case .move(let point):
                 if closing { to(first) }
-                (first, last, unplaced) = (place(point), place(point), point)
+                (first, last, unplaced, began) = (place(point), place(point), point, point)
             case .line(let point):
                 to(place(point))
                 unplaced = point
@@ -122,7 +125,7 @@ public struct Coverage {
                 unplaced = end
             case .close:
                 to(first)
-                unplaced = path.start
+                unplaced = began
             }
         }
         if closing { to(first) }

@@ -64,6 +64,11 @@ struct CSSCourse {
     static let shown = "--blink-shown"
     static let shownRule = "@property \(shown){syntax:\"<number>\";inherits:false;initial-value:1}"
 
+    /// How far through its scrolling a scene is, for a page's script to read.
+    static let at = "--blink-at"
+    static let atRule =
+        "@property \(at){syntax:\"<number>\";inherits:false;initial-value:0}@keyframes blink-at{from{\(at):0}to{\(at):1}}"
+
     /// Its values as CSS keyframes on an element, by a name that's theirs alone: the same in two drawings of a page
     /// only for the same keyframes.
     func keyframes(on tag: String) -> (name: String, rule: String) {
