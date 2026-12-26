@@ -7,7 +7,10 @@
 
 A Blink scene says what's on screen and how it moves: text, boxes and stacks, written as SwiftUI views are, whose
 properties move along tracks from named cues. The same scene becomes a video, an SVG drawing that animates itself in a
-web page with no JavaScript, or a live SwiftUI view, frame for frame the same.
+web page with no JavaScript, a canvas in a page, or a live SwiftUI view, frame for frame the same.
+
+It needs Swift 6.4. The video and SwiftUI outputs need macOS, iOS or visionOS 27; scenes, layout and SVG build anywhere
+Swift does, Linux included.
 
 ```swift
 struct Chip: Element {
@@ -90,19 +93,21 @@ itself aren't drawn in a page.
 ## How it fits together
 
 ```
-Scene ──layout, once──▶ Composition ──at any moment──▶ Picture ──▶ video, SwiftUI
- elements, tracks        layers and tracks, in points                   
-                                    └──────────────────────────────────▶ SVG, its curves exact
+Scene ──layout, once──▶ Composition ──at any moment──▶ Picture ──a stage──▶ video, SwiftUI, a page's canvas
+ elements, tracks        layers and tracks, in points    what's seen
+                                    └──────────────────────────────────────▶ SVG, its curves exact
 ```
 
 | Module | What it is | Platforms |
 | --- | --- | --- |
 | `Blink` | Elements (`Text`, shapes, `Stack`, `Group`, `Run`, and parts you make), tracks, curves and cues, scenes and scene groups | Any, Linux included |
-| `BlinkLayout` | A scene laid out once into a `Composition`: where every element is and how big, each value still a track; and its `Picture` at any moment | Any, Linux included |
+| `BlinkLayout` | A scene laid out once into a `Composition`: where every element is and how big, each value still a track; its `Picture` at any moment; and the `Stage` pictures are drawn on, one after another, on any `Output` | Any, Linux included |
+| `BlinkGlassMap` | How glass bends what's behind it, from its shape's outline, in the standard library only: every output draws glass with it | Any, Linux included |
 | `BlinkCoreText` | Text measured as Core Text lays it out, for the Apple renderers | Apple |
 | `BlinkVideo` | Core Animation drawn offscreen into Metal, encoded with AVFoundation: HEVC or ProRes, sRGB or Display P3 10-bit; stills, contact sheets and wedges | Apple |
 | `BlinkWeb` | SVG that animates itself with SVG's own animation; tracks become splines with the same curves, not samples; typefaces embedded | Any, Linux included |
 | `BlinkUI` | `SceneView`: the scene in SwiftUI, playing or held at a frame | Apple |
+| `BlinkWebCanvas`, a package of its own in `WebCanvas` | Scenes drawn on a page's canvas by Blink itself, as Embedded Swift in WebAssembly, with their video and sound | Browsers |
 
 - **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Rectangle`,
   `RoundedRectangle`, `Capsule`, `Circle`, `Path` and any you make are shapes: every shape is filled, stroked, sized,
@@ -126,6 +131,13 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.offset`, `.scale`, `.rotation`, `.opacity`.
   Text can `.reveal(by:)` its characters, words or lines, as After Effects'
   text animators do.
+- **Blur, shadow and glass.** `.blur(radius:)` softens an element and `.shadow(color:radius:x:y:)` puts a soft copy of
+  its shape behind it, a glow when it isn't moved, both as SwiftUI's. `.glass()` makes an element of glass, what's
+  behind seen through its shape, and `.glassEffect(_:in:)` puts a pane of it behind one, `.regular` or `.clear`. Every
+  radius can move along a track.
+- **Only what's seen.** An element wholly behind a solid rectangle isn't in the picture, so nothing is drawn or kept
+  for it. What an output keeps to draw an element with, a layer or a texture, is there while the element is in the
+  picture and gone with the first picture it isn't in.
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
   scene, another element's place (`.place(of:)`), one letter of a text (`.place(of:character:)`), or a mix of them, so it can move from its place in a stack to
   somewhere else along a track.
@@ -178,7 +190,12 @@ Blink is declarative: a scene says what is there and how it moves, and nothing e
 6. **What renderers read is data.** A track is a chain of moves a renderer can inspect and translate exactly, as the
    web turns moves into SVG curves; a function of time is the escape hatch, and is sampled.
 7. **Illegal states can't be written,** and effects live only in renderers.
-8. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; scenes
+8. **A thing is held as long as it's seen, and the compiler sees to it.** What an output keeps for an element can't be
+   copied and frees itself, and a stage owns it: there while the element is in the picture, dropped with the first
+   picture it isn't in. What's done outside Blink, drawing on an output, a page's sound, its video decoder, is asked
+   through a token that only a scope makes and that can't be kept, returned or sent out of it. `BlinkLayout` turns on
+   Swift's experimental `Lifetimes` feature for that; a package that uses Blink doesn't have to.
+9. **Words from motion and SwiftUI.** Elements become layers in a composition, as in After Effects and Lottie; scenes
    take SwiftUI's transitions; time is Fran's continuous time (Elliott and Hudak, 1997), with frames only where
    something is drawn.
 
