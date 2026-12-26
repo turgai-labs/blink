@@ -69,7 +69,9 @@ public enum SVGRenderer {
             backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
             scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass, layer: nil)
-        let faces = composition.typefaces.sorted { $0.name < $1.name }.map(Format.fontFace)
+        let faces = composition.typefaces.sorted { $0.name < $1.name }.map {
+            Format.fontFace($0, used: composition.glyphs(of: $0))
+        }
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         /// What's defined, and the background: once everything's drawn, as that's when its keyframes are known. One
         /// that's clear is there too, as Chrome works more on a drawing whose only marks move.

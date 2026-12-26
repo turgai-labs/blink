@@ -84,6 +84,10 @@ silent. The scene is as wide as what holds it; to cover a window instead, size i
 up under a page's navigation, say how far, in lengths: `.blink-scene { --blink-past-top: 4.5rem }`, and the same for
 `-right`, `-bottom` and `-left`. It shows that far and no further, so the browser holds no more of a drawing than that.
 
+A typeface given by its file goes into the drawing with only the glyphs the scene's text is set with, each keeping its
+number and its width: for a few words, a twentieth of the file. One given by its address isn't in the drawing at all:
+the page fetches it once, for every drawing that uses it.
+
 A scene that follows the page's scrolling comes in pieces. With `SceneScript.source` in the page once, after its scenes,
 only the pieces that can be seen where it's scrolled to are in the page, and the browser keeps nothing of the others;
 without it the scene looks the same, with all of them there. A video with several files,
