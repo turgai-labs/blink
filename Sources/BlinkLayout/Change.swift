@@ -74,7 +74,7 @@ extension Layer {
         isUnseen(during: stretch, on: timing, own: own(timing))
     }
 
-    /// The same on its own time: it's faded out, or all it holds or is painted with is.
+    /// The same on its own time: it's faded out or scaled to nothing, or all it holds or is painted with is.
     private func isUnseen(during stretch: ClosedRange<Moment>, on timing: Timing, own: Timing) -> Bool {
         func areUnseen(_ layers: [Layer]) -> Bool {
             layers.allSatisfy { $0.isUnseen(during: stretch, on: own) }
@@ -86,7 +86,11 @@ extension Layer {
                 false
             }
         }
-        if isAway(during: stretch, on: timing) || own.constant(of: opacity, during: stretch) == .unseen { return true }
+        if isAway(during: stretch, on: timing) || own.constant(of: opacity, during: stretch) == .unseen
+            || own.constant(of: scale, during: stretch)?.factor == 0
+        {
+            return true
+        }
         return switch content {
         case .group(let layers): areUnseen(layers)
         case .masked(let layers, let mask): areUnseen(layers) || areUnseen(mask)

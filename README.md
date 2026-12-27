@@ -93,6 +93,18 @@ later, as a run's does, the drawing draws with its typeface from the first frame
 until the text itself shows; a scene whose text is there from the start has none. Asking the browser to load the
 typeface doesn't do it. Measured in Safari.
 
+A drawing that plays is hidden, all of it, wherever nothing of its scene can be seen: before the first thing shows,
+after the last, and between. A browser keeps a surface as big as a drawing for one that's only empty, and none for one
+that's hidden. A scene with a background, or one that shows something all along, has nothing added. Where a page puts a
+drawing in a box of its own, it's that box the browser keeps a surface for, and only the page can hide it: a composition
+says when, in stretches of the scene's time found to an eighth of a second:
+
+```swift
+composition.shown   // [39.96s...60s]: nothing of it can be seen before
+```
+
+Measured in Safari.
+
 A scene that follows the page's scrolling comes in pieces. With `SceneScript.source` in the page once, after its scenes,
 only the pieces that can be seen where it's scrolled to are in the page, and the browser keeps nothing of the others;
 without it the scene looks the same, with all of them there. A video with several files,

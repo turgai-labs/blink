@@ -183,7 +183,8 @@ extension SVGRenderer.Drawing {
     /// doesn't clip at its own edge, as that box does it for all of them. A video's box is the scene's size in points, scaled to how wide the scene is, so what moves in it
     /// moves as in the drawings. A loop rests out of sight. What plays once doesn't: browsers differ in whether its
     /// time goes on meanwhile.
-    func page(_ pieces: [Piece], definitions: String) -> String {
+    /// The box all the pieces are in is hidden while nothing of the scene shows, as one drawing is: `there` is when.
+    func page(_ pieces: [Piece], definitions: String, there: [(Moment, String)]) -> String {
         let f = { Format.number($0) }
         let (width, height) = (f(scene.size.width.points), f(scene.size.height.points))
         var known: Set<String> = []
@@ -214,10 +215,23 @@ extension SVGRenderer.Drawing {
         func svg(_ drawn: String) -> String {
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(drawn)</svg>"
         }
-        let rests = if case .playing(.loop) = showing { " style=\"content-visibility:auto\"" } else { "" }
+        var (held, follows, hiding) = ([String](), "", "")
+        if case .playing(.loop) = showing { held.append("content-visibility:auto") }
+        if there.count > 1 {
+            let (name, rule) = CSSCourse(stepping: "visibility", there, length: length, layer: nil).keyframes(on: "div")
+            hiding = "<style>\(rule)</style>"
+            if let scrolling {
+                follows = " \(scrolling.className)"
+            } else {
+                let ends = if case .playing(.once) = showing { "both" } else { "infinite both" }
+                held.append("animation:\(Format.number(length.seconds))s linear \(ends)")
+            }
+            held.append("animation-name:\(name)")
+        }
+        let rests = held.isEmpty ? "" : " style=\"\(held.joined(separator: ";"))\""
         return
             "<div class=\"blink-scene\(followed)\" style=\"\(following)position:relative;container-type:inline-size;"
-            + "aspect-ratio:\(width)/\(height)\">\(style)<div class=\"blink-shown\"\(rests)><div class=\"blink-pieces\">"
+            + "aspect-ratio:\(width)/\(height)\">\(style)\(hiding)<div class=\"blink-shown\(follows)\"\(rests)><div class=\"blink-pieces\">"
             + svg(definitions + first)
             + rest.map { piece in
                 switch piece {

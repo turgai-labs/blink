@@ -83,6 +83,13 @@ extension Composition {
         stretches { stretch in layers.contains { !$0.layer.isUnseen(during: stretch) } }
     }
 
+    /// The stretches of the scene something of it can be seen in, in order and apart, to an eighth of a second: all of it
+    /// for a scene with a background, none for one where nothing ever shows. What an output goes by to have nothing of
+    /// a scene while there's nothing of it to see, and what holds a scene's drawing to do the same with what's its own.
+    public var shown: [ClosedRange<Moment>] {
+        scene.background.alpha == .unseen ? stretches(showing: layers.map { Held(layer: $0) }) : [whole]
+    }
+
     private func stretches(where holds: (ClosedRange<Moment>) -> Bool) -> [ClosedRange<Moment>] {
         var stretches: [ClosedRange<Moment>] = []
         func add(_ stretch: ClosedRange<Moment>) {

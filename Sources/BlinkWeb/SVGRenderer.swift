@@ -74,6 +74,7 @@ public enum SVGRenderer {
         let typefaces = scene.resources.typefaces.sorted { $0.name < $1.name }.map { ($0, composition.glyphs(of: $0)) }
         let faces = typefaces.map { Format.fontFace($0, used: $1) }
         let ready = typefaces.map { drawing.ready($0, used: $1, in: composition) }.joined()
+        let there = drawing.there(composition)
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         /// What's defined, and the background: once everything's drawn, as that's when its keyframes are known. One
         /// that's clear is there too, as Chrome works more on a drawing whose only marks move.
@@ -89,15 +90,19 @@ public enum SVGRenderer {
         if case .page = holder, composition.videos.isEmpty, backdrops.isEmpty,
             case let pieces = drawing.parted(composition), pieces.contains(where: \.isApart)
         {
-            markup = drawing.page(pieces, definitions: behind())
+            markup = drawing.page(pieces, definitions: behind(), there: there)
         } else if composition.videos.isEmpty {
             let drawn = composition.layers.map { drawing.layer($0, timing: .scene) }.joined()
-            markup =
-                "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\">\(behind())\(drawn)</svg>"
+            // The root first, as its own keyframes are gathered with the rest's; then what it holds, before it closes.
+            let root = element(
+                "svg",
+                [.plain("xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 \(width) \(height)\"")]
+                    + (there.count > 1 ? [drawing.stepping("visibility", there)] : []))
+            markup = root.dropLast("</svg>".count) + behind() + drawn + "</svg>"
         } else {
             drawing.checkVideos()
             let pieces = drawing.pieces(of: composition.layers, timing: .scene)
-            markup = drawing.page(pieces, definitions: behind())
+            markup = drawing.page(pieces, definitions: behind(), there: there)
         }
         return markup.replacing(Format.drawingName, with: Format.hash(markup))
     }
@@ -1155,6 +1160,21 @@ extension SVGRenderer {
             let closing = cut.map { $0 < end ? [($0, "none")] : [] } ?? []
             let steps = opening + closing
             return steps.count > 1 ? [stepping("display", steps)] : []
+        }
+
+        /// When a drawing that plays is hidden, all of it, and when it's there: hidden wherever nothing of its scene can
+        /// be seen. A browser keeps a surface as big as a drawing for one that's only empty, and none for one that's
+        /// hidden. Measured in Safari. One step, there, for a drawing that shows from its start to its end, for one
+        /// nothing ever shows in, and for a still.
+        func there(_ composition: Composition) -> [(Moment, String)] {
+            let shown = composition.shown
+            guard still == nil, !shown.isEmpty else { return [(.start, "visible")] }
+            var steps = shown[0].lowerBound > .start ? [(Moment.start, "hidden")] : []
+            for stretch in shown {
+                steps.append((stretch.lowerBound, "visible"))
+                if stretch.upperBound < end { steps.append((stretch.upperBound, "hidden")) }
+            }
+            return steps
         }
 
         /// A typeface drawn with from a drawing's first frame, by one of its letters nobody sees, until the scene's own text
