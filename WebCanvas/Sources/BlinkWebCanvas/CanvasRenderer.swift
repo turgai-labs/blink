@@ -242,7 +242,12 @@ struct CanvasOutput: ~Copyable, Output {
         let context = surface.context
         guard let (area, part) = try part(for: filtered) else { return }
         let held = try layer(for: part)
-        try draw(filtered.items, on: held, at: part, &stage)
+        // Glass's shape is what it holds as opaque as it is by itself: how faded it's shown is the finished glass's.
+        if case .glass = filtered.filter {
+            try draw(filtered.shape, on: held, at: part, &stage)
+        } else {
+            try draw(filtered.items, on: held, at: part, &stage)
+        }
         try surface.place()
         try context.setGlobalAlpha(1)
         switch filtered.filter {
@@ -257,11 +262,22 @@ struct CanvasOutput: ~Copyable, Output {
             if glass == nil { glass = try CanvasGlass(width: Int(size.width.points), height: Int(size.height.points)) }
             if var glass {
                 var own = kept.take() ?? CanvasGlass.Kept()
-                let (key, canvas) = (GlassMap.Key(filtered, look, in: area), held.canvas)
+                // Its shape is what it was while the glass is the same thing by itself, as big and turned the same way,
+                // wherever it is. The stage says the first; the rest is where it is.
+                let isSameShape: Bool =
+                    switch difference {
+                    case .same: true
+                    case .moved(.filtered(let was)):
+                        was.placement.scale == filtered.placement.scale
+                            && was.placement.rotation == filtered.placement.rotation
+                    case .new, .changed, .moved: false
+                    }
+                let canvas = held.canvas
                 do throws(JSException) {
                     try withEffect(Glazing(), by: &glass) { (glazing) throws(JSException) in
                         try glazing.draw(
-                            look, key: key, shape: canvas, at: (Int(part.x), Int(part.y)), behind: context, in: area,
+                            look, sameShape: isSameShape, shape: canvas, at: (Int(part.x), Int(part.y)),
+                            behind: context, in: area, shown: filtered.opacity,
                             with: &own)
                     }
                     kept = consume own

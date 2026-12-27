@@ -85,11 +85,12 @@ public struct Stage<O: Output & ~Copyable>: ~Copyable {
 
     /// Draws a picture. Asked for through a token for showing: `withEffect(Showing(), by: &stage)`.
     mutating func draw(_ picture: Picture) throws(O.Failure) {
+        let isAfterWhole = last != nil
         last = nil
         try output.start(picture)
         defer { output.finish() }
         // What the picture no longer has goes once it's started, so an output that gathers its changes has these too.
-        held.show(picture)
+        held.show(picture, after: isAfterWhole)
         try held.draw(picture.items.all, on: &output)
         last = picture
     }
@@ -97,15 +98,16 @@ public struct Stage<O: Output & ~Copyable>: ~Copyable {
     /// What's kept for the picture's items, as one drawing has it.
     public struct Held: ~Copyable {
         private var kept = Owned<Identity, O.Kept>()
-        /// The picture being drawn.
+        /// The picture being drawn, and the last one, when that was drawn all through.
         private var items: [Picture.Item] = []
+        private var last: [Picture.Item]?
         /// Every item of the last picture, and those of this one drawn so far.
         private var (before, drawn): ([Identity: Picture.Item], [Identity: Picture.Item]) = ([:], [:])
 
         fileprivate init() {}
 
-        fileprivate mutating func show(_ picture: Picture) {
-            items = picture.items.all
+        fileprivate mutating func show(_ picture: Picture, after isAfterWhole: Bool) {
+            (last, items) = (isAfterWhole ? items : nil, picture.items.all)
             (before, drawn) = (drawn, [:])
             guard !kept.isEmpty else { return }
             var seen: Set<Identity> = []
@@ -123,6 +125,14 @@ public struct Stage<O: Output & ~Copyable>: ~Copyable {
         /// can't look at what it's drawn.
         public mutating func draw(before identity: Identity, on output: inout O) throws(O.Failure) {
             try draw(Picture.items(items, before: identity), on: &output)
+        }
+
+        /// Whether what's behind a thing, where it is, is what it was in the last picture: for a thing made from
+        /// what's behind it, which is as it was only when that is too. Not known after a picture that wasn't drawn all
+        /// through.
+        public func isBehindSame(_ identity: Identity) -> Bool {
+            guard let last else { return false }
+            return Picture.behind(items, identity) == Picture.behind(last, identity)
         }
 
         /// The same, of only what's behind it where it is.

@@ -66,7 +66,7 @@
             // Its items as one picture, which SwiftUI blurs or shadows: the filter goes on the context the layer is
             // drawn into, as on the layer's own it would work on each item alone.
             switch filtered.filter {
-            case .glass(let look): return draw(glass: filtered, look, with: &kept, on: &stage)
+            case .glass(let look): return draw(glass: filtered, look, difference, with: &kept, on: &stage)
             case .blur(let radius): filtering.addFilter(.blur(radius: radius.points))
             case .shadow(let color, let radius, let offset):
                 filtering.addFilter(
@@ -90,18 +90,28 @@
         /// in itself: a glass that only moves keeps its map.
         private mutating func draw(
             glass filtered: BlinkLayout.Picture.Filtered, _ look: BlinkLayout.Picture.Glass,
-            with kept: inout GlassMade?, on stage: inout Stage<ContextOutput>.Held
+            _ difference: BlinkLayout.Picture.Difference, with kept: inout GlassMade?,
+            on stage: inout Stage<ContextOutput>.Held
         ) {
             guard drawsGlass, let context, let picture, let area = BlinkLayout.Picture.area(of: filtered, look) else {
                 return
             }
             let rect = CGRect(
                 x: area.origin.x, y: area.origin.y, width: area.size.width.points, height: area.size.height.points)
-            let key = GlassMap.Key(filtered, look, in: area)
-            if let known = kept, known.key == key {
+            // Its map is what it was while the glass is the same thing by itself, as big and turned the same way,
+            // wherever it is. The stage says the first; the rest is where it is.
+            let isSameShape: Bool =
+                switch difference {
+                case .same: true
+                case .moved(.filtered(let was)):
+                    was.placement.scale == filtered.placement.scale
+                        && was.placement.rotation == filtered.placement.rotation
+                case .new, .changed, .moved: false
+                }
+            if isSameShape, let known = kept {
                 kept = known.moved(to: rect)
             } else {
-                kept = Self.map(of: picture.only(filtered.items), look, in: rect, key: key, decoded: decoded)
+                kept = Self.map(of: picture.only(filtered.shape), look, in: rect, decoded: decoded)
             }
             guard let made = kept else { return }
             let background = picture.background
@@ -169,7 +179,7 @@
 
         /// A glass's map, from its own drawing's opacity in its area.
         private static func map(
-            of shape: BlinkLayout.Picture, _ look: BlinkLayout.Picture.Glass, in rect: CGRect, key: GlassMap.Key,
+            of shape: BlinkLayout.Picture, _ look: BlinkLayout.Picture.Glass, in rect: CGRect,
             decoded: Decoded
         ) -> GlassMade? {
             let renderer = ImageRenderer(
@@ -220,20 +230,19 @@
             guard let bent = image(bending, .noneSkipLast), let lined = image(outline, .premultipliedLast) else {
                 return nil
             }
-            return GlassMade(key: key, bending: bent, outline: lined, rect: rect, inner: map.inner)
+            return GlassMade(bending: bent, outline: lined, rect: rect, inner: map.inner)
         }
     }
 
     /// A glass's map, as images SwiftUI draws with, where it lies in the scene, and how big the glass is.
     struct GlassMade {
-        let key: GlassMap.Key
         let bending: SwiftUI.Image
         let outline: SwiftUI.Image
         let rect: CGRect
         let inner: Double
 
         func moved(to rect: CGRect) -> GlassMade {
-            GlassMade(key: key, bending: bending, outline: outline, rect: rect, inner: inner)
+            GlassMade(bending: bending, outline: outline, rect: rect, inner: inner)
         }
     }
 #endif

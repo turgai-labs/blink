@@ -88,8 +88,8 @@ struct ChangesTests {
             return
         }
         let across = Self.keying.keys(followed.map(\.x).onScene(.none), timing: .scene)
-        // The run is a layer 20 wide in the middle of the scene, and the points are in its space.
-        #expect(Set(across.values) == [290, 490])
+        // A run is a time of its own, not a space: the points are the scene's.
+        #expect(Set(across.values) == [100, 300])
         #expect(
             followed.onScene(.none).changes.jumps.contains(Self.ms(1510))
                 && followed.onScene(.none).changes.jumps.contains(Self.ms(1520)))

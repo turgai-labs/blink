@@ -29,7 +29,7 @@ struct CoveredTests {
             },
             composition {
                 Rectangle().size(dot).fill(.white).at(Point(x: 100, y: 100))
-                Run(from: .start + .seconds(1), end: .after(.seconds(1))) { wall.at(Point(x: 0, y: 25)) }
+                Run(from: .start + .seconds(1), end: .after(.seconds(1))) { wall.at(Point(x: 100, y: 100)) }
             },
             composition {
                 Rectangle().size(dot).fill(.white).at(Point(x: 100, y: 100))

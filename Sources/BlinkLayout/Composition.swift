@@ -939,12 +939,24 @@ public struct Picture: Hashable, Sendable {
     /// Items drawn as one picture, with a filter on it.
     public struct Filtered: Hashable, Sendable {
         public let identity: Identity
-        public let items: Items
+        /// What it holds as it is by itself, in its own space, and where that is in the scene and how opaque: apart,
+        /// as a shape's are. One that only moves holds what it held.
+        public let own: Items
+        public let placement: Placement
+        public let opacity: Opacity
         public let filter: Filter
 
-        init(identity: Identity, items: [Item], filter: Filter) {
-            (self.identity, self.items, self.filter) = (identity, Items(items), filter)
+        init(identity: Identity, own: [Item], placement: Placement, opacity: Opacity, filter: Filter) {
+            (self.identity, self.own, self.placement) = (identity, Items(own), placement)
+            (self.opacity, self.filter) = (opacity, filter)
         }
+
+        /// What it holds where it is in the scene: each placed, when it's asked for.
+        public var items: Items { Items(own.all.map { $0.placed(by: placement, opacity) }) }
+
+        /// The same where it is, as opaque as it is by itself: what its shape is, however faded it's shown. How
+        /// faded that is, is how much of the finished picture shows, not what the picture is made from.
+        public var shape: Items { Items(own.all.map { $0.placed(by: placement, .solid) }) }
     }
 
     /// A video that shows in a picture: which moment of its clip, for the item it's in.
@@ -998,14 +1010,14 @@ public struct Picture: Hashable, Sendable {
                 kept.append(
                     .masked(
                         Masked(
-                            identity: masked.identity, items: Self.items(masked.items.all, before: identity),
-                            mask: masked.mask.all)))
+                            identity: masked.identity, own: Self.items(masked.own.all, before: identity),
+                            through: masked.through.all, placement: masked.placement, opacity: masked.opacity)))
             case .filtered(let filtered):
                 kept.append(
                     .filtered(
                         Filtered(
-                            identity: filtered.identity, items: Self.items(filtered.items.all, before: identity),
-                            filter: filtered.filter)))
+                            identity: filtered.identity, own: Self.items(filtered.own.all, before: identity),
+                            placement: filtered.placement, opacity: filtered.opacity, filter: filtered.filter)))
             case .rectangle, .text, .path: break
             }
             return kept
@@ -1119,12 +1131,22 @@ public struct Picture: Hashable, Sendable {
     /// Items showing only where the mask's items are opaque, and as opaque as they are.
     public struct Masked: Hashable, Sendable {
         public let identity: Identity
-        public let items: Items
-        public let mask: Items
+        /// What it holds and what it shows through, each as it is by itself, in the masked thing's own space; and
+        /// where that is in the scene and how opaque what it holds is.
+        public let own: Items
+        public let through: Items
+        public let placement: Placement
+        public let opacity: Opacity
 
-        init(identity: Identity, items: [Item], mask: [Item]) {
-            (self.identity, self.items, self.mask) = (identity, Items(items), Items(mask))
+        init(identity: Identity, own: [Item], through: [Item], placement: Placement, opacity: Opacity) {
+            (self.identity, self.own, self.through) = (identity, Items(own), Items(through))
+            (self.placement, self.opacity) = (placement, opacity)
         }
+
+        /// What it holds where it is in the scene, and its mask there: the mask as opaque as it is by itself, since
+        /// that's all it shows through.
+        public var items: Items { Items(own.all.map { $0.placed(by: placement, opacity) }) }
+        public var mask: Items { Items(through.all.map { $0.placed(by: placement, .solid) }) }
     }
 
     /// A picture where it's drawn in the scene, and how far it's turned around its middle.
@@ -1404,10 +1426,21 @@ public struct Picture: Hashable, Sendable {
     /// A layer's items with only the first so many of its filters on them, at its own moment.
     private static func add(
         _ layer: Layer, filtered filters: Int, at moment: Moment, scene: Moment, _ evaluation: inout Evaluation,
-        in space: Space, to items: inout [Item], _ memory: inout Memory?, isStill: Bool
+        in space: Space, by itself: Space? = nil, to items: inout [Item], _ memory: inout Memory?, isStill: Bool
     ) {
         let inputs = evaluation.inputs
         func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
+        // Where its own space is: worked out from where it is in what holds it, or given, when what's wanted is the
+        // layer by itself for something that holds it apart from where it is.
+        let inner =
+            itself
+            ?? space.inside(
+                at: layer.position.value(own: moment, scene: scene, in: &evaluation),
+                anchor: layer.anchor.value(own: moment, scene: scene, in: &evaluation),
+                scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
+        // What can't be seen, faded out or scaled to nothing, isn't in the picture, nor anything it holds: an output draws
+        // and keeps only what is. What's placed by it finds it in the scene's space all the same.
+        guard inner.opacity != .unseen, inner.scale.factor > 0 else { return }
         // Its last filter is on the picture of all it is with the filters before it.
         if filters > 0 {
             let filter = layer.filters[filters - 1]
@@ -1428,25 +1461,21 @@ public struct Picture: Hashable, Sendable {
                     .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
                 }
             var held: [Item] = []
-            // What a filter holds is a list of its own: remembered with the layer, not by itself.
+            // What a filter holds is a list of its own: remembered with the layer, not by itself. And it's the layer by
+            // itself, in its own space: where that is, is the filtered thing's to say.
             var none: Memory?
             add(
-                layer, filtered: filters - 1, at: moment, scene: scene, &evaluation, in: space, to: &held, &none,
-                isStill: false)
+                layer, filtered: filters - 1, at: moment, scene: scene, &evaluation, in: space, by: .scene, to: &held,
+                &none, isStill: false)
             guard !held.isEmpty else { return }
             items.append(
                 .filtered(
                     Filtered(
-                        identity: layer.identity.appending(.filter(filters - 1)), items: held, filter: resolved)))
+                        identity: layer.identity.appending(.filter(filters - 1)), own: held,
+                        placement: Placement(origin: inner.origin, scale: inner.scale.factor, rotation: inner.rotation),
+                        opacity: inner.opacity, filter: resolved)))
             return
         }
-        let inner = space.inside(
-            at: layer.position.value(own: moment, scene: scene, in: &evaluation),
-            anchor: layer.anchor.value(own: moment, scene: scene, in: &evaluation),
-            scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
-        // What can't be seen, faded out or scaled to nothing, isn't in the picture, nor anything it holds: an output draws
-        // and keeps only what is. What's placed by it finds it in the scene's space all the same.
-        guard inner.opacity != .unseen, inner.scale.factor > 0 else { return }
         switch layer.content {
         case .text, .line, .shape:
             // What it is, is its own: worked out in its own space, and kept while nothing of it changes. Where it is,
@@ -1459,13 +1488,18 @@ public struct Picture: Hashable, Sendable {
             let holdsStill = isStill && (memory?.holdsStill(layer) ?? false)
             add(layers, at: moment, scene: scene, &evaluation, in: inner, to: &items, &memory, isStill: holdsStill)
         case .masked(let layers, let mask):
+            // What it holds and its mask by themselves, in its own space: where that is, is the masked thing's to say.
             // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
-            let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
-            let seen = Self.items(layers, at: moment, scene: scene, &evaluation, in: inner)
+            let seen = Self.items(layers, at: moment, scene: scene, &evaluation, in: .scene)
             guard !seen.isEmpty else { return }
-            let through = Self.items(mask, at: moment, scene: scene, &evaluation, in: masking)
+            let through = Self.items(mask, at: moment, scene: scene, &evaluation, in: .scene)
             guard !through.isEmpty else { return }
-            items.append(.masked(Masked(identity: layer.identity, items: seen, mask: through)))
+            items.append(
+                .masked(
+                    Masked(
+                        identity: layer.identity, own: seen, through: through,
+                        placement: Placement(origin: inner.origin, scale: inner.scale.factor, rotation: inner.rotation),
+                        opacity: inner.opacity)))
         }
     }
 }
@@ -1475,6 +1509,11 @@ extension Picture.Item {
     /// and as opaque. What holds other things is placed by placing them.
     func placed(in space: Picture.Space) -> Picture.Item {
         func turned(_ own: Angle) -> Angle { .radians(space.rotation.radians + own.radians) }
+        /// Where a thing's own space is in the scene, when it was somewhere in this space.
+        func within(_ own: Picture.Placement) -> Picture.Placement {
+            Picture.Placement(
+                origin: space.point(own.origin), scale: space.scale.factor * own.scale, rotation: turned(own.rotation))
+        }
         func placed(_ stroke: Picture.Stroke?) -> Picture.Stroke? {
             stroke.map { Picture.Stroke(width: $0.width.scaled(space.scale), cap: $0.cap, from: $0.from, to: $0.to) }
         }
@@ -1510,12 +1549,28 @@ extension Picture.Item {
         case .path(let path):
             return .path(
                 Picture.PaintedPath(
-                    identity: path.identity, own: path.own,
-                    placement: Picture.Placement(
-                        origin: space.origin, scale: space.scale.factor, rotation: space.rotation),
+                    identity: path.identity, own: path.own, placement: within(path.placement),
                     paint: placed(path.paint), stroke: placed(path.stroke), opacity: space.opacity * path.opacity))
-        case .masked, .filtered: return self
+        case .masked(let masked):
+            return .masked(
+                Picture.Masked(
+                    identity: masked.identity, own: masked.own.all, through: masked.through.all,
+                    placement: within(masked.placement), opacity: space.opacity * masked.opacity))
+        case .filtered(let filtered):
+            // Its filter is as big as the scene makes it already.
+            return .filtered(
+                Picture.Filtered(
+                    identity: filtered.identity, own: filtered.own.all, placement: within(filtered.placement),
+                    opacity: space.opacity * filtered.opacity, filter: filtered.filter))
         }
+    }
+
+    /// The same, by where a thing that holds it is and how opaque that is.
+    func placed(by placement: Picture.Placement, _ opacity: Opacity) -> Picture.Item {
+        placed(
+            in: Picture.Space(
+                origin: placement.origin, scale: Scale(clamping: placement.scale), rotation: placement.rotation,
+                opacity: opacity))
     }
 
     /// Where it is, for a thing that's drawn itself: a path's own space, or the centre of a box or of text with how
@@ -1525,7 +1580,8 @@ extension Picture.Item {
         case .path(let path): path.placement
         case .rectangle(let box): Picture.Placement(origin: box.center, scale: box.scale, rotation: box.rotation)
         case .text(let text): Picture.Placement(origin: text.center, scale: text.scale, rotation: text.rotation)
-        case .masked, .filtered: nil
+        case .masked(let masked): masked.placement
+        case .filtered(let filtered): filtered.placement
         }
     }
 
@@ -1550,6 +1606,8 @@ extension Picture.Item {
                 && same(was.stroke, was.scale, now.stroke, now.scale)
         case (.text(let was), .text(let now)):
             return was.string == now.string && was.font == now.font && was.color == now.color
+        case (.masked(let was), .masked(let now)): return was.own == now.own && was.through == now.through
+        case (.filtered(let was), .filtered(let now)): return was.own == now.own && was.filter == now.filter
         default: return false
         }
     }

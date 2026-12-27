@@ -52,7 +52,6 @@
 
         /// A glass's shape: what it's made for, how big in pixels, and where it was within its first pixel when made.
         fileprivate struct Shaped {
-            let key: GlassMap.Key
             let size: (width: Int, height: Int)
             let phase: (x: Double, y: Double)
             let shape: Glazing.Shape
@@ -299,7 +298,7 @@
             throws
         {
             if case .glass(let look) = filtered.filter {
-                return try draw(glass: filtered, look, with: &kept, on: &stage)
+                return try draw(glass: filtered, look, difference, with: &kept, on: &stage)
             }
             let bounds = parent.bounds
             let holder = made(for: .filtered(filtered), before: nil, with: &kept) { made in
@@ -340,16 +339,34 @@
         /// else made again from its own drawing alone, on black and on white, where it is as opaque as the two are alike:
         /// Core Animation's offscreen frames are opaque, so its own alpha can't say.
         private mutating func draw(
-            glass filtered: Picture.Filtered, _ look: Picture.Glass, with kept: inout Kept?,
-            on stage: inout Stage<LayerOutput>.Held
+            glass filtered: Picture.Filtered, _ look: Picture.Glass, _ difference: Picture.Difference,
+            with kept: inout Kept?, on stage: inout Stage<LayerOutput>.Held
         ) throws {
-            let layer = made(for: .filtered(filtered), before: nil, with: &kept) { made in
+            let item = Picture.Item.filtered(filtered)
+            let (layer, before) = made(for: item, before: difference.before(item), with: &kept) { made in
                 if case .glass(let layer) = made { layer } else { nil }
             } _: {
                 let layer = CALayer()
                 layer.contentsGravity = .resize
                 return (layer, .glass(layer))
-            }.layer
+            }
+            // It's as it was, and so is what's behind it: what was drawn of it is it still.
+            if before == item, layer.contents != nil, stage.isBehindSame(filtered.identity) {
+                glazes = true
+                settle(layer)
+                return
+            }
+            // Whether its shape is what it was: it is while the glass is the same thing by itself, as big and turned
+            // the same way, wherever it is. The stage says the first; the rest is where it is.
+            let was: Picture.Filtered? = if case .filtered(let was)? = before { was } else { nil }
+            let isSameShape: Bool =
+                switch difference {
+                case .same: before != nil
+                case .moved:
+                    was?.placement.scale == filtered.placement.scale
+                        && was?.placement.rotation == filtered.placement.rotation
+                case .new, .changed: false
+                }
             // Not showing yet: what it was isn't behind what it becomes.
             (layer.frame, layer.contents) = (.zero, nil)
             defer { settle(layer) }
@@ -362,10 +379,12 @@
             render(on: ground, in: part)
             begin()
             let behind = try glazing.copy(target, part)
-            let key = GlassMap.Key(filtered, look, in: area)
             let shape: Glazing.Shape
             let offset: (x: Double, y: Double)
-            if let known = kept?.shape, known.key == key, known.size == (part.width, part.height) {
+            // Its shape is its own: all of it, as big as it is, whether it's in the frame or reaches past it. So a glass
+            // that only moves keeps its shape however far it goes, and each frame reads the part of it that's there.
+            let whole = Picture.pixels(of: area, at: scale)
+            if isSameShape, let known = kept?.shape, known.size == (whole.width, whole.height) {
                 (shape, offset) = (known.shape, (phase.x - known.phase.x, phase.y - known.phase.y))
             } else {
                 // Its own drawing alone: all else is out of sight while it's drawn, and back after.
@@ -377,25 +396,50 @@
                     for layer in others { layer.isHidden = false }
                     (shown, parent, place) = (others, outer, drawn)
                 }
-                try stage.draw(filtered.items, on: &self)
-                render(on: CGColor(gray: 0, alpha: 1), in: part)
-                let onBlack = try glazing.copy(target, part)
-                begin()
-                render(on: CGColor(gray: 1, alpha: 1), in: part)
-                let onWhite = try glazing.copy(target, part)
-                begin()
+                try stage.draw(filtered.shape, on: &self)
+                // Gathered once on black and once on white.
+                let onBlack = try glazing.surface(like: target, width: whole.width, height: whole.height)
+                let onWhite = try glazing.surface(like: target, width: whole.width, height: whole.height)
+                // All of it in the frame, it's drawn where it is. Reaching past the frame, it's drawn a frame's worth
+                // at a time, each slid into the frame.
+                let fits =
+                    whole.x >= 0 && whole.y >= 0 && whole.x + whole.width <= width && whole.y + whole.height <= height
+                let (across, down) = (fits ? whole.width : width, fits ? whole.height : height)
+                for top in stride(from: 0, to: whole.height, by: down) {
+                    for left in stride(from: 0, to: whole.width, by: across) {
+                        let piece = (
+                            x: fits ? whole.x : 0, y: fits ? whole.y : 0, width: min(across, whole.width - left),
+                            height: min(down, whole.height - top)
+                        )
+                        if !fits {
+                            content.sublayerTransform = CATransform3DMakeTranslation(
+                                -Double(whole.x + left) / scale, -Double(whole.y + top) / scale, 0)
+                        }
+                        render(on: CGColor(gray: 0, alpha: 1), in: piece)
+                        glazing.copy(target, piece, onto: onBlack, at: (left, top))
+                        begin()
+                        render(on: CGColor(gray: 1, alpha: 1), in: piece)
+                        glazing.copy(target, piece, onto: onWhite, at: (left, top))
+                        begin()
+                    }
+                }
+                content.sublayerTransform = CATransform3DIdentity
                 guard let made = try glazing.shape(look, onBlack: onBlack, onWhite: onWhite, scale: scale) else {
                     return
                 }
+                // Where its area's corner is in the first of its pixels: what it's moved from after.
+                let made0 = (x: area.origin.x * scale - Double(whole.x), y: area.origin.y * scale - Double(whole.y))
                 // Taken out and put back, as changing it where it is would keep the shape it had.
                 if var own = kept.take() {
-                    own.shape = Shaped(key: key, size: (part.width, part.height), phase: phase, shape: made)
+                    own.shape = Shaped(size: (whole.width, whole.height), phase: made0, shape: made)
                     kept = consume own
                 }
-                (shape, offset) = (made, (0, 0))
+                (shape, offset) = (made, (phase.x - made0.x, phase.y - made0.y))
             }
             layer.contents = try glazing.glass(
                 look, behind: behind, shape: shape, offset: offset, scale: scale, colorSpace: colorSpace)
+            // How faded it is, is how much of the finished glass shows.
+            layer.opacity = Float(filtered.opacity.value)
             layer.frame = CGRect(
                 x: Double(part.x) / scale, y: Double(part.y) / scale, width: Double(part.width) / scale,
                 height: Double(part.height) / scale)

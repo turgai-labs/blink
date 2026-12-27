@@ -46,6 +46,9 @@ extension Composition {
             corner = { frame, along in Point(x: alignment.share * (size.width.points - frame.width.points), y: along) }
             length = { $0.height.points }
         }
+        // A run in a line of things holds its own in the same line: they take their places as they would with no run
+        // around them, one after another, as far apart and lined up the same way.
+        let nodes = nodes.map { $0.inLine(direction, spacing: spacing) }
         var along = 0.0
         return nodes.enumerated().map { place, node in
             let frame = frame(node, offered: .zero, font: font, measure)
@@ -289,7 +292,16 @@ extension Composition {
             return drawn.size.extent.value(at: .start, .none).size(filling: room)
         case .audio: return .zero
         case .camera: return room
-        case .group(let nodes), .run(_, let nodes), .part(_, let nodes):
+        case .run(_, let nodes):
+            // A run is a time of its own, not a space: it's as big as the room it's offered, so what it holds is
+            // where it would be with no run around it. Offered none, as in a line of things, it's as big as they are.
+            let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
+            return Size(
+                width: room.width > .zero
+                    ? room.width : Distance(clamping: frames.map({ $0.width.points }).max() ?? 0),
+                height: room.height > .zero
+                    ? room.height : Distance(clamping: frames.map({ $0.height.points }).max() ?? 0))
+        case .group(let nodes), .part(_, let nodes):
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             return Size(
                 width: Distance(clamping: frames.map({ $0.width.points }).max() ?? 0),
@@ -303,6 +315,7 @@ extension Composition {
                 width: width ?? Distance(clamping: frames.map({ $0.width.points }).max() ?? 0),
                 height: height ?? Distance(clamping: frames.map({ $0.height.points }).max() ?? 0))
         case .stack(let direction, let spacing, let nodes):
+            let nodes = nodes.map { $0.inLine(direction, spacing: spacing) }
             let frames = nodes.map { frame($0, offered: .zero, font: font, measure) }
             let spaces = spacing.points * Double(max(0, nodes.count(where: { $0.takesRoom }) - 1))
             let (widths, heights) = (frames.map({ $0.width.points }), frames.map({ $0.height.points }))

@@ -80,8 +80,7 @@ struct LivesTests {
         composition {
             Rectangle().size(dot).fill(.white).at(Point(x: 100, y: 100))
             Run(from: .start + .seconds(1), end: .after(.seconds(1))) {
-                // In a run it's placed by its corner.
-                Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 0, y: 25))
+                Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 100, y: 100))
             }
         }
     }
@@ -175,7 +174,7 @@ struct LivesTests {
             Scene(size: Size(width: 400, height: 200), length: .seconds(3)) {
                 Rectangle().size(Self.dot).fill(.white).at(Point(x: 100, y: 100))
                 Run(from: .start, end: .after(.seconds(3))) {
-                    Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 0, y: 25))
+                    Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 100, y: 100))
                 }
             }, measure: CompositionTests.measure)
         #expect(composition.picture(at: Self.at(2.9)).everyItem.count == 1)
@@ -209,6 +208,92 @@ struct LivesTests {
             }
         }
         #expect(time(.seconds(1000)) < time(.seconds(1)) * 4 + .milliseconds(50))
+    }
+
+    /// A run is a time of its own and not a space: with a run around them that starts with the scene, things are
+    /// where they are with none. Placed by a point, sized by a stack, one of a line, a wide thing beside a small one,
+    /// under a mask, and a run in a run.
+    @Test func aRunLeavesThingsWhereTheyAre() {
+        @ElementBuilder func things() -> Elements {
+            Rectangle().size(Self.dot).fill(.white).at(Point(x: 300, y: 40))
+            Rectangle().size(Size(width: 900, height: 30)).fill(.white).at(Point(x: 120, y: 150))
+            Circle().size(Self.dot).fill(.white)
+            Stack(.layered) {
+                Rectangle().size(Size(width: 60, height: 40)).fill(.white)
+                Circle().size(Self.dot).fill(.black).at(Point(x: 10, y: 10))
+            }
+            .at(Point(x: 80, y: 60))
+            Rectangle().size(Size(width: 50, height: 50)).fill(.white).at(Point(x: 350, y: 150))
+                .mask { Circle().size(Size(width: 30, height: 30)) }
+        }
+        func rectangles(_ composition: Composition) -> [Rect] {
+            composition.picture(at: Self.at(1)).everyItem.compactMap(\.reach)
+        }
+        let plain = rectangles(Self.composition { things() })
+        #expect(rectangles(Self.composition { Run(from: .start) { things() } }) == plain)
+        #expect(rectangles(Self.composition { Run(from: .start) { Run(from: .start) { things() } } }) == plain)
+        // One of a line of things: each of its own takes its place in the line.
+        func line(@ElementBuilder _ middle: () -> Elements) -> [Rect] {
+            rectangles(
+                Self.composition {
+                    Stack(.horizontal, spacing: 10) {
+                        Rectangle().size(Self.dot).fill(.white)
+                        middle()
+                        Circle().size(Self.dot).fill(.white)
+                    }
+                })
+        }
+        @ElementBuilder func pair() -> Elements {
+            Rectangle().size(Size(width: 40, height: 30)).fill(.white)
+            Rectangle().size(Size(width: 30, height: 50)).fill(.white)
+        }
+        #expect(line { Run(from: .start) { pair() } } == line { pair() })
+        // One under another, the same.
+        func column(@ElementBuilder _ middle: () -> Elements) -> [Rect] {
+            rectangles(
+                Self.composition {
+                    Stack(.vertical, spacing: 6) {
+                        Circle().size(Self.dot).fill(.white)
+                        middle()
+                        Rectangle().size(Self.dot).fill(.white)
+                    }
+                })
+        }
+        #expect(column { Run(from: .start) { pair() } } == column { pair() })
+        #expect(column { Run(from: .start) { Run(from: .start) { pair() } } } == column { pair() })
+    }
+
+    /// What a run is given goes to each thing it holds, as what a group is given does: where it is, how big, how
+    /// turned and how opaque, the room around it, a frame, and a mask.
+    @Test func whatARunIsGivenGoesToEachThingItHolds() {
+        @ElementBuilder func things() -> Elements {
+            Rectangle().size(Size(width: 40, height: 30)).fill(.white).at(Point(x: 300, y: 40))
+            Circle().size(Self.dot).fill(.white)
+            Rectangle().size(Size(width: 900, height: 30)).fill(.white)
+        }
+        func drawn(_ composition: Composition) -> [Picture.Item] { composition.picture(at: Self.at(1)).everyItem }
+        func same(_ one: Composition, _ other: Composition) -> Bool {
+            // The things are the same; what each is known by has the run in it or doesn't.
+            let (ones, others) = (drawn(one), drawn(other))
+            return ones.count == others.count
+                && zip(ones, others).allSatisfy { $0.reach == $1.reach && $0.placement == $1.placement }
+        }
+        #expect(
+            same(
+                Self.composition { Run(from: .start) { things() }.scale(1.5).rotation(.degrees(20)).opacity(0.5) },
+                Self.composition { Group { things() }.scale(1.5).rotation(.degrees(20)).opacity(0.5) }))
+        #expect(
+            same(
+                Self.composition { Run(from: .start) { things() }.at(Point(x: 120, y: 90)) },
+                Self.composition { Group { things() }.at(Point(x: 120, y: 90)) }))
+        #expect(
+            same(
+                Self.composition { Run(from: .start) { things() }.padding(12).frame(width: 200) },
+                Self.composition { Group { things() }.padding(12).frame(width: 200) }))
+        #expect(
+            same(
+                Self.composition { Run(from: .start) { things() }.mask { Circle().size(Self.dot) } },
+                Self.composition { Group { things() }.mask { Circle().size(Self.dot) } }))
     }
 
     /// A thing is in a picture only inside a life of its own, and all through one but at the moment it comes.

@@ -144,6 +144,21 @@ public struct Node: Element {
     /// The node, everything it was given kept, holding something else.
     func replacing(_ content: Content) -> Node { changed { $0.content = content } }
 
+    /// The node given something, or each thing a run holds given it, a run inside a run's too.
+    func each(_ give: (Node) -> Node) -> Node {
+        guard case .run(let window, let held) = content else { return give(self) }
+        return replacing(.run(window, held.map { $0.each(give) }))
+    }
+
+    /// A run that's one of a line of things, holding its own in a line like it: as far apart, lined up the same way.
+    /// Anything else is itself.
+    package func inLine(_ direction: Stack.Direction, spacing: Distance) -> Node {
+        guard case .run(let window, let held) = content else { return self }
+        // On top of each other there's no line: a run there is as big as the room, as anywhere.
+        if case .layered = direction { return self }
+        return replacing(.run(window, [Node(.stack(direction, spacing: spacing, held))]))
+    }
+
     func changed(_ change: (inout Node) -> Void) -> Node {
         var node = self
         change(&node)
@@ -271,8 +286,9 @@ public struct Node: Element {
 /// What every element can be given, after what's its own. Each applies to every node the element is: one for most
 /// elements, each of a group's, as SwiftUI's modifiers on a group apply to each view in it.
 extension Element {
-    /// The element with something given to each of its nodes.
-    func eachNode(_ give: (Node) -> Node) -> Elements { Elements(_nodes.map(give)) }
+    /// The element with something given to each of its nodes. A run is a time and not a thing in space, so what it's
+    /// given goes to each thing it holds, as what a group is given does.
+    func eachNode(_ give: (Node) -> Node) -> Elements { Elements(_nodes.map { $0.each(give) }) }
 
     /// Where the element is: by default, the place layout gives it.
     public func at(_ placement: some AnimatedConvertible<Placement>, anchor: Anchor = .center) -> some Element {

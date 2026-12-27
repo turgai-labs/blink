@@ -66,11 +66,11 @@ final class CanvasGlass {
         init() {}
     }
 
-    /// A glass's shape: what it's made for, how big in pixels, where it was within its first pixel when made, and the
-    /// radius in points of the biggest circle inside it.
+    /// A glass's shape: how big in pixels, whether that's all of the glass or only what of it was on the canvas, where
+    /// it was within its first pixel when made, and the radius in points of the biggest circle inside it.
     fileprivate struct Shape {
-        let key: GlassMap.Key
         let size: (Int, Int)
+        let isWhole: Bool
         let phase: (x: Double, y: Double)
         let inner: Double
     }
@@ -107,11 +107,11 @@ final class CanvasGlass {
     }
 
     /// Draws glass in the shape of what's drawn on `shape`, whose corner is at `corner` of the scene, over what's drawn
-    /// on `behind`, the canvas `context` draws on: its shape's textures kept while its key holds, every pass in the
-    /// glass's area alone.
+    /// on `behind`, the canvas `context` draws on: its shape's textures kept while the glass is the shape it was, every
+    /// pass in the glass's area alone.
     fileprivate func draw(
-        _ look: Picture.Glass, key: GlassMap.Key, shape: CanvasElement, at corner: (x: Int, y: Int),
-        behind: CanvasContext, in glassArea: Rect, with kept: inout Kept
+        _ look: Picture.Glass, sameShape isSameShape: Bool, shape: CanvasElement, at corner: (x: Int, y: Int),
+        behind: CanvasContext, in glassArea: Rect, shown opacity: Opacity, with kept: inout Kept
     ) throws(JSException) {
         let optics = GlassOptics(look.variant)
         let point = look.scale
@@ -122,11 +122,18 @@ final class CanvasGlass {
         let phase = (x: glassArea.origin.x - Double(area.x), y: glassArea.origin.y - Double(area.y))
         // Its shape, kept while it holds still in itself; else made again from what its drawing covers.
         let made: Shape
-        if let known = kept.shape, known.key == key, known.size == (area.width, area.height) {
+        // What's kept is the glass's shape as far as it was on the canvas. All of it there, then and now, it's the
+        // shape wherever the glass has moved to; cut by the canvas's edge, it's only that piece, and a glass that's
+        // moved needs another.
+        let all = Picture.pixels(of: glassArea, at: 1)
+        let isWhole = all.x == area.x && all.y == area.y && all.width == area.width && all.height == area.height
+        if isSameShape, let known = kept.shape, known.size == (area.width, area.height),
+            known.isWhole && isWhole || (known.phase.x == phase.x && known.phase.y == phase.y)
+        {
             made = known
         } else {
             guard let inner = try makeShape(look, optics: optics, from: shape, at: corner, into: &kept) else { return }
-            made = Shape(key: key, size: (area.width, area.height), phase: phase, inner: inner)
+            made = Shape(size: (area.width, area.height), isWhole: isWhole, phase: phase, inner: inner)
             kept.shape = made
         }
         try upload(behindCanvas, into: &self.behind)
@@ -171,7 +178,8 @@ final class CanvasGlass {
                 uniform("tinting"), tinting?.amount ?? 0, tinting?.reads == .channels ? 0 : 1)
         }
         try behind.setTransform(1, 0, 0, 1, 0, 0)
-        try behind.setGlobalAlpha(1)
+        // How faded it is, is how much of the finished glass shows.
+        try behind.setGlobalAlpha(opacity.value)
         try behind.setGlobalCompositeOperation("source-over")
         // Only its area, drawn back where it was taken from.
         let (ax, ay, aw, ah) = (Double(area.x), Double(area.y), Double(area.width), Double(area.height))
@@ -546,10 +554,12 @@ extension Token where Effect == Glazing {
     /// Draws glass in the shape of what's drawn on `shape`, whose corner is at `corner` of the scene, over what's
     /// drawn on `behind`.
     func draw(
-        _ look: Picture.Glass, key: GlassMap.Key, shape: CanvasElement, at corner: (x: Int, y: Int),
-        behind: CanvasContext, in area: Rect, with kept: inout CanvasGlass.Kept
+        _ look: Picture.Glass, sameShape: Bool, shape: CanvasElement, at corner: (x: Int, y: Int),
+        behind: CanvasContext, in area: Rect, shown opacity: Opacity, with kept: inout CanvasGlass.Kept
     ) throws(JSException) {
-        try performer.draw(look, key: key, shape: shape, at: corner, behind: behind, in: area, with: &kept)
+        try performer.draw(
+            look, sameShape: sameShape, shape: shape, at: corner, behind: behind, in: area, shown: opacity,
+            with: &kept)
     }
 
     /// Ends a picture: what none of its glass was drawn with goes, all of it when it had none.

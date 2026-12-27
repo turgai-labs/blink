@@ -59,6 +59,26 @@
             return copy
         }
 
+        /// A blank surface like another, of a size of its own: what a drawing bigger than the frame is gathered on.
+        public func surface(like drawn: any MTLTexture, width: Int, height: Int) throws -> any MTLTexture {
+            try texture(drawn.pixelFormat, width, height)
+        }
+
+        /// Copies a part of what's drawn onto a surface, at a place on it.
+        public func copy(
+            _ drawn: any MTLTexture, _ part: (x: Int, y: Int, width: Int, height: Int), onto whole: any MTLTexture,
+            at place: (x: Int, y: Int)
+        ) {
+            let buffer = commands.makeCommandBuffer()!
+            let blit = buffer.makeBlitCommandEncoder()!
+            blit.copy(
+                from: drawn, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: part.x, y: part.y, z: 0),
+                sourceSize: MTLSize(width: part.width, height: part.height, depth: 1), to: whole, destinationSlice: 0,
+                destinationLevel: 0, destinationOrigin: MTLOrigin(x: place.x, y: place.y, z: 0))
+            blit.endEncoding()
+            buffer.commit()
+        }
+
         /// A glass's shape as textures: its map, red and green how far in to read, blue its light, opacity how much of
         /// each pixel it covers; how dark its outline is; its shadow; and the radius in points of the biggest circle
         /// inside it, which its softening goes by.
