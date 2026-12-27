@@ -66,7 +66,7 @@
         @ViewBuilder private var content: some View {
             switch showing {
             case .held(let frame):
-                PictureView(fitting: composition.picture(at: frame, inputs), ready: ready)
+                PictureView(fitting: composition.picture(at: frame, inputs), ready: ready).equatable()
             case .playing(let playing):
                 ScenePieces(
                     composition: composition, pieces: cut.pieces(of: composition),

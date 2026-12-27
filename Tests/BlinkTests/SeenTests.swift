@@ -59,7 +59,8 @@ struct SeenTests {
             Run(from: .milliseconds(500), end: .after(.milliseconds(700))) { Self.dot.at(Point(x: 150, y: 30)) }
         }
         for held in scene.pieces(apart: { _ in true }).map(\.layers) {
-            let stretches = scene.stretches(showing: held)
+            let stretches = Composition.joined(
+                held.flatMap { $0.layer.lives(during: scene.whole) }, until: scene.whole.upperBound)
             #expect(!stretches.isEmpty && stretches != [scene.whole])
             for frame in scene.scene.frames {
                 let moment = scene.scene.rate.moment(of: frame)
@@ -100,6 +101,12 @@ struct SeenTests {
                 Self.square(30, at: Point(x: 40, y: 40))
                 Self.cover
             } == 1)
+        // Something turned is as solid as it was: what's inside it as it's turned isn't there either.
+        #expect(
+            Self.count {
+                Self.square(20)
+                Self.cover.rotation(.degrees(10))
+            } == 1)
     }
 
     /// Only part of it covered, or covered by what can be seen through: it's there.
@@ -110,16 +117,11 @@ struct SeenTests {
                 Self.square(60)
                 Self.square(40)
             } == 2)
-        // Under something half see-through, something turned, and something that's only an edge.
+        // Under something half see-through, and something that's only an edge.
         #expect(
             Self.count {
                 Self.square(20)
                 Self.cover.opacity(0.5)
-            } == 2)
-        #expect(
-            Self.count {
-                Self.square(20)
-                Self.cover.rotation(.degrees(10))
             } == 2)
         #expect(
             Self.count {
@@ -178,7 +180,23 @@ struct SeenTests {
             } == 3)
     }
 
-    /// Anything in a picture says how far it reaches, what it covers and whether it reads what's behind it.
+    /// What's behind a thing is what's drawn before it that reaches into where it is: not what's in front of it, nor
+    /// what's behind it somewhere else.
+    @Test func whatsBehindAThing() throws {
+        let picture = Self.composition {
+            Self.square(20, at: Point(x: 30, y: 30)).named("far")
+            Self.square(20, at: Point(x: 100, y: 50)).named("under")
+            Self.square(40).named("pane").opacity(0.5)
+            Self.square(10).named("over")
+        }.picture(at: .start)
+        let items = picture.items.all
+        try #require(items.count == 4)
+        #expect(picture.behind(items[2].identity) == [items[1]])
+        // Nothing's drawn before the first.
+        #expect(picture.behind(items[0].identity).isEmpty)
+    }
+
+    /// Anything in a picture says how far it reaches and whether it reads what's behind it.
     @Test func whatsInAPictureCanBeAsked() throws {
         let items = Self.composition {
             RoundedRectangle(cornerRadius: 10).size(Size(width: 100, height: 60)).fill(.white).at(Point(x: 60, y: 40))
@@ -187,9 +205,6 @@ struct SeenTests {
         try #require(items.count == 2)
         let (rounded, glass): (any Pictured, any Pictured) = (items[0], items[1])
         #expect(rounded.reach == Rect(origin: Point(x: 10, y: 10), size: Size(width: 100, height: 60)))
-        let corner = 10 * (1 - 0.5.squareRoot())
-        #expect(rounded.cover.map { abs($0.origin.x - (10 + corner)) < 1e-9 } == true)
-        #expect(rounded.cover.map { abs($0.size.width.points - (100 - 2 * corner)) < 1e-9 } == true)
-        #expect(!rounded.readsBehind && glass.readsBehind && glass.cover == nil)
+        #expect(!rounded.readsBehind && glass.readsBehind)
     }
 }

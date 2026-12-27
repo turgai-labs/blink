@@ -1,6 +1,7 @@
 extension Track where Value: Equatable {
     /// Goes through values that all it is from one moment to another, both included, is between: those its moves then go
-    /// from, bend towards and go to. False when it goes past them, as a spring does.
+    /// from, bend towards and go to, or the nearer values a straight move is between in the part of it asked of. False
+    /// when it goes past them, as a spring does.
     private func visit(from first: Moment, to last: Moment, _ body: (Value) -> Void) -> Bool {
         var (value, begins, isAny) = (start, Moment.start, false)
         for move in moves {
@@ -10,6 +11,16 @@ extension Track where Value: Equatable {
             guard begins < last || begins == last && move.length == .zero else { break }
             if first < ends {
                 isAny = true
+                // Part of a move along a straight line that only goes one way: all it is then is between where it is
+                // as that part begins and where it is as it ends.
+                if begins < first || last < ends, case .straight = move.route, move.curve != .hold,
+                    move.curve.reach == 0...1, move.curve.turns?.isEmpty == true, !stays(at: value, in: move)
+                {
+                    body(self.value(at: max(first, begins)))
+                    body(self.value(at: min(last, ends)))
+                    (value, begins) = (move.to, ends)
+                    continue
+                }
                 body(value)
                 if !stays(at: value, in: move), !(move.curve == .hold && last < ends) {
                     guard move.curve.reach == 0...1 else { return false }

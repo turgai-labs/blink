@@ -68,13 +68,26 @@ public enum SVGRenderer {
             imageIDs: imageIDs,
             backdrops: backdrops,
             copied: Set(backdrops.values.flatMap { $0.levels.flatMap { $0.copied.map(\.identity) } }),
-            scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass, layer: nil)
+            scene: (scene.size, scene.background), outlines: composition.outlines, glassDrawing: glass,
+            lives: showing.still == nil ? composition.seen : [:],
+            inStill: showing.still.map { still in
+                // A still is one picture: it has what that has.
+                var seen: Set<Identity> = []
+                composition.picture(at: still, inputs).visit { item in
+                    var holder = Identity.scene
+                    for step in item.identity.steps {
+                        holder = holder.appending(step)
+                        seen.insert(holder)
+                    }
+                }
+                return seen
+            }, layer: nil, around: showing.still == nil ? composition.shown : [])
         // What the scene needs of typefaces: each carried or named, and ready from the first frame of a drawing that
         // plays.
         let typefaces = scene.resources.typefaces.sorted { $0.name < $1.name }.map { ($0, composition.glyphs(of: $0)) }
         let faces = typefaces.map { Format.fontFace($0, used: $1) }
         let ready = typefaces.map { drawing.ready($0, used: $1, in: composition) }.joined()
-        let there = drawing.there(composition)
+        let there = drawing.there(composition.shown)
         let (width, height) = (Format.number(scene.size.width.points), Format.number(scene.size.height.points))
         /// What's defined, and the background: once everything's drawn, as that's when its keyframes are known. One
         /// that's clear is there too, as Chrome works more on a drawing whose only marks move.
@@ -198,8 +211,15 @@ extension SVGRenderer {
         let outlines: [Measure.Glyph.Shape: Layer.Path]
         /// How faithfully glass is drawn.
         let glassDrawing: GlassDrawing
+        /// The lives of everything in the scene, as the composition says them: what the drawing has of a thing comes and
+        /// goes by that, and by nothing else.
+        let lives: [Identity: [Layer.Life]]
+        /// For a still, everything that's in its one picture, and all each of those is a part of.
+        let inStill: Set<Identity>?
         /// The layer being drawn.
         var layer: Identity?
+        /// The stretches what holds this layer is there for: for one nothing holds, those the drawing is.
+        var around: [ClosedRange<Moment>]
         /// How much of the space this layer is placed in a mask around it lets through, moment by moment: what's past
         /// it is never seen, so a filter needn't work there.
         var seen: Seen?
@@ -218,26 +238,25 @@ extension SVGRenderer {
         }
 
         private func drawn(_ layer: Layer, in holder: Timing) -> String {
-            let (timing, shows, isShown) = shown(layer, in: holder)
-            // What's never seen isn't in the drawing, as it's not in a picture.
-            guard isShown, !layer.isUnseen(during: still.map { $0...$0 } ?? .start...end, on: holder) else { return "" }
+            // What never lives isn't in the drawing; the rest is there for its lives, as the scene says them.
+            let life = lives(of: [layer])
+            guard !life.isEmpty else { return "" }
+            let (timing, shows) = (layer.own(holder), there(during: life))
             let opacity = collapsed(keys(layer.opacity, timing: timing).map { Format.number($0.value) })
             let moves = moves(of: layer, timing: timing)
             let drawn: String
-            if let (shape, coat) = lone(layer), let shown = shows.count > 1 ? nil : shows.first ?? [],
-                let carried = carried(moves, opacity: opacity)
-            {
+            if let (shape, coat) = lone(layer), let carried = carried(moves, opacity: opacity) {
                 drawn = self.shape(
                     shape, coat, identity: Layer.Shape.identity(layer.identity, coat: 0), size: layer.size,
-                    timing: timing, moved: carried + shown)
+                    timing: timing, moved: carried + shows)
             } else {
-                // What it holds shows only while every window does, the nearest innermost.
-                // What it holds, and its own filters, are in its own space: the mask's reach is told there.
+                // What it holds, and its own filters, are in its own space: the mask's reach is told there. What it
+                // holds is there no longer than it is, and says when only where that's less.
                 var inside = self
                 inside.seen = seen.map { within($0, of: layer, timing: timing) }
-                let held = shows.reversed().reduce(inside.content(layer, timing: timing)) {
-                    element("g", $1, holding: $0)
-                }
+                inside.around = life
+                let content = inside.content(layer, timing: timing)
+                let held = shows.isEmpty ? content : element("g", shows, holding: content)
                 drawn = placed(inside.filtered(held, by: layer, timing: timing), by: moves, opacity: opacity)
             }
             // A layer glass copies, under an id to copy it by.
@@ -245,16 +264,27 @@ extension SVGRenderer {
                 ? element("g", [.plain("id=\"\(Format.id("blink-layer", layer.identity))\"")], holding: drawn) : drawn
         }
 
-        /// A layer's own time, read through each of its windows from the outermost, when each shows, and whether a still
-        /// shows it: what it doesn't isn't in it.
-        func shown(_ layer: Layer, in holder: Timing) -> (timing: Timing, shows: [[Attribute]], isShown: Bool) {
-            var (timing, shows) = (holder, [[Attribute]]())
-            for window in layer.windows.reversed() {
-                if let still, window.moment(at: timing.own(still, inputs), inputs) == nil { return (timing, [], false) }
-                shows.append(visibility(of: window, in: timing))
-                timing = timing.inside(window)
+        /// The stretches some layers live for, together: for a still, its one moment when any does then.
+        func lives(of layers: [Layer]) -> [ClosedRange<Moment>] {
+            guard let still, let inStill else {
+                return Composition.joined(layers.flatMap { lives[$0.identity] ?? [] }, until: end)
             }
-            return (timing, shows, true)
+            var isIn = false
+            for layer in layers { layer.visit { isIn = isIn || inStill.contains($0.identity) } }
+            return isIn ? [still...still] : []
+        }
+
+        /// When something is there, as an element says it: not displayed outside its lives.
+        /// Until then it isn't there at all: a browser still works out the masks and filters of what's only hidden.
+        /// Nothing for what's there as long as what holds it, nor in a still.
+        func there(during life: [ClosedRange<Moment>]) -> [Attribute] {
+            guard still == nil, life != around, let first = life.first else { return [] }
+            var steps = first.lowerBound > .start ? [(Moment.start, "none")] : []
+            for stretch in life {
+                steps.append((stretch.lowerBound, "inline"))
+                if stretch.upperBound < end { steps.append((stretch.upperBound, "none")) }
+            }
+            return steps.count > 1 ? [stepping("display", steps)] : []
         }
 
         /// The one filled shape a layer is, drawn as one element that can carry all that's done to the layer.
@@ -317,7 +347,7 @@ extension SVGRenderer {
         /// The corners of all a mask's layer shows, in the space the layer is placed in: a plain shape's frame, or
         /// those of all a group holds. None for a layer that may show past its frame.
         private func corners(of layer: Layer, in holder: Timing) -> (at: (Moment) -> [Point], changes: Changes)? {
-            let timing = shown(layer, in: holder).timing
+            let timing = layer.own(holder)
             let inner: (at: (Moment) -> [Point], changes: Changes)
             if lone(layer) != nil {
                 inner = (
@@ -628,7 +658,7 @@ extension SVGRenderer {
 
         /// A picture as an edge's paint: one tile over all that's ever drawn, with the picture where it is.
         private func pattern(_ picture: PicturePaint, id: String, over area: Keys<Rect>) -> String {
-            let tile = area.values.dropFirst().reduce(area.values[0]) { $0.union($1) }
+            let tile = area.values.dropFirst().reduce(area.values[0]) { $0.joined($1) }
             return element(
                 "pattern",
                 [
@@ -1132,44 +1162,13 @@ extension SVGRenderer {
                 CSSCourse(name, transform: transform, keys, length: length, layer: layer), with: scrolling)
         }
 
-        /// When a window shows, for what's held by something with a timing. While that's only shifted, it shows from
-        /// one moment of the scene to another; held or eased, when it shows is found moment by moment.
-        private func visibility(of window: Run.Window, in holder: Timing) -> [Attribute] {
-            guard still == nil else { return [] }
-            guard let shift = holder.shift else {
-                // A window that closes as the scene ends stays open, for a drawing that holds there.
-                let last = end.advanced(by: .zero - Keying.instant.duration)
-                return showing(
-                    sampled(at: [window.showing], on: holder) {
-                        window.moment(at: holder.own(min($0, last), inputs), inputs) == nil ? 0 : 1
-                    })
-            }
-            let start = shift.advanced(by: window.start.sinceStart)
-            let cut: Moment? =
-                switch window.end {
-                case .withHolder: nil
-                case .after(let lasting): start + lasting
-                }
-            return visibility(from: start, until: cut)
-        }
-
-        /// Shows what's inside only from a run's start until its cut. Until then it isn't there at all: a browser still
-        /// works out the masks and filters of what's only hidden.
-        private func visibility(from start: Moment, until cut: Moment?) -> [Attribute] {
-            let opening = start > .start ? [(Moment.start, "none"), (start, "inline")] : [(.start, "inline")]
-            let closing = cut.map { $0 < end ? [($0, "none")] : [] } ?? []
-            let steps = opening + closing
-            return steps.count > 1 ? [stepping("display", steps)] : []
-        }
-
-        /// When a drawing that plays is hidden, all of it, and when it's there: hidden wherever nothing of its scene can
-        /// be seen. A browser keeps a surface as big as a drawing for one that's only empty, and none for one that's
-        /// hidden. Measured in Safari. One step, there, for a drawing that shows from its start to its end, for one
-        /// nothing ever shows in, and for a still.
-        func there(_ composition: Composition) -> [(Moment, String)] {
-            let shown = composition.shown
-            guard still == nil, !shown.isEmpty else { return [(.start, "visible")] }
-            var steps = shown[0].lowerBound > .start ? [(Moment.start, "hidden")] : []
+        /// When a drawing that plays is hidden, all of it, and when it's there: hidden wherever nothing of its scene
+        /// lives. A browser keeps a surface as big as a drawing for one that's only empty, and none for one that's
+        /// hidden: its place in the page stays. Measured in Safari. One step, there, for a drawing that has something
+        /// from its start to its end, for one that never has, and for a still.
+        func there(_ shown: [ClosedRange<Moment>]) -> [(Moment, String)] {
+            guard still == nil, let first = shown.first else { return [(.start, "visible")] }
+            var steps = first.lowerBound > .start ? [(Moment.start, "hidden")] : []
             for stretch in shown {
                 steps.append((stretch.lowerBound, "visible"))
                 if stretch.upperBound < end { steps.append((stretch.upperBound, "hidden")) }
@@ -1183,9 +1182,14 @@ extension SVGRenderer {
         /// to load the typeface doesn't do it, nor does text that's hidden or has no fill: only a letter that's drawn.
         /// Measured in Safari. Nothing for a typeface whose text shows from the start, nor in a still.
         func ready(_ face: Typeface, used: Composition.Glyphs, in composition: Composition) -> String {
-            guard still == nil, let letter = used.drawn, let first = composition.firstShows(face, inputs),
-                first > .start
-            else { return "" }
+            var comes: [Moment] = []
+            composition.visitLayers { layer in
+                let text = if case .text(let text) = layer.content { text } else { layer.says }
+                if case .typeface(face) = text?.font.face, let first = lives[layer.identity]?.first {
+                    comes.append(first.from)
+                }
+            }
+            guard still == nil, let letter = used.drawn, let first = comes.min(), first > .start else { return "" }
             return element(
                 "text",
                 [

@@ -5,7 +5,11 @@ import Testing
 
 /// What an output keeps for an item lives exactly as long as the item is in the picture.
 struct StageTests {
-    final class Log { var lines: [String] = [] }
+    final class Log {
+        var lines: [String] = []
+        /// What the stage said of each box drawn, by its name.
+        var told: [String] = []
+    }
     struct Failed: Error {}
 
     /// Something that owns: it says when it's made and when it's freed.
@@ -23,24 +27,45 @@ struct StageTests {
     struct Fake: ~Copyable, Output {
         let log: Log
         var failsAt: Double?
+        var stillShowsLast = false
 
         mutating func start(_ picture: Picture) throws(Failed) { log.lines.append("start") }
         mutating func finish() { log.lines.append("finish") }
 
-        mutating func draw(_ box: Picture.Rectangle, with kept: inout Texture?) throws(Failed) {
+        mutating func draw(_ box: Picture.Rectangle, _ difference: Picture.Difference, with kept: inout Texture?)
+            throws(Failed)
+        {
             let width = box.size.width.points
             if width == failsAt { throw Failed() }
             if kept == nil { kept = Texture("\(Int(width))", log) }
+            let said =
+                switch difference {
+                case .new: "new"
+                case .changed(let from): from == .rectangle(box) ? "changed from itself" : "changed"
+                case .moved: "moved"
+                case .same: "same"
+                }
+            log.told.append("\(box.identity) \(said)")
             log.lines.append("draw \(Int(width))")
         }
-        mutating func draw(_ text: Picture.Text, with kept: inout Texture?) throws(Failed) {}
-        mutating func draw(_ path: Picture.PaintedPath, with kept: inout Texture?) throws(Failed) {}
-        mutating func draw(_ masked: Picture.Masked, with kept: inout Texture?, on stage: inout Stage<Fake>.Held)
+        mutating func draw(_ text: Picture.Text, _ difference: Picture.Difference, with kept: inout Texture?)
+            throws(Failed)
+        {}
+        mutating func draw(_ path: Picture.PaintedPath, _ difference: Picture.Difference, with kept: inout Texture?)
+            throws(Failed)
+        {}
+        mutating func draw(
+            _ masked: Picture.Masked, _ difference: Picture.Difference, with kept: inout Texture?,
+            on stage: inout Stage<Fake>.Held
+        )
             throws(Failed)
         {
             try stage.draw(masked.items, on: &self)
         }
-        mutating func draw(_ filtered: Picture.Filtered, with kept: inout Texture?, on stage: inout Stage<Fake>.Held)
+        mutating func draw(
+            _ filtered: Picture.Filtered, _ difference: Picture.Difference, with kept: inout Texture?,
+            on stage: inout Stage<Fake>.Held
+        )
             throws(Failed)
         {
             // Made from what's behind it: that's drawn again first, as an output that can't look back has it.
@@ -79,6 +104,54 @@ struct StageTests {
         #expect(try drawn(Self.picture([20], masked: [30])) == [])
         #expect(try drawn(Self.picture([40])) == ["free 20", "free 30", "make 40"])
         #expect(try drawn(Self.picture([])) == ["free 40"])
+    }
+
+    /// The stage compares each item with the last picture and says what it found: what's new, what's the same thing
+    /// somewhere else, what's become something else, and what's as it was. What draws compares nothing.
+    @Test func theStageSaysWhatsNewWhatMovedAndWhatDidnt() throws {
+        let composition = SeenTests.composition {
+            Rectangle().size(Size(width: 10, height: 10)).fill(.white).named("slides")
+                .at(Track(Point(x: 20, y: 50)).linear(to: Point(x: 150, y: 50), over: .seconds(1)))
+            Rectangle().size(Size(width: 20, height: 10)).fill(.white).named("stays").at(Point(x: 100, y: 80))
+            Rectangle().size(
+                Track(Size(width: 30, height: 10)).linear(to: Size(width: 40, height: 10), over: .seconds(1))
+            )
+            .fill(.white).named("grows").at(Point(x: 100, y: 20))
+        }
+        let log = Log()
+        var stage = Stage(Fake(log: log))
+        func told(at milliseconds: Int64) throws -> [String] {
+            log.told = []
+            let picture = composition.picture(at: .start + .milliseconds(milliseconds))
+            try withEffect(Showing(), by: &stage) { try $0.show(picture) }
+            return log.told
+        }
+        #expect(try told(at: 0) == ["slides new", "stays new", "grows new"])
+        #expect(try told(at: 500) == ["slides moved", "stays same", "grows changed"])
+        #expect(try told(at: 1500) == ["slides moved", "stays same", "grows changed"])
+        // It has stopped: nothing is as it wasn't.
+        #expect(try told(at: 1800) == ["slides same", "stays same", "grows same"])
+    }
+
+    /// The next picture in a row isn't drawn when it's the last one again, on an output that still shows that.
+    @Test func theSamePictureAgainIsntDrawnWhereItStillShows() throws {
+        let log = Log()
+        var stage = Stage(Fake(log: log))
+        func drawn(next picture: Picture) throws -> Bool {
+            log.lines = []
+            try withEffect(Showing(), by: &stage) { try $0.show(next: picture) }
+            return !log.lines.isEmpty
+        }
+        #expect(try drawn(next: Self.picture([10])))
+        // It's handed something new to draw on each time: drawn again.
+        #expect(try drawn(next: Self.picture([10])))
+        withEffect(Showing(), by: &stage) { $0.output { $0.stillShowsLast = true } }
+        #expect(try !drawn(next: Self.picture([10])))
+        #expect(try drawn(next: Self.picture([10, 20])))
+        // Asked for outright, it's drawn whatever it is.
+        log.lines = []
+        try withEffect(Showing(), by: &stage) { try $0.show(Self.picture([10, 20])) }
+        #expect(!log.lines.isEmpty)
     }
 
     /// A drawing that fails halfway loses nothing of what's still in the picture.

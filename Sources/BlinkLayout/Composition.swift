@@ -141,7 +141,7 @@ extension Rect {
         Rect(origin: Point(x: origin.x + x, y: origin.y + y), size: size)
     }
     /// The smallest that holds both.
-    func joined(_ other: Rect) -> Rect {
+    package func joined(_ other: Rect) -> Rect {
         Rect(
             left: min(origin.x, other.origin.x), top: min(origin.y, other.origin.y), right: max(right, other.right),
             bottom: max(bottom, other.bottom))
@@ -196,6 +196,8 @@ public struct Composition {
     /// The outline of each glyph its text is drawn with, once each, as the measure gave them: what a renderer that
     /// can't ask a text engine draws text's shape from.
     public let outlines: [Measure.Glyph.Shape: Layer.Path]
+    /// When each thing can't be seen for what's in front of it: worked out once, from the scene.
+    package let covered: Covered
 
     /// Lays a scene out, with text as big as a renderer's engine makes it. Text with no font of its own or around it is
     /// in the system's at 17 points, SwiftUI's body size.
@@ -234,6 +236,7 @@ public struct Composition {
             }
         }
         self.outlines = outlines
+        covered = Self.covered(layers, in: Rect(origin: .zero, size: scene.size), during: .start...end)
     }
 
     /// A sound in a scene, a video's or an audio's: which moment of its file sounds, and how loud, at each moment of
@@ -276,12 +279,10 @@ public struct Composition {
 
     /// The scene at any moment, on a frame or between frames, ready to draw.
     public func picture(at moment: Moment, _ inputs: Inputs = .none) -> Picture {
-        var evaluation = Evaluation(in: space, inputs)
+        var evaluation = Evaluation(in: space, inputs, less: covered)
         return Picture(
             size: scene.size, background: scene.background,
-            items: Picture.uncovered(
-                Picture.items(layers, at: moment, scene: moment, &evaluation, in: .scene),
-                in: Rect(origin: .zero, size: scene.size)))
+            items: Picture.items(layers, at: moment, scene: moment, &evaluation, in: .scene))
     }
 }
 
@@ -356,6 +357,8 @@ public struct Layer {
         }
     }
     private let contents: Contents
+    /// What tells it from every other layer, without reading what it is.
+    var key: ObjectIdentifier { ObjectIdentifier(contents) }
 
     init(
         identity: Identity,
@@ -748,6 +751,17 @@ public struct Picture: Hashable, Sendable {
     }
 
     public enum Item: Hashable, Sendable {
+        /// Where it is, for what's behind it: all it reaches, and for glass all it reads through.
+        public var area: Rect? {
+            if case .filtered(let filtered) = self, case .glass(let look) = filtered.filter {
+                return Picture.area(of: filtered, look)
+            }
+            return Picture.reach(of: [self])
+        }
+
+        /// Whether anything it draws reaches into an area.
+        public func reaches(into area: Rect) -> Bool { Picture.reach(of: [self]).map { $0.meets(area) } ?? false }
+
         case rectangle(Rectangle)
         case text(Text)
         case path(PaintedPath)
@@ -829,6 +843,9 @@ public struct Picture: Hashable, Sendable {
         /// How its edge is drawn, all of it; none when it's filled.
         public let stroke: Stroke?
         public let opacity: Opacity
+        /// How much it's scaled: its size and its corners are that much bigger than they are by itself. With where its
+        /// centre is and how it's turned, where it is; the rest is what it is.
+        public let scale: Double
 
         /// The picture it's all of, with nothing of it cut off: an output can draw it as it is.
         public var whole: Image? {
@@ -945,8 +962,21 @@ public struct Picture: Hashable, Sendable {
         return images
     }
 
+    /// What's behind an item: of all that's drawn before it, what reaches into where it is. Where it is is its own to
+    /// say: all it reaches, and for glass, which reads a little past its edge, all it reads through. The one answer to
+    /// what's behind a thing, for whatever asks: what shows what's behind it, and what hides it.
+    public func behind(_ identity: Identity) -> [Item] { Self.behind(items.all, identity) }
+
+    /// The same, of items in the order they're drawn. Nothing for an item that isn't among them, or is nowhere.
+    static func behind(_ items: [Item], _ identity: Identity) -> [Item] {
+        var found: Item?
+        for item in items where found == nil { item.visit { if $0.identity == identity, found == nil { found = $0 } } }
+        guard let area = found?.area else { return [] }
+        return Self.items(items, before: identity).filter { $0.reaches(into: area) }
+    }
+
     /// What's drawn before an item, as a renderer draws one after another, those behind first: every item before it,
-    /// and of each item holding it, what it holds before it, its mask whole. What glass sees through it.
+    /// and of each item holding it, what it holds before it, its mask whole.
     static func items(_ items: [Item], before identity: Identity) -> [Item] {
         var kept: [Item] = []
         for item in items {
@@ -1111,13 +1141,42 @@ public struct Picture: Hashable, Sendable {
     }
 
     /// A path painted, where it is in the scene.
+    /// Where a thing's own space is in the scene: its origin there, and how much it's scaled and turned. What changes
+    /// when a thing only moves: what it is, in its own space, stays.
+    public struct Placement: Hashable, Sendable {
+        public let origin: Point
+        public let scale: Double
+        public let rotation: Angle
+
+        public init(origin: Point, scale: Double, rotation: Angle) {
+            (self.origin, self.scale, self.rotation) = (origin, scale, rotation)
+        }
+
+        /// A thing's own space where it is: the scene's.
+        public static var none: Self { Placement(origin: .zero, scale: 1, rotation: .zero) }
+
+        /// Where a point of the thing's own space is in the scene.
+        public func point(_ own: Point) -> Point {
+            let (x, y) = (scale * own.x, scale * own.y)
+            return Point(
+                x: origin.x + rotation.cosine * x - rotation.sine * y,
+                y: origin.y + rotation.sine * x + rotation.cosine * y)
+        }
+    }
+
     public struct PaintedPath: Hashable, Sendable {
         public let identity: Identity
-        public let path: Layer.Path
+        /// The path as it is by itself, in its own space, and where that is in the scene. What it is and where it is
+        /// are apart: a thing that only moves keeps its path, and what keeps what it drew of it only moves that.
+        public let own: Layer.Path
+        public let placement: Placement
         public let paint: Paint
         /// How its edge is drawn; none when it's filled.
         public let stroke: Stroke?
         public let opacity: Opacity
+
+        /// The path where it is in the scene: worked out when it's asked for, so not for what never asks.
+        public var path: Layer.Path { placement == .none ? own : own.map(placement.point) }
 
         /// The path as far as it's drawn: all of it, or the part of its edge that shows, cut where its length was measured
         /// for its arrowheads.
@@ -1185,68 +1244,57 @@ public struct Picture: Hashable, Sendable {
     ) -> [Item] {
         var items: [Item] = []
         items.reserveCapacity(layers.count)
-        add(layers, at: moment, scene: scene, &evaluation, in: space, to: &items)
+        var none: Memory?
+        add(layers, at: moment, scene: scene, &evaluation, in: space, to: &items, &none, isStill: false)
+        return items
+    }
+
+    /// The same for the layers a scene holds itself, with what's remembered of the last picture: a layer that's what
+    /// it was then, held by layers that hold it as they did, is the items it was.
+    static func items(
+        _ layers: [Layer], at moment: Moment, _ evaluation: inout Evaluation, remembering memory: inout Memory
+    ) -> [Item] {
+        var items: [Item] = []
+        items.reserveCapacity(memory.last.count)
+        var remembered: Memory? = consume memory
+        add(layers, at: moment, scene: moment, &evaluation, in: .scene, to: &items, &remembered, isStill: true)
+        memory = remembered!
         return items
     }
 
     /// The same, after the items already there: one list for all the layers a list of them holds, however deep.
     private static func add(
         _ layers: [Layer], at holder: Moment, scene: Moment, _ evaluation: inout Evaluation, in space: Space,
-        to items: inout [Item]
+        to items: inout [Item], _ memory: inout Memory?, isStill: Bool
     ) {
-        for layer in layers {
+        for layer in layers where !evaluation.covered.holds(layer.key, at: scene) {
+            let start = items.count
+            // What it was in the last picture, where nothing of it or of what holds it has changed since.
+            if isStill, let was = memory?.same(layer) {
+                items.append(contentsOf: was)
+                memory?.made[layer.key] = start..<items.count
+                continue
+            }
             // Everything it is and holds is at its own moment; while it isn't showing, there's nothing.
-            guard let moment = layer.moment(at: holder, evaluation.inputs) else { continue }
-            add(layer, filtered: layer.filters.count, at: moment, scene: scene, &evaluation, in: space, to: &items)
+            if let moment = layer.moment(at: holder, evaluation.inputs) {
+                add(
+                    layer, filtered: layer.filters.count, at: moment, scene: scene, &evaluation, in: space, to: &items,
+                    &memory, isStill: isStill)
+            }
+            memory?.made[layer.key] = start..<items.count
         }
     }
 
-    /// A layer's items with only the first so many of its filters on them, at its own moment.
-    private static func add(
-        _ layer: Layer, filtered filters: Int, at moment: Moment, scene: Moment, _ evaluation: inout Evaluation,
-        in space: Space, to items: inout [Item]
-    ) {
+    /// What a layer that's drawn itself is, in its own space: its text's pieces, its line, or each coat of its shape,
+    /// as they'd be with nothing moving, turning, scaling or fading it. None of it depends on where it is.
+    private static func own(_ layer: Layer, at moment: Moment, scene: Moment, _ evaluation: inout Evaluation) -> [Item]
+    {
         let inputs = evaluation.inputs
         func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
-        // Its last filter is on the picture of all it is with the filters before it.
-        if filters > 0 {
-            let filter = layer.filters[filters - 1]
-            // In the space its picture is drawn in: the picture is already as scaled and turned as the layer is, so
-            // a filter given after them, as SwiftUI's, is as big and as turned as the space holding the layer makes
-            // it; one given before them is the layer's own, wrapped in a group whose scale and turn hold it.
-            let (scale, turn) = (space.scale, space.rotation)
-            let resolved: Filter =
-                switch filter {
-                case .blur(let radius): .blur(radius: value(radius).scaled(scale))
-                case .shadow(let color, let radius, let offset):
-                    .shadow(
-                        color: value(color), radius: value(radius).scaled(scale),
-                        offset: Point(
-                            x: (turn.cosine * offset.x - turn.sine * offset.y) * scale.factor,
-                            y: (turn.sine * offset.x + turn.cosine * offset.y) * scale.factor))
-                case .glass(let glass):
-                    .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
-                }
-            var held: [Item] = []
-            add(
-                layer, filtered: filters - 1, at: moment, scene: scene, &evaluation, in: space, to: &held
-            )
-            guard !held.isEmpty else { return }
-            items.append(
-                .filtered(
-                    Filtered(
-                        identity: layer.identity.appending(.filter(filters - 1)), items: held, filter: resolved)))
-            return
-        }
-        let size = value(layer.size)
-        let inner = space.inside(
-            at: layer.position.value(own: moment, scene: scene, in: &evaluation),
-            anchor: layer.anchor.value(own: moment, scene: scene, in: &evaluation),
-            scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
+        let inner = Space.scene
         let (scale, opacity, rotation) = (inner.scale, inner.opacity, inner.rotation)
-        // What can't be seen isn't in the picture, nor anything it holds: an output draws and keeps only what is. What's
-        // placed by it finds it in the scene's space all the same.
-        guard opacity != .unseen else { return }
+        let size = value(layer.size)
+        var items: [Item] = []
         /// A paint where it is in the scene: a gradient across a rectangle of this space, and a picture over another.
         func painted(_ paint: Blink.Paint, across frame: Rect, over drawn: Rect) -> Paint {
             switch paint {
@@ -1277,7 +1325,7 @@ public struct Picture: Hashable, Sendable {
             let (pieces, count) = (text.pieces, text.revealedPieces)
             let shown = text.reveal.map { value($0.fraction) }
             let start = text.path.map { value($0.start) } ?? 0
-            guard color.alpha != .unseen else { return }
+            guard color.alpha != .unseen else { return items }
             for piece in pieces {
                 let revealed = shown.map { Layer.Text.opacity(ofPieceAt: piece.place, of: count, showing: $0) }
                 guard revealed != .unseen, let placed = text.placed(piece, startingAt: start) else { continue }
@@ -1294,11 +1342,11 @@ public struct Picture: Hashable, Sendable {
         case .line(let line):
             let drawing = line.drawing(at: moment, scene: scene, in: &evaluation)
             let paint = painted(line.coat.paint, across: drawing.area, over: drawing.area)
-            guard !paint.isClear else { return }
+            guard !paint.isClear else { return items }
             func path(_ path: Layer.Path, stroke: Stroke?, coat: Int) -> Item {
                 .path(
                     PaintedPath(
-                        identity: Layer.Shape.identity(layer.identity, coat: coat), path: path.map(inner.point),
+                        identity: Layer.Shape.identity(layer.identity, coat: coat), own: path, placement: .none,
                         paint: paint, stroke: stroke, opacity: opacity))
             }
             let edge = line.coat.stroke.map {
@@ -1331,17 +1379,77 @@ public struct Picture: Hashable, Sendable {
                             Rectangle(
                                 identity: identity, center: inner.point(middle), size: size.scaled(scale),
                                 rotation: rotation, radius: radius.scaled(scale), paint: paint, stroke: stroke,
-                                opacity: opacity)))
+                                opacity: opacity, scale: 1)))
                     continue
                 }
                 items.append(
                     .path(
                         PaintedPath(
-                            identity: identity, path: Layer.Path(geometry.path(in: size)).map(inner.point),
+                            identity: identity, own: Layer.Path(geometry.path(in: size)), placement: .none,
                             paint: paint, stroke: stroke, opacity: opacity)))
             }
+        case .group, .masked: break
+        }
+        return items
+    }
+
+    /// A layer's items with only the first so many of its filters on them, at its own moment.
+    private static func add(
+        _ layer: Layer, filtered filters: Int, at moment: Moment, scene: Moment, _ evaluation: inout Evaluation,
+        in space: Space, to items: inout [Item], _ memory: inout Memory?, isStill: Bool
+    ) {
+        let inputs = evaluation.inputs
+        func value<Value>(_ animated: Animated<Value>) -> Value { animated.value(at: moment, inputs) }
+        // Its last filter is on the picture of all it is with the filters before it.
+        if filters > 0 {
+            let filter = layer.filters[filters - 1]
+            // In the space its picture is drawn in: the picture is already as scaled and turned as the layer is, so
+            // a filter given after them, as SwiftUI's, is as big and as turned as the space holding the layer makes
+            // it; one given before them is the layer's own, wrapped in a group whose scale and turn hold it.
+            let (scale, turn) = (space.scale, space.rotation)
+            let resolved: Filter =
+                switch filter {
+                case .blur(let radius): .blur(radius: value(radius).scaled(scale))
+                case .shadow(let color, let radius, let offset):
+                    .shadow(
+                        color: value(color), radius: value(radius).scaled(scale),
+                        offset: Point(
+                            x: (turn.cosine * offset.x - turn.sine * offset.y) * scale.factor,
+                            y: (turn.sine * offset.x + turn.cosine * offset.y) * scale.factor))
+                case .glass(let glass):
+                    .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
+                }
+            var held: [Item] = []
+            // What a filter holds is a list of its own: remembered with the layer, not by itself.
+            var none: Memory?
+            add(
+                layer, filtered: filters - 1, at: moment, scene: scene, &evaluation, in: space, to: &held, &none,
+                isStill: false)
+            guard !held.isEmpty else { return }
+            items.append(
+                .filtered(
+                    Filtered(
+                        identity: layer.identity.appending(.filter(filters - 1)), items: held, filter: resolved)))
+            return
+        }
+        let inner = space.inside(
+            at: layer.position.value(own: moment, scene: scene, in: &evaluation),
+            anchor: layer.anchor.value(own: moment, scene: scene, in: &evaluation),
+            scale: value(layer.scale), rotation: value(layer.rotation), opacity: value(layer.opacity))
+        // What can't be seen, faded out or scaled to nothing, isn't in the picture, nor anything it holds: an output draws
+        // and keeps only what is. What's placed by it finds it in the scene's space all the same.
+        guard inner.opacity != .unseen, inner.scale.factor > 0 else { return }
+        switch layer.content {
+        case .text, .line, .shape:
+            // What it is, is its own: worked out in its own space, and kept while nothing of it changes. Where it is,
+            // is its holder's: all that's done for a thing that only moves.
+            let own = memory?.content(of: layer) ?? Self.own(layer, at: moment, scene: scene, &evaluation)
+            memory?.keep(own, of: layer)
+            for item in own { items.append(item.placed(in: inner)) }
         case .group(let layers):
-            add(layers, at: moment, scene: scene, &evaluation, in: inner, to: &items)
+            // What it holds is where it was only while the group holds it as it did.
+            let holdsStill = isStill && (memory?.holdsStill(layer) ?? false)
+            add(layers, at: moment, scene: scene, &evaluation, in: inner, to: &items, &memory, isStill: holdsStill)
         case .masked(let layers, let mask):
             // The mask's own opacity is all it shows through: what it's over is as opaque as it is already.
             let masking = Space(origin: inner.origin, scale: inner.scale, rotation: inner.rotation, opacity: .solid)
@@ -1350,6 +1458,91 @@ public struct Picture: Hashable, Sendable {
             let through = Self.items(mask, at: moment, scene: scene, &evaluation, in: masking)
             guard !through.isEmpty else { return }
             items.append(.masked(Masked(identity: layer.identity, items: seen, mask: through)))
+        }
+    }
+}
+
+extension Picture.Item {
+    /// A thing that's drawn itself, given in its own space, where a space puts it: moved, scaled and turned as that is,
+    /// and as opaque. What holds other things is placed by placing them.
+    func placed(in space: Picture.Space) -> Picture.Item {
+        func turned(_ own: Angle) -> Angle { .radians(space.rotation.radians + own.radians) }
+        func placed(_ stroke: Picture.Stroke?) -> Picture.Stroke? {
+            stroke.map { Picture.Stroke(width: $0.width.scaled(space.scale), cap: $0.cap, from: $0.from, to: $0.to) }
+        }
+        func placed(_ paint: Picture.Paint) -> Picture.Paint {
+            switch paint {
+            case .color: paint
+            case .gradient(let gradient):
+                .gradient(
+                    Picture.Gradient(
+                        stops: gradient.stops, start: space.point(gradient.start), end: space.point(gradient.end)))
+            case .picture(let image):
+                .picture(
+                    Picture.Image(
+                        content: image.content, center: space.point(image.center),
+                        size: image.size.scaled(space.scale), rotation: turned(image.rotation)))
+            }
+        }
+        switch self {
+        case .rectangle(let box):
+            return .rectangle(
+                Picture.Rectangle(
+                    identity: box.identity, center: space.point(box.center), size: box.size.scaled(space.scale),
+                    rotation: turned(box.rotation), radius: box.radius.scaled(space.scale), paint: placed(box.paint),
+                    stroke: placed(box.stroke), opacity: space.opacity * box.opacity,
+                    scale: space.scale.factor * box.scale))
+        case .text(let text):
+            return .text(
+                Picture.Text(
+                    identity: text.identity, string: text.string, font: text.font,
+                    scale: space.scale.factor * text.scale, color: text.color, center: space.point(text.center),
+                    size: text.size.scaled(space.scale), baseline: text.baseline.scaled(space.scale),
+                    rotation: turned(text.rotation), opacity: space.opacity * text.opacity))
+        case .path(let path):
+            return .path(
+                Picture.PaintedPath(
+                    identity: path.identity, own: path.own,
+                    placement: Picture.Placement(
+                        origin: space.origin, scale: space.scale.factor, rotation: space.rotation),
+                    paint: placed(path.paint), stroke: placed(path.stroke), opacity: space.opacity * path.opacity))
+        case .masked, .filtered: return self
+        }
+    }
+
+    /// Where it is, for a thing that's drawn itself: a path's own space, or the centre of a box or of text with how
+    /// much it's scaled and turned.
+    public var placement: Picture.Placement? {
+        switch self {
+        case .path(let path): path.placement
+        case .rectangle(let box): Picture.Placement(origin: box.center, scale: box.scale, rotation: box.rotation)
+        case .text(let text): Picture.Placement(origin: text.center, scale: text.scale, rotation: text.rotation)
+        case .masked, .filtered: nil
+        }
+    }
+
+    /// Whether it's the drawing another was, somewhere else: the same thing by itself, painted the same, with only
+    /// where it is, how big, how turned and how opaque differing.
+    func isOnlyMoved(from was: Picture.Item) -> Bool {
+        func near(_ one: Double, _ other: Double) -> Bool { abs(one - other) <= 1e-9 * max(1, abs(one), abs(other)) }
+        func same(_ was: Picture.Stroke?, _ wasScale: Double, _ now: Picture.Stroke?, _ scale: Double) -> Bool {
+            guard let was, let now else { return was == nil && now == nil }
+            return was.cap == now.cap && was.from == now.from && was.to == now.to
+                && near(was.width.points * scale, now.width.points * wasScale)
+        }
+        switch (was, self) {
+        case (.path(let was), .path(let now)):
+            return was.own == now.own && was.paint == now.paint
+                && same(was.stroke, was.placement.scale, now.stroke, now.placement.scale)
+        case (.rectangle(let was), .rectangle(let now)):
+            return was.paint == now.paint && was.scale > 0 && now.scale > 0
+                && near(was.size.width.points * now.scale, now.size.width.points * was.scale)
+                && near(was.size.height.points * now.scale, now.size.height.points * was.scale)
+                && near(was.radius.points * now.scale, now.radius.points * was.scale)
+                && same(was.stroke, was.scale, now.stroke, now.scale)
+        case (.text(let was), .text(let now)):
+            return was.string == now.string && was.font == now.font && was.color == now.color
+        default: return false
         }
     }
 }
@@ -1380,27 +1573,6 @@ extension Composition {
             for coat in layer.coats {
                 if case .picture(let picture) = coat.paint { body(picture.source) }
             }
-        }
-    }
-
-    /// The first frame's moment at which text in a typeface shows, whatever it shows as: none when none ever does. What's
-    /// in a run doesn't show before the run starts, nor after it's cut.
-    public func firstShows(_ face: Typeface, _ inputs: Inputs = .none) -> Moment? {
-        func isIn(_ text: Layer.Text?) -> Bool {
-            if case .typeface(face) = text?.font.face { true } else { false }
-        }
-        func shows(_ layer: Layer, at holder: Moment) -> Bool {
-            guard let own = layer.moment(at: holder, inputs) else { return false }
-            if isIn(layer.says) { return true }
-            switch layer.content {
-            case .text(let text): return isIn(text)
-            case .group(let layers): return layers.contains { shows($0, at: own) }
-            case .masked(let layers, let mask): return (layers + mask).contains { shows($0, at: own) }
-            case .line, .shape: return false
-            }
-        }
-        return scene.frames.lazy.map { scene.rate.moment(of: $0) }.first { moment in
-            layers.contains { shows($0, at: moment) }
         }
     }
 

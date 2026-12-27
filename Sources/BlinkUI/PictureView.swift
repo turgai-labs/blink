@@ -5,7 +5,10 @@
 
     /// A picture drawn with SwiftUI, on a stage of the view's own. What it takes to draw it, its images, its videos'
     /// frames and what the stage keeps, lasts as long as the picture shows it, and no longer than the view.
-    struct PictureView: View {
+    struct PictureView: View, Equatable {
+        /// The same picture is the same view: SwiftUI then draws nothing again.
+        nonisolated static func == (one: PictureView, other: PictureView) -> Bool { one.picture == other.picture }
+
         private let picture: BlinkLayout.Picture
         /// Puts the scene's points where they go in the view.
         private let place: (inout GraphicsContext, CGSize) -> Void

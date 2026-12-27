@@ -30,7 +30,7 @@
             TimelineView(.animation(paused: isPaused)) { timeline in
                 let moment = moment(at: timeline.date)
                 VStack(spacing: 12) {
-                    PictureView(fitting: composition.picture(at: moment))
+                    PictureView(fitting: composition.picture(at: moment)).equatable()
                         .aspectRatio(
                             CGSize(width: scene.size.width.points, height: scene.size.height.points), contentMode: .fit)
                     HStack(spacing: 12) {

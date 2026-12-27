@@ -24,14 +24,17 @@ extension SVGRenderer.Drawing {
             }
             // The first is behind all the others, and holds what they're drawn with: it's always there.
             if index == 0, piece.isStill { return .drawn(piece.layers.map(drawn).joined()) }
-            let stretches = composition.stretches(showing: piece.layers)
+            let stretches = lives(of: piece.layers.map(\.layer))
             guard !stretches.isEmpty else { return .drawn("") }
+            // The page has the piece for those stretches, so what's in it says when it's there only where that's less.
+            var inside = self
+            inside.around = stretches
             return .shown(
                 piece.isStill
                     ? "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 "
                         + "\(Format.number(scene.size.width.points)) \(Format.number(scene.size.height.points))\"\(turns(stretches))>"
-                        + piece.layers.map(drawn).joined() + "</svg>"
-                    : fading(piece.layers[0], in: composition, turns(stretches)))
+                        + piece.layers.map(inside.drawn).joined() + "</svg>"
+                    : inside.fading(piece.layers[0], in: composition, turns(stretches)))
         }
     }
 

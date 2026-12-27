@@ -63,7 +63,9 @@ extension SVGRenderer.Drawing {
             precondition(isFine, "\(layer.identity): \(what) can't be drawn in a page")
         }
         can(layer.filters.isEmpty, "a video that's blurred, shadowed or glass")
-        let (timing, shows, _) = shown(layer, in: holder)
+        let life = lives(of: [layer])
+        let timing = layer.own(holder)
+        let shows = [there(during: life)].filter { !$0.isEmpty }
         let held: [Piece]
         switch layer.content {
         case .group(let layers): held = pieces(of: layers, timing: timing)

@@ -23,6 +23,14 @@ extension Layer {
         return filters.isEmpty ? .moved : .redrawn
     }
 
+    /// Whether it holds all it holds the same way all through a stretch: it's there throughout, and nothing of its own
+    /// moves, turns, scales, fades or resizes it. What it holds may change meanwhile.
+    package func holdsStill(during stretch: ClosedRange<Moment>, on timing: Timing = .scene) -> Bool {
+        let own = own(timing)
+        return filters.isEmpty && !comesOrGoes(during: stretch, on: timing) && !own.changes(size, during: stretch)
+            && !moves(during: stretch, on: own)
+    }
+
     /// All it covers in a stretch of the scene, in the space of what holds it; none when that isn't known. It can be
     /// bigger than what shows.
     package func area(during stretch: ClosedRange<Moment>, on timing: Timing = .scene) -> Rect? {
@@ -171,7 +179,7 @@ extension Layer {
 extension Timing {
     /// Values that all a value on this time is in a stretch of the scene is between; none when that isn't known, as
     /// while its time does more than start later.
-    fileprivate func values<Value: Equatable>(of animated: Animated<Value>, during stretch: ClosedRange<Moment>)
+    func values<Value: Equatable>(of animated: Animated<Value>, during stretch: ClosedRange<Moment>)
         -> [Value]?
     {
         if case .constant(let value) = animated { return [value] }
@@ -180,7 +188,7 @@ extension Timing {
             from: Moment(sinceStart: stretch.lowerBound.since(shift)),
             to: Moment(sinceStart: stretch.upperBound.since(shift)))
     }
-    fileprivate func values<Value: Equatable>(of course: Course<Value>, during stretch: ClosedRange<Moment>)
+    func values<Value: Equatable>(of course: Course<Value>, during stretch: ClosedRange<Moment>)
         -> [Value]?
     {
         guard case .own(let animated) = course.storage else { return nil }
@@ -188,7 +196,7 @@ extension Timing {
     }
 
     /// The one value a value on this time has all through a stretch of the scene; none when it has more, or may.
-    fileprivate func constant<Value: Equatable>(of animated: Animated<Value>, during stretch: ClosedRange<Moment>)
+    func constant<Value: Equatable>(of animated: Animated<Value>, during stretch: ClosedRange<Moment>)
         -> Value?
     {
         if case .constant(let value) = animated { return value }
@@ -198,8 +206,13 @@ extension Timing {
             to: Moment(sinceStart: stretch.upperBound.since(shift)))
     }
 
+    func constant<Value: Equatable>(of course: Course<Value>, during stretch: ClosedRange<Moment>) -> Value? {
+        guard case .own(let animated) = course.storage else { return nil }
+        return constant(of: animated, during: stretch)
+    }
+
     /// Whether it may change, for a value that can't be compared.
-    fileprivate func mayChange<Value>(_ animated: Animated<Value>, during stretch: ClosedRange<Moment>) -> Bool {
+    func mayChange<Value>(_ animated: Animated<Value>, during stretch: ClosedRange<Moment>) -> Bool {
         guard !animated.isConstant else { return false }
         guard let shift else { return true }
         return animated.mayChange(
@@ -207,12 +220,12 @@ extension Timing {
             to: Moment(sinceStart: stretch.upperBound.since(shift)))
     }
 
-    fileprivate func changes<Value: Equatable>(_ animated: Animated<Value>, during stretch: ClosedRange<Moment>)
+    func changes<Value: Equatable>(_ animated: Animated<Value>, during stretch: ClosedRange<Moment>)
         -> Bool
     {
         constant(of: animated, during: stretch) == nil
     }
-    fileprivate func changes<Value: Equatable>(_ course: Course<Value>, during stretch: ClosedRange<Moment>) -> Bool {
+    func changes<Value: Equatable>(_ course: Course<Value>, during stretch: ClosedRange<Moment>) -> Bool {
         guard case .own(let animated) = course.storage else { return true }
         return constant(of: animated, during: stretch) == nil
     }

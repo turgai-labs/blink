@@ -18,6 +18,8 @@ public import JavaScriptKit
     public nonisolated let length: Length
 
     private let composition: Composition
+    /// The scene's pictures as they're shown, each made from the last.
+    private var pictures: Composition.Pictures
     private let renderer: CanvasRenderer
     private let hasVideos: Bool
     /// The scene's sound: silent for a scene with none.
@@ -78,6 +80,7 @@ public import JavaScriptKit
 
     private init(_ loaded: consuming sending Loaded, playing: Playing) {
         (composition, renderer) = (loaded.composition, loaded.renderer)
+        pictures = loaded.composition.pictures()
         playhead = Playhead(loaded.composition.scene, playing: playing)
         (size, length) = (loaded.composition.scene.size, loaded.composition.scene.length)
         hasVideos = !loaded.composition.videos.isEmpty
@@ -184,7 +187,7 @@ public import JavaScriptKit
         last = showing
         // Only a scene with videos has any to start before they show.
         let next = hasVideos ? composition.picture(at: playhead.moment(after: showing.seconds + Self.lead)) : nil
-        try renderer.draw(composition.picture(at: showing), before: next)
+        try renderer.draw(next: pictures.picture(at: showing), before: next)
         if playhead.isLast(last) { try pause() }
     }
 
@@ -195,7 +198,7 @@ public import JavaScriptKit
         }
     }
 
-    private func draw() throws(JSException) { try renderer.draw(composition.picture(at: try moment)) }
+    private func draw() throws(JSException) { try renderer.draw(pictures.picture(at: try moment)) }
 
     /// What the scene's sound would start, from a moment that's time zero: to check it by.
     public func soundSchedule(from moment: Moment) -> [[Double]] {

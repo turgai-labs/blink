@@ -66,7 +66,7 @@ struct DecidedElsewhereTests {
         var picture: Picture {
             Picture(
                 size: size, background: background,
-                items: Picture.uncovered(shown.flatMap(\.all), in: Rect(origin: .zero, size: size)))
+                items: shown.flatMap(\.all))
         }
     }
 

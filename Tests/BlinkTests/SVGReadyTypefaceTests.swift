@@ -61,15 +61,15 @@ struct SVGReadyTypefaceTests {
         #expect(!SVGRenderer.drawing(of: composition, at: .start + .seconds(2)).contains("font-size=\"1\""))
     }
 
-    @Test func whenTextFirstShows() throws {
+    @Test func itsWhenTheTextIsFirstInAPictureInsideEveryRunThatHoldsIt() throws {
         let geist = try Self.geist
-        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(4)) {
+        let drawing = Self.drawing {
             Text("in the platform's own")
             Run(from: .start + .seconds(1), end: .after(.seconds(1))) {
                 Run(from: .start + .milliseconds(500)) { Text("look").font(.custom(geist, size: 40)) }
             }
         }
-        let composition = Composition(scene, measure: CompositionTests.measure)
-        #expect(composition.firstShows(geist) == .start + .milliseconds(1500))
+        // A second and a half of four.
+        #expect(try #require(drawing.firstMatch(of: Self.letter)).output.1.contains("keyTimes=\"0;0.375\""))
     }
 }

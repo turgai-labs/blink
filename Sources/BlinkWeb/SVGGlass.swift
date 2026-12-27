@@ -46,15 +46,9 @@ extension SVGRenderer {
             for frame in composition.scene.frames {
                 let picture = composition.picture(at: frame, inputs)
                 var panes: [(filtered: Picture.Filtered, look: Picture.Glass)] = []
-                var bounds: [Identity: Rect] = [:]
                 picture.visit { item in
-                    switch item {
-                    case .masked: break
-                    case .filtered(let filtered):
-                        if case .glass(let look) = filtered.filter { panes.append((filtered, look)) }
-                    case .rectangle, .text, .path:
-                        guard let rect = Picture.bounds(of: [item]) else { return }
-                        bounds[item.identity] = bounds[item.identity].map { $0.union(rect) } ?? rect
+                    if case .filtered(let filtered) = item, case .glass(let look) = filtered.filter {
+                        panes.append((filtered, look))
                     }
                 }
                 for (glass, (chain, _)) in found.enumerated() {
@@ -65,11 +59,22 @@ extension SVGRenderer {
                         }
                     }
                     guard let pane, let area = Picture.area(of: pane.filtered, pane.look) else { continue }
+                    // What's behind the glass within its area, as the picture says it: each thing of it that's drawn
+                    // itself there.
+                    var under: [Identity] = []
+                    for item in picture.behind(pane.filtered.identity) {
+                        item.visit { held in
+                            switch held {
+                            case .rectangle, .text, .path: if held.reaches(into: area) { under.append(held.identity) }
+                            case .masked, .filtered: break
+                            }
+                        }
+                    }
                     for (level, layers) in candidates[glass].enumerated() {
                         for (index, held) in layers.enumerated() where !passes[glass][level][index] {
                             // An item of a layer is known by the layer's identity, or one under it, as a text's pieces are.
-                            passes[glass][level][index] = bounds.contains { identity, rect in
-                                rect.meets(area) && held.contains { identity.steps.starts(with: $0.steps) }
+                            passes[glass][level][index] = under.contains { identity in
+                                held.contains { identity.steps.starts(with: $0.steps) }
                             }
                         }
                     }
@@ -92,22 +97,6 @@ extension SVGRenderer {
 
 extension Layer {
     fileprivate var isGlass: Bool { filters.contains { if case .glass = $0 { true } else { false } } }
-}
-
-extension Rect {
-    func union(_ other: Rect) -> Rect {
-        let (left, top) = (min(origin.x, other.origin.x), min(origin.y, other.origin.y))
-        let right = max(origin.x + size.width.points, other.origin.x + other.size.width.points)
-        let bottom = max(origin.y + size.height.points, other.origin.y + other.size.height.points)
-        return Rect(
-            origin: Point(x: left, y: top),
-            size: Size(width: Distance(clamping: right - left), height: Distance(clamping: bottom - top)))
-    }
-
-    fileprivate func meets(_ other: Rect) -> Bool {
-        origin.x < other.origin.x + other.size.width.points && other.origin.x < origin.x + size.width.points
-            && origin.y < other.origin.y + other.size.height.points && other.origin.y < origin.y + size.height.points
-    }
 }
 
 extension SVGRenderer.Drawing {

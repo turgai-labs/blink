@@ -22,23 +22,35 @@
         mutating func start(_ picture: BlinkLayout.Picture) { self.picture = picture }
         mutating func finish() {}
 
-        mutating func draw(_ box: BlinkLayout.Picture.Rectangle, with kept: inout GlassMade?) {
+        /// SwiftUI hands the view something new to draw on each time.
+        var stillShowsLast: Bool { false }
+
+        mutating func draw(
+            _ box: BlinkLayout.Picture.Rectangle, _ difference: BlinkLayout.Picture.Difference,
+            with kept: inout GlassMade?
+        ) {
             guard let context else { return }
             BlinkLayout.Picture.draw(box, picture: decoded.picture(of: .rectangle(box)), in: context)
         }
 
-        mutating func draw(_ text: BlinkLayout.Picture.Text, with kept: inout GlassMade?) {
+        mutating func draw(
+            _ text: BlinkLayout.Picture.Text, _ difference: BlinkLayout.Picture.Difference, with kept: inout GlassMade?
+        ) {
             guard let context else { return }
             BlinkLayout.Picture.draw(text, in: context)
         }
 
-        mutating func draw(_ path: BlinkLayout.Picture.PaintedPath, with kept: inout GlassMade?) {
+        mutating func draw(
+            _ path: BlinkLayout.Picture.PaintedPath, _ difference: BlinkLayout.Picture.Difference,
+            with kept: inout GlassMade?
+        ) {
             guard let context else { return }
             BlinkLayout.Picture.draw(path, picture: decoded.picture(of: .path(path)), in: context)
         }
 
         mutating func draw(
-            _ masked: BlinkLayout.Picture.Masked, with kept: inout GlassMade?, on stage: inout Stage<ContextOutput>.Held
+            _ masked: BlinkLayout.Picture.Masked, _ difference: BlinkLayout.Picture.Difference,
+            with kept: inout GlassMade?, on stage: inout Stage<ContextOutput>.Held
         ) {
             guard var through = context else { return }
             through.clipToLayer { mask in inside(mask) { stage.draw(masked.mask, on: &$0) } }
@@ -46,7 +58,8 @@
         }
 
         mutating func draw(
-            _ filtered: BlinkLayout.Picture.Filtered, with kept: inout GlassMade?,
+            _ filtered: BlinkLayout.Picture.Filtered, _ difference: BlinkLayout.Picture.Difference,
+            with kept: inout GlassMade?,
             on stage: inout Stage<ContextOutput>.Held
         ) {
             guard var filtering = context else { return }
@@ -144,7 +157,7 @@
                     soft.drawLayer { copy in
                         copy.fill(SwiftUI.Path(made.rect), with: .color(BlinkLayout.Picture.swiftUI(background)))
                         // What the picture has before it, drawn again: SwiftUI can't be asked what it's drawn.
-                        inside(copy) { stage.draw(before: filtered.identity, reaching: area, on: &$0) }
+                        inside(copy) { stage.draw(behind: filtered.identity, on: &$0) }
                     }
                 }
             }

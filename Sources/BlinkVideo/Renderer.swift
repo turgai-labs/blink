@@ -94,29 +94,41 @@
             let frames = stride(from: 0, to: scene.frames.count, by: draft.everyNthFrame).map { scene.frames[$0] }
             // A frame that looks as the one before did is that one again, not drawn a second time.
             var last: (picture: Picture, buffer: CVReadOnlyPixelBuffer)?
+            // Each picture from the last: only what the scene says may have changed is worked out again.
+            var pictures = composition.pictures()
+            // A frame the GPU is still drawing, and when it's shown: it's handed to the writer once the next one has
+            // been given to the GPU, so one is drawn here while the one before is drawn there.
+            var coming: (buffer: CVReadOnlyPixelBuffer, time: CMTime, drawn: AsyncStream<Void>)?
+            func hand(_ frame: (buffer: CVReadOnlyPixelBuffer, time: CMTime, drawn: AsyncStream<Void>)) async throws {
+                for await _ in frame.drawn {}
+                try await receiver.append(frame.buffer, with: frame.time)
+            }
             for frame in frames {
                 let time = CMTime(value: CMTimeValue(frame.index), timescale: CMTimeScale(scene.rate.perSecond))
-                let picture = composition.picture(at: frame, inputs(frame))
-                let buffer: CVReadOnlyPixelBuffer
+                let picture = pictures.picture(at: frame, inputs(frame))
                 if let last, last.picture == picture {
-                    buffer = last.buffer
-                } else {
-                    let stills = try await videoFrames.frames(of: picture)
-                    try withEffect(Showing(), by: &stage) { showing in
-                        showing.output { $0.take(stills, for: picture) }
-                        try showing.show(picture)
-                    }
-                    let drawn = try pool.makeMutablePixelBuffer()
-                    try drawn.withUnsafeBuffer { buffer in
-                        try withEffect(Showing(), by: &stage) { showing in
-                            try showing.output { try $0.copy(into: buffer) }
-                        }
-                    }
-                    buffer = CVReadOnlyPixelBuffer(drawn)
+                    // The frame before again: after it, once it's there.
+                    if let before = coming.take() { try await hand(before) }
+                    try await receiver.append(last.buffer, with: time)
+                    continue
                 }
+                let stills = try await videoFrames.frames(of: picture)
+                try withEffect(Showing(), by: &stage) { showing in
+                    showing.output { $0.take(stills, for: picture) }
+                    try showing.show(picture)
+                }
+                let drawn = try pool.makeMutablePixelBuffer()
+                let commands = try drawn.withUnsafeBuffer { buffer in
+                    try withEffect(Showing(), by: &stage) { showing in
+                        try showing.output { try $0.copy(into: buffer) }
+                    }
+                }
+                let buffer = CVReadOnlyPixelBuffer(drawn)
                 last = (picture, buffer)
-                try await receiver.append(buffer, with: time)
+                if let before = coming.take() { try await hand(before) }
+                coming = (buffer, time, commands)
             }
+            if let before = coming.take() { try await hand(before) }
             receiver.finish()
             await writer.finishWriting()
             guard writer.status == .completed else {
@@ -138,8 +150,9 @@
             let composition = Composition(scene, measure: .coreText)
             let videoFrames = VideoFrames()
             var urls: [URL] = []
+            var pictures = composition.pictures()
             for frame in frames {
-                let picture = composition.picture(at: frame, inputs(frame))
+                let picture = pictures.picture(at: frame, inputs(frame))
                 let stills = try await videoFrames.frames(of: picture)
                 let image = try withEffect(Showing(), by: &stage) { showing in
                     showing.output { $0.take(stills, for: picture) }

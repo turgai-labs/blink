@@ -81,6 +81,14 @@ public final class CanvasRenderer {
         }
     }
 
+    /// Draws the next picture as a scene plays: nothing, when it's the last one again and the canvas still shows it.
+    public func draw(next picture: Picture, before next: Picture? = nil) throws(JSException) {
+        try withEffect(Showing(), by: &stage) { (showing) throws(JSException) in
+            try showing.output { (output) throws(JSException) in try output.decode(for: picture, before: next) }
+            try showing.show(next: picture)
+        }
+    }
+
     /// Lets go of all it holds: a new stage is in the place of the one that held it.
     func close() { stage = Stage(CanvasOutput(context)) }
 
@@ -129,6 +137,9 @@ struct CanvasOutput: ~Copyable, Output {
         surface = Surface(context: context, x: 0, y: 0)
     }
 
+    /// The canvas keeps what's drawn on it; a video's frame that wasn't decoded yet is still to draw.
+    var stillShowsLast: Bool { drewEveryFrame }
+
     mutating func start(_ picture: Picture) throws(JSException) {
         size = picture.size
         (surface, depth, drewEveryFrame) = (Surface(context: context, x: 0, y: 0), 0, true)
@@ -148,15 +159,21 @@ struct CanvasOutput: ~Copyable, Output {
         }
     }
 
-    mutating func draw(_ box: Picture.Rectangle, with kept: inout CanvasGlass.Kept?) throws(JSException) {
+    mutating func draw(_ box: Picture.Rectangle, _ difference: Picture.Difference, with kept: inout CanvasGlass.Kept?)
+        throws(JSException)
+    {
         try draw(box, on: surface)
     }
 
-    mutating func draw(_ text: Picture.Text, with kept: inout CanvasGlass.Kept?) throws(JSException) {
+    mutating func draw(_ text: Picture.Text, _ difference: Picture.Difference, with kept: inout CanvasGlass.Kept?)
+        throws(JSException)
+    {
         try draw(text, on: surface)
     }
 
-    mutating func draw(_ path: Picture.PaintedPath, with kept: inout CanvasGlass.Kept?) throws(JSException) {
+    mutating func draw(
+        _ path: Picture.PaintedPath, _ difference: Picture.Difference, with kept: inout CanvasGlass.Kept?
+    ) throws(JSException) {
         try draw(path, on: surface)
     }
 
@@ -218,7 +235,8 @@ struct CanvasOutput: ~Copyable, Output {
     /// as Safari's doesn't, the layer is drawn small and enlarged again, which softens it about as much but isn't
     /// the same blur.
     mutating func draw(
-        _ filtered: Picture.Filtered, with kept: inout CanvasGlass.Kept?, on stage: inout Stage<CanvasOutput>.Held
+        _ filtered: Picture.Filtered, _ difference: Picture.Difference, with kept: inout CanvasGlass.Kept?,
+        on stage: inout Stage<CanvasOutput>.Held
     ) throws(JSException) {
         let surface = surface
         let context = surface.context
@@ -305,7 +323,8 @@ struct CanvasOutput: ~Copyable, Output {
     /// Masked items: drawn on a layer of their own, kept only where the mask's items, drawn on another, are opaque,
     /// then drawn where they belong.
     mutating func draw(
-        _ masked: Picture.Masked, with kept: inout CanvasGlass.Kept?, on stage: inout Stage<CanvasOutput>.Held
+        _ masked: Picture.Masked, _ difference: Picture.Difference, with kept: inout CanvasGlass.Kept?,
+        on stage: inout Stage<CanvasOutput>.Held
     ) throws(JSException) {
         let surface = surface
         guard let reach = Picture.reach(of: [.masked(masked)]), var part = part(of: reach) else { return }

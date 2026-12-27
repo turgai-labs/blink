@@ -62,10 +62,9 @@
         /// made from what's behind it. Dropped, its layer leaves the tree.
         struct Kept: ~Copyable {
             fileprivate let made: Made
-            fileprivate var shown: Picture.Item
             fileprivate var shape: Shaped?
 
-            fileprivate init(made: Made, shown: Picture.Item) { (self.made, self.shown) = (made, shown) }
+            fileprivate init(made: Made) { self.made = made }
 
             // Dropped once a picture has started, so its leaving is one of that picture's changes.
             deinit { made.layer.removeFromSuperlayer() }
@@ -207,16 +206,19 @@
             place += 1
         }
 
-        mutating func draw(_ box: Picture.Rectangle, with kept: inout Kept?) {
-            settle(show(box, as: .rectangle(box), with: &kept))
+        /// Its layers stay as they were drawn.
+        var stillShowsLast: Bool { true }
+
+        mutating func draw(_ box: Picture.Rectangle, _ difference: Picture.Difference, with kept: inout Kept?) {
+            settle(show(box, as: .rectangle(box), difference, with: &kept))
         }
 
-        mutating func draw(_ text: Picture.Text, with kept: inout Kept?) {
-            settle(show(text, as: .text(text), with: &kept))
+        mutating func draw(_ text: Picture.Text, _ difference: Picture.Difference, with kept: inout Kept?) {
+            settle(show(text, as: .text(text), difference, with: &kept))
         }
 
-        mutating func draw(_ path: Picture.PaintedPath, with kept: inout Kept?) {
-            settle(show(path, as: .path(path), with: &kept))
+        mutating func draw(_ path: Picture.PaintedPath, _ difference: Picture.Difference, with kept: inout Kept?) {
+            settle(show(path, as: .path(path), difference, with: &kept))
         }
 
         /// Waits until all that's been drawn is there, for the CPU to read. The renderer draws on our queue, so a buffer
@@ -227,8 +229,10 @@
             done.waitUntilCompleted()
         }
 
-        /// Copies the last drawn frame into a pixel buffer of the stage's format.
-        func copy(into pixelBuffer: CVPixelBuffer) throws {
+        /// Has the last drawn frame copied into a pixel buffer of the stage's format, and doesn't wait for it: the copy is
+        /// in the buffer once what it gives back ends. The GPU does what it's given in order, so the next frame can be
+        /// drawn meanwhile.
+        func copy(into pixelBuffer: CVPixelBuffer) throws -> AsyncStream<Void> {
             var texture: CVMetalTexture?
             CVMetalTextureCacheCreateTextureFromImage(
                 nil, textureCache, pixelBuffer, nil, pixelFormat, width, height, 0, &texture)
@@ -239,8 +243,10 @@
             let blit = buffer.makeBlitCommandEncoder()!
             blit.copy(from: target, to: destination)
             blit.endEncoding()
+            let (copied, signal) = AsyncStream<Void>.makeStream()
+            buffer.addCompletedHandler { _ in signal.finish() }
             buffer.commit()
-            buffer.waitUntilCompleted()
+            return copied
         }
 
         /// The last drawn frame as an image tagged with its colour space. 8-bit stages only.
@@ -263,16 +269,16 @@
         // MARK: Layers
 
         /// What an item was last drawn with, when it can be again: made anew when it's drawn with something else, as a shape
-        /// painted with a colour, then a gradient. And the item it was then, none when it's new.
+        /// painted with a colour, then a gradient. And the item it was in the last picture, as the stage found it: none
+        /// when it's new, or drawn with something new.
         private func made<Layer>(
-            for item: Picture.Item, with kept: inout Kept?, _ reused: (Made) -> Layer?, _ make: () -> (Layer, Made)
+            for item: Picture.Item, before: Picture.Item?, with kept: inout Kept?, _ reused: (Made) -> Layer?,
+            _ make: () -> (Layer, Made)
         ) -> (layer: Layer, before: Picture.Item?) {
             // Taken out to be changed, and put back: changed where it is, through `?.`, Swift 6.4 never lets go of what
             // a field held before.
-            if var own = kept.take() {
+            if let own = kept.take() {
                 if let layer = reused(own.made) {
-                    let before = own.shown
-                    own.shown = item
                     kept = consume own
                     return (layer, before)
                 }
@@ -280,14 +286,15 @@
             let (layer, made) = make()
             parent.addSublayer(made.layer)
             // What it was drawn with is dropped as this takes its place, and leaves the tree.
-            kept = Kept(made: made, shown: item)
+            kept = Kept(made: made)
             return (layer, nil)
         }
 
         /// Filtered items in a layer of their own, which Core Animation blurs or shadows as one picture: a shadow is
         /// of all the layer holds, as the layer has no shadow path of its own.
         mutating func draw(
-            _ filtered: Picture.Filtered, with kept: inout Kept?, on stage: inout Stage<LayerOutput>.Held
+            _ filtered: Picture.Filtered, _ difference: Picture.Difference, with kept: inout Kept?,
+            on stage: inout Stage<LayerOutput>.Held
         )
             throws
         {
@@ -295,7 +302,7 @@
                 return try draw(glass: filtered, look, with: &kept, on: &stage)
             }
             let bounds = parent.bounds
-            let holder = made(for: .filtered(filtered), with: &kept) { made in
+            let holder = made(for: .filtered(filtered), before: nil, with: &kept) { made in
                 if case .filtered(let holder) = made { holder } else { nil }
             } _: {
                 let holder = CALayer()
@@ -336,7 +343,7 @@
             glass filtered: Picture.Filtered, _ look: Picture.Glass, with kept: inout Kept?,
             on stage: inout Stage<LayerOutput>.Held
         ) throws {
-            let layer = made(for: .filtered(filtered), with: &kept) { made in
+            let layer = made(for: .filtered(filtered), before: nil, with: &kept) { made in
                 if case .glass(let layer) = made { layer } else { nil }
             } _: {
                 let layer = CALayer()
@@ -399,11 +406,14 @@
 
         /// Masked items in a layer whose mask is another, holding the mask's items: those are drawn first, so the mask
         /// is whole when what's behind one of the items is seen through it.
-        mutating func draw(_ masked: Picture.Masked, with kept: inout Kept?, on stage: inout Stage<LayerOutput>.Held)
+        mutating func draw(
+            _ masked: Picture.Masked, _ difference: Picture.Difference, with kept: inout Kept?,
+            on stage: inout Stage<LayerOutput>.Held
+        )
             throws
         {
             let bounds = parent.bounds
-            let layers = made(for: .masked(masked), with: &kept) { made in
+            let layers = made(for: .masked(masked), before: nil, with: &kept) { made in
                 if case .masked(let holder, let mask) = made { (holder: holder, mask: mask) } else { nil }
             } _: {
                 let (holder, mask) = (CALayer(), CALayer())
@@ -421,12 +431,13 @@
         }
 
         private func show(
-            _ box: Picture.Rectangle, as item: Picture.Item, with kept: inout Kept?
+            _ box: Picture.Rectangle, as item: Picture.Item, _ difference: Picture.Difference, with kept: inout Kept?
         )
             -> CALayer
         {
             paint(
-                item, with: box.paint, stroke: box.stroke, isWhole: box.whole != nil, opacity: box.opacity, with: &kept
+                item, difference, with: box.paint, stroke: box.stroke, isWhole: box.whole != nil,
+                opacity: box.opacity, with: &kept
             ) {
                 CGPath(
                     roundedRect: CGRect(
@@ -438,10 +449,11 @@
         }
 
         private func show(
-            _ shape: Picture.PaintedPath, as item: Picture.Item, with kept: inout Kept?
+            _ shape: Picture.PaintedPath, as item: Picture.Item, _ difference: Picture.Difference,
+            with kept: inout Kept?
         ) -> CALayer {
             // Cut already, not with the layer's own `strokeEnd`, which measures a curve otherwise.
-            paint(item, with: shape.paint, stroke: shape.stroke, opacity: shape.opacity, with: &kept) {
+            paint(item, difference, with: shape.paint, stroke: shape.stroke, opacity: shape.opacity, with: &kept) {
                 Self.cgPath(shape.shown)
             }
         }
@@ -449,13 +461,15 @@
         /// A path painted inside or along its edge: a colour is a shape layer's own, and a gradient or a picture shows
         /// through it, a picture that's whole as it is. One that's as it was is left as it is.
         private func paint(
-            _ item: Picture.Item, with paint: Picture.Paint, stroke: Picture.Stroke?, isWhole: Bool = false,
+            _ item: Picture.Item, _ difference: Picture.Difference, with paint: Picture.Paint,
+            stroke: Picture.Stroke?, isWhole: Bool = false,
             opacity: Opacity, with kept: inout Kept?, _ path: () -> CGPath
         ) -> CALayer {
+            let before = difference.before(item)
             let painted: CALayer
             switch paint {
             case .color(let color):
-                let (layer, before) = made(for: item, with: &kept) { made in
+                let (layer, before) = made(for: item, before: before, with: &kept) { made in
                     if case .color(let layer) = made { layer } else { nil }
                 } _: {
                     let layer = CAShapeLayer()
@@ -464,7 +478,7 @@
                 painted = layer
                 if before != item { draw(path(), stroke: stroke, in: Self.cgColor(color), on: layer) }
             case .gradient(let gradient):
-                let (layer, before) = made(for: item, with: &kept) { made in
+                let (layer, before) = made(for: item, before: before, with: &kept) { made in
                     if case .gradient(let layer) = made { layer } else { nil }
                 } _: {
                     let layer = CAGradientLayer()
@@ -473,7 +487,7 @@
                 painted = layer
                 if before != item { show(gradient, through: path(), stroke: stroke, on: layer) }
             case .picture(let image):
-                let (layer, before) = made(for: item, with: &kept) { made in
+                let (layer, before) = made(for: item, before: before, with: &kept) { made in
                     if case .picture(let layer) = made { layer } else { nil }
                 } _: {
                     let layer = CALayer()
@@ -533,11 +547,11 @@
         }
 
         private func show(
-            _ text: Picture.Text, as item: Picture.Item, with kept: inout Kept?
+            _ text: Picture.Text, as item: Picture.Item, _ difference: Picture.Difference, with kept: inout Kept?
         )
             -> CALayer
         {
-            let (layer, before) = made(for: item, with: &kept) { made in
+            let (layer, before) = made(for: item, before: difference.before(item), with: &kept) { made in
                 if case .text(let layer) = made { layer } else { nil }
             } _: {
                 let layer = CAShapeLayer()

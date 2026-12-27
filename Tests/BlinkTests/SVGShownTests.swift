@@ -5,8 +5,7 @@ import Testing
 @testable import BlinkWeb
 
 /// A composition says between which frames something of its scene shows, and a drawing that plays is hidden, all of it,
-/// outside them: a browser keeps a surface for a drawing that's only empty, and none for one that's hidden. The stretches
-/// are found to an eighth of a second, so one starts up to that long before something shows.
+/// outside them: a browser keeps a surface for a drawing that's only empty, and none for one that's hidden.
 struct SVGShownTests {
     private static let clear = Color(displayP3: 1, 1, 1, alpha: .unseen)
     private static let dot = Size(width: 20, height: 20)
@@ -30,7 +29,7 @@ struct SVGShownTests {
         let composition = Self.composition {
             Run(from: .start + .seconds(1), end: .after(.seconds(2))) { Rectangle().size(Self.dot).fill(.white) }
         }
-        #expect(composition.shown == [Self.stretch(0.875, 3)])
+        #expect(composition.shown == [Self.stretch(1, 3)])
     }
 
     @Test func whatComesTwiceShowsInTwoStretches() {
@@ -38,7 +37,7 @@ struct SVGShownTests {
             Run(from: .start, end: .after(.seconds(1))) { Rectangle().size(Self.dot).fill(.white) }
             Run(from: .start + .seconds(3)) { Rectangle().size(Self.dot).fill(.white) }
         }
-        #expect(composition.shown == [Self.stretch(0, 1), Self.stretch(2.875, 4)])
+        #expect(composition.shown == [Self.stretch(0, 1), Self.stretch(3, 4)])
     }
 
     @Test func whatsClearScaledToNothingOrPaintedClearDoesntShow() {
@@ -78,13 +77,13 @@ struct SVGShownTests {
                 "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 400 200\" visibility=\"hidden\">"))
         #expect(
             drawing.contains(
-                "<animate attributeName=\"visibility\" values=\"hidden;visible;hidden\" keyTimes=\"0;0.21875;0.75\""))
+                "<animate attributeName=\"visibility\" values=\"hidden;visible;hidden\" keyTimes=\"0;0.25;0.75\""))
     }
 
     @Test func oneThatFollowsScrollingIsHiddenByItsKeyframes() {
         let drawing = SVGRenderer.drawing(of: Self.late, playing: .scrolling(ScrollSection("story")))
         #expect(drawing.contains("visibility=\"hidden\" class=\"blink-follows-story\""))
-        #expect(drawing.contains("0%{visibility:hidden;animation-timing-function:step-end}21.875%{visibility:visible"))
+        #expect(drawing.contains("0%{visibility:hidden;animation-timing-function:step-end}25%{visibility:visible"))
         #expect(drawing.contains("75%{visibility:hidden"))
     }
 

@@ -68,6 +68,13 @@ extension Token {
         try performer.draw(picture)
     }
 
+    /// Shows the next picture of several in a row: nothing's drawn when it's the last one again and the output still
+    /// shows that.
+    public mutating func show<O: Output & ~Copyable>(next picture: Picture) throws(O.Failure)
+    where Effect == Showing<O> {
+        try performer.draw(next: picture)
+    }
+
     /// Lends the output the stage draws on, for what's its own to do or to say: what it's handed before a picture,
     /// what it's drawn after one.
     public mutating func output<O: Output & ~Copyable, Result, Failure: Error>(

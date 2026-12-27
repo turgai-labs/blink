@@ -62,53 +62,39 @@ extension Composition {
 
     /// What some layers draw at a moment, back to front, where they are in the scene.
     package func picture(of layers: [Held], at moment: Moment, _ inputs: Inputs = .none) -> Picture {
-        var evaluation = Evaluation(in: space, inputs)
+        var evaluation = Evaluation(in: space, inputs, less: covered)
         return Picture(
             size: scene.size, background: scene.background,
-            items: Picture.uncovered(
-                layers.flatMap { held in
-                    Picture.items(
-                        [held.layer], at: moment, scene: moment, &evaluation,
-                        in: Picture.Space(origin: held.corner, scale: .none, rotation: .zero, opacity: .solid))
-                }, in: nil))
+            items: layers.flatMap { held in
+                Picture.items(
+                    [held.layer], at: moment, scene: moment, &evaluation,
+                    in: Picture.Space(origin: held.corner, scale: .none, rotation: .zero, opacity: .solid))
+            })
     }
 
-    /// The stretches of the scene some layers change in, in order and apart: to an eighth of a second, never too short.
+    /// The stretches of the scene some layers aren't what they were in, in order and apart, by their lives: where one
+    /// changes, and where one comes or goes. Each lasts a frame longer than what happens in it, so that an output that
+    /// draws frame by frame draws what it ends as, and a jump, which takes no time, isn't missed.
     package func stretches(changing layers: [Held]) -> [ClosedRange<Moment>] {
-        stretches { stretch in layers.contains { $0.layer.change(during: stretch) != .none } }
-    }
-
-    /// The stretches of the scene any of some layers can be seen in, as finely.
-    package func stretches(showing layers: [Held]) -> [ClosedRange<Moment>] {
-        stretches { stretch in layers.contains { !$0.layer.isUnseen(during: stretch) } }
-    }
-
-    /// The stretches of the scene something of it can be seen in, in order and apart, to an eighth of a second: all of it
-    /// for a scene with a background, none for one where nothing ever shows. What an output goes by to have nothing of
-    /// a scene while there's nothing of it to see, and what holds a scene's drawing to do the same with what's its own.
-    public var shown: [ClosedRange<Moment>] {
-        scene.background.alpha == .unseen ? stretches(showing: layers.map { Held(layer: $0) }) : [whole]
-    }
-
-    private func stretches(where holds: (ClosedRange<Moment>) -> Bool) -> [ClosedRange<Moment>] {
-        var stretches: [ClosedRange<Moment>] = []
-        func add(_ stretch: ClosedRange<Moment>) {
-            guard holds(stretch) else { return }
-            let length = stretch.upperBound.since(stretch.lowerBound)
-            guard length <= .milliseconds(125) else {
-                let middle = stretch.lowerBound.advanced(by: length / 2)
-                add(stretch.lowerBound...middle)
-                add(middle...stretch.upperBound)
-                return
-            }
-            if let last = stretches.last, last.upperBound == stretch.lowerBound {
-                stretches[stretches.count - 1] = last.lowerBound...stretch.upperBound
+        let frame = scene.frames.count > 1 ? scene.rate.moment(of: scene.frames[1]).sinceStart : .zero
+        var all: [ClosedRange<Moment>] = []
+        func add(_ from: Moment, _ until: Moment) {
+            all.append(from...min(whole.upperBound, max(from, until.advanced(by: frame))))
+        }
+        for life in layers.flatMap({ $0.layer.lives(during: whole) }) {
+            if whole.lowerBound < life.from { add(life.from, life.from) }
+            if let until = life.until { add(until, until) }
+            for change in life.changes { add(change.from, change.until) }
+        }
+        var joined: [ClosedRange<Moment>] = []
+        for stretch in all.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if let last = joined.last, !(last.upperBound < stretch.lowerBound) {
+                joined[joined.count - 1] = last.lowerBound...max(last.upperBound, stretch.upperBound)
             } else {
-                stretches.append(stretch)
+                joined.append(stretch)
             }
         }
-        add(whole)
-        return stretches
+        return joined
     }
 }
 

@@ -93,17 +93,30 @@ later, as a run's does, the drawing draws with its typeface from the first frame
 until the text itself shows; a scene whose text is there from the start has none. Asking the browser to load the
 typeface doesn't do it. Measured in Safari.
 
-A drawing that plays is hidden, all of it, wherever nothing of its scene can be seen: before the first thing shows,
-after the last, and between. A browser keeps a surface as big as a drawing for one that's only empty, and none for one
-that's hidden. A scene with a background, or one that shows something all along, has nothing added. Where a page puts a
-drawing in a box of its own, it's that box the browser keeps a surface for, and only the page can hide it: a composition
-says when, in stretches of the scene's time found to an eighth of a second:
+A thing of a scene has a life: at any moment it's nothing, or it's there. It's nothing while it's outside a run it's
+in, faded out, scaled to nothing or painted clear. A composition says each thing's lives from the scene's runs and
+tracks, ahead of drawing any of it, and what changes of a thing changes inside a life:
 
 ```swift
-composition.shown   // [39.96s...60s]: nothing of it can be seen before
+composition.lives()[card]   // [from 2s until 5s: moved 2s–2.5s, moved 3s–4s, moved 4.5s–5s]
+composition.shown         // the stretches anything of the scene lives in
 ```
 
-Measured in Safari.
+A picture has only what's there at its moment, and what draws pictures one after another keeps something for a thing
+exactly as long. The stage compares each picture with the last and tells what draws which things are new, which
+changed and from what, which only moved, and which are as they were: what draws compares nothing itself. A shape in a
+picture holds what it is by itself and where it is, apart: one that only moved is the same thing somewhere else, and
+what kept what it drew of it only moves that. `composition.pictures()` makes each picture from the last, working out
+again only what the lives say may have changed between the two moments.
+
+What's all behind something solid isn't drawn either, and that's worked out ahead too, beside the lives
+(`composition.seen`): between two moments anything changes at, everywhere a thing may be is compared with what a solid
+thing in front of it surely covers. Nothing is drawn to find it out and no frame is gone through, so a longer scene
+takes no longer. It only ever says too little: where that can't be proven, the thing stays. A drawing is written once and then plays by itself, so it's written from the lives: each thing in it
+is displayed for its lives and not outside them. Where nothing of the scene lives, all of the drawing is hidden: a
+browser keeps a surface as big as a drawing for one that's only empty, and none for one that's hidden. Measured in
+Safari. Where a page puts a drawing in a box of its own, it's that box the browser keeps a surface for, and only the
+page can hide it, by `composition.shown`.
 
 A scene that follows the page's scrolling comes in pieces. With `SceneScript.source` in the page once, after its scenes,
 only the pieces that can be seen where it's scrolled to are in the page, and the browser keeps nothing of the others;

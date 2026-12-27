@@ -398,7 +398,12 @@ struct Evaluation {
         let moment: Moment
     }
 
-    init(in space: Space, _ inputs: Inputs) { (self.space, self.inputs) = (space, inputs) }
+    /// The layers that aren't in the picture at some time, for being behind something.
+    let covered: Composition.Covered
+
+    init(in space: Space, _ inputs: Inputs, less covered: Composition.Covered = .none) {
+        (self.space, self.inputs, self.covered) = (space, inputs, covered)
+    }
 
     /// A placement's point at a moment of the scene's: its value at the layer's own moment then, and what that refers
     /// to where it is at the scene's, never before the layer's time starts.

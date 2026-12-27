@@ -1,0 +1,204 @@
+import Blink
+import Testing
+
+@_spi(Reading) @testable import BlinkLayout
+
+/// What a composition says of each thing's life, ahead of drawing it, against the pictures it then makes.
+struct LivesTests {
+    private static let dot = Size(width: 20, height: 20)
+    private static func at(_ seconds: Double) -> Moment { .start + .seconds(seconds) }
+
+    private static func composition(@ElementBuilder _ elements: () -> Elements) -> Composition {
+        Composition(
+            Scene(size: Size(width: 400, height: 200), length: .seconds(7), elements),
+            measure: CompositionTests.measure)
+    }
+
+    /// A card in a run from one second to six: it fades in from two to two and a half, slides from three to four,
+    /// and fades out from four and a half to five.
+    private static var card: Composition {
+        composition {
+            Run(from: .start + .seconds(1), end: .after(.seconds(5))) {
+                Rectangle().size(dot).fill(.white)
+                    .at(
+                        Track(Point(x: 50, y: 50)).hold(for: .seconds(2))
+                            .linear(to: Point(x: 300, y: 50), over: .seconds(1))
+                    )
+                    .opacity(
+                        Track(Opacity.unseen).hold(for: .seconds(1)).linear(to: .solid, over: .milliseconds(500))
+                            .hold(for: .seconds(2)).linear(to: .unseen, over: .milliseconds(500)))
+            }
+        }
+    }
+
+    @Test func aLifeIsWhileItCanBeSeenAndItsChangesAreInsideIt() throws {
+        let composition = Self.card
+        // The card itself, inside its run.
+        var card = composition.layers[0]
+        composition.visitLayers { card = $0 }
+        let lives = try #require(composition.lives()[card.identity])
+        try #require(lives.count == 1)
+        // Not from when its run starts, nor to when it's cut: there's nothing then.
+        #expect(lives[0].from == Self.at(2) && lives[0].until == Self.at(5))
+        // The run that holds it lives as long, and what happens in it is that what it holds changes.
+        let run = try #require(composition.lives()[composition.layers[0].identity])
+        #expect(run.map(\.from) == [Self.at(2)] && run.map(\.until) == [Self.at(5)])
+        #expect(run[0].changes.map(\.kind) == [.redrawn, .redrawn, .redrawn])
+        #expect(
+            lives[0].changes == [
+                Layer.Changed(from: Self.at(2), until: Self.at(2.5), kind: .moved),
+                Layer.Changed(from: Self.at(3), until: Self.at(4), kind: .moved),
+                Layer.Changed(from: Self.at(4.5), until: Self.at(5), kind: .moved),
+            ])
+    }
+
+    @Test func whatComesTwiceHasTwoLives() throws {
+        // There for a second, gone for two, there for one more.
+        let composition = Self.composition {
+            Rectangle().size(Self.dot).fill(.white)
+                .opacity(
+                    Track(Opacity.solid).hold(for: .seconds(1)).move(to: .unseen, over: .zero, .linear)
+                        .hold(for: .seconds(2)).move(to: .solid, over: .zero, .linear).hold(for: .seconds(1))
+                        .move(to: .unseen, over: .zero, .linear))
+        }
+        let lives = try #require(composition.lives()[composition.layers[0].identity])
+        #expect(lives.map(\.from) == [Self.at(0), Self.at(3)] && lives.map(\.until) == [Self.at(1), Self.at(4)])
+    }
+
+    @Test func whatsNeverThereHasNoLife() throws {
+        let clear = Color(displayP3: 1, 1, 1, alpha: .unseen)
+        let composition = Self.composition {
+            Rectangle().size(Self.dot).fill(clear)
+            Rectangle().size(Self.dot).fill(.white).opacity(0)
+            Rectangle().size(Self.dot).fill(.white).scale(Scale(clamping: 0))
+        }
+        for layer in composition.layers { #expect(composition.lives()[layer.identity] == []) }
+    }
+
+    /// A dot, and a solid wall that's all over it from one second to two.
+    private static var hidden: Composition {
+        composition {
+            Rectangle().size(dot).fill(.white).at(Point(x: 100, y: 100))
+            Run(from: .start + .seconds(1), end: .after(.seconds(1))) {
+                // In a run it's placed by its corner.
+                Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 0, y: 25))
+            }
+        }
+    }
+
+    @Test func whatsAllBehindSomethingSolidIsNothingForAsLong() throws {
+        let composition = Self.hidden
+        let lives = try #require(composition.seen[composition.layers[0].identity])
+        #expect(lives.map(\.from) == [Self.at(0), Self.at(2)] && lives.map(\.until) == [Self.at(1), nil])
+    }
+
+    /// A wall that slides across a dot hides it while it's all over it, and only then.
+    @Test func whatSlidesOverAThingHidesItAsItPasses() throws {
+        let composition = Self.composition {
+            Rectangle().size(Self.dot).fill(.white).at(Point(x: 100, y: 100))
+            Rectangle().size(Size(width: 200, height: 150)).fill(.black)
+                .at(Track(Point(x: -200, y: 100)).linear(to: Point(x: 600, y: 100), over: .seconds(2)))
+        }
+        let lives = try #require(composition.seen[composition.layers[0].identity])
+        try #require(lives.count == 2)
+        // Gone a little after half a second and back a little before one, as the wall's edges pass it.
+        let (gone, back) = (try #require(lives[0].until), lives[1].from)
+        #expect(Self.at(0.5) < gone && gone < Self.at(0.6) && Self.at(0.9) < back && back < Self.at(1))
+        for frame in composition.scene.frames {
+            let moment = composition.scene.rate.moment(of: frame)
+            let isIn = composition.picture(at: moment).items.all.contains {
+                $0.identity == composition.layers[0].identity
+            }
+            #expect(
+                !isIn || lives.contains { $0.holds(moment) },
+                "the dot is in the picture at \(moment), outside its lives")
+        }
+    }
+
+    /// A wall that slides over a dot, shifts while it's over it, rests, and slides away hides the dot once, from when
+    /// it's all over it until it no longer is: not again at each moment the wall starts or stops.
+    @Test func whatStaysBehindSomethingThatShiftsIsNothingAllThrough() throws {
+        let composition = Self.composition {
+            Rectangle().size(Self.dot).fill(.white).at(Point(x: 100, y: 100))
+            Rectangle().size(Size(width: 200, height: 150)).fill(.black)
+                .at(
+                    Track(Point(x: -200, y: 100)).linear(to: Point(x: 100, y: 100), over: .seconds(1))
+                        .hold(for: .seconds(1)).linear(to: Point(x: 120, y: 100), over: .seconds(1))
+                        .hold(for: .seconds(1)).linear(to: Point(x: 600, y: 100), over: .seconds(1)))
+        }
+        let lives = try #require(composition.seen[composition.layers[0].identity])
+        print("DEBUGLIVES", lives.map { "\($0.from.sinceStart)…\($0.until.map { "\($0.sinceStart)" } ?? "end")" })
+        try #require(lives.count == 2)
+        let (gone, back) = (try #require(lives[0].until), lives[1].from)
+        #expect(gone < Self.at(1) && Self.at(4) < back)
+    }
+
+    /// A dot that slides about, all the time behind a wall that stays: it lives all through, and is never seen. Things
+    /// that move together behind it go as the one thing that holds them.
+    @Test func whatMovesBehindSomethingThatStaysIsNeverSeen() throws {
+        let composition = Self.composition {
+            Rectangle().size(Self.dot).fill(.white)
+                .at(Track(Point(x: 60, y: 100)).linear(to: Point(x: 140, y: 110), over: .seconds(7)))
+            Stack(.layered) {
+                Rectangle().size(Self.dot).fill(.white)
+                Circle().size(Self.dot).fill(.white)
+            }
+            .at(Track(Point(x: 140, y: 60)).linear(to: Point(x: 60, y: 70), over: .seconds(7)))
+            Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 100, y: 100))
+        }
+        let (dot, pair) = (composition.layers[0], composition.layers[1])
+        #expect(composition.lives()[dot.identity]?.count == 1 && composition.seen[dot.identity] == [])
+        #expect(composition.seen[pair.identity] == [])
+        #expect(composition.covered.things[pair.identity] == [composition.whole])
+        #expect(composition.picture(at: Self.at(3)).everyItem.count == 1)
+    }
+
+    /// Working out what's behind what goes by what the scene says happens, not by how long it is: a scene a thousand
+    /// times as long, with the same things doing the same, takes about as long.
+    @Test func howLongASceneIsDoesntMakeItLongerToWorkOut() {
+        func time(_ length: Length) -> Duration {
+            ContinuousClock().measure {
+                for _ in 0..<5 {
+                    let composition = Composition(
+                        Scene(size: Size(width: 400, height: 200), length: length) {
+                            for index in 0..<50 {
+                                Rectangle().size(Self.dot).fill(.white)
+                                    .at(Point(x: Double(20 + index * 7), y: 100))
+                            }
+                            Rectangle().size(Size(width: 60, height: 60)).fill(.black)
+                                .at(Track(Point(x: 0, y: 100)).linear(to: Point(x: 400, y: 100), over: length))
+                        }, measure: CompositionTests.measure)
+                    _ = composition.seen
+                }
+            }
+        }
+        #expect(time(.seconds(1000)) < time(.seconds(1)) * 4 + .milliseconds(50))
+    }
+
+    /// A thing is in a picture only inside a life of its own, and all through one but at the moment it comes.
+    @Test(arguments: 0...ChangeTests.scenes.count + 1) func aThingIsInAPictureExactlyInsideItsLives(_ index: Int) {
+        let composition = ([Self.card, Self.hidden] + ChangeTests.scenes)[index]
+        let lives = composition.seen
+        for frame in composition.scene.frames {
+            let moment = composition.scene.rate.moment(of: frame)
+            // Everything in the scene's picture then, and all each of those is a part of.
+            var seen: Set<Identity> = []
+            composition.picture(at: moment).visit { item in
+                var holder = Identity.scene
+                for step in item.identity.steps {
+                    holder = holder.appending(step)
+                    seen.insert(holder)
+                }
+            }
+            for layer in composition.layers {
+                var isIn = false
+                layer.visit { isIn = isIn || seen.contains($0.identity) }
+                let life = (lives[layer.identity] ?? []).first { $0.holds(moment) }
+                #expect(!isIn || life != nil, "\(layer.identity) is in the picture at \(moment), outside its lives")
+                if let life, life.from != moment {
+                    #expect(isIn, "\(layer.identity) isn't in the picture at \(moment), inside a life")
+                }
+            }
+        }
+    }
+}
