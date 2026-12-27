@@ -9,6 +9,11 @@ A Blink scene says what's on screen and how it moves: text, boxes and stacks, wr
 properties move along tracks from named cues. The same scene becomes a video, an SVG drawing that animates itself in a
 web page with no JavaScript, a canvas in a page, or a live SwiftUI view, frame for frame the same.
 
+![A ball bounces in and turns to glass, a world spreads from where it lands, and the name Blink is traced over water of glass](Examples/bounce.svg)
+
+That picture is a Blink scene as one SVG drawing: a file that plays by itself, once, with no script. `swift run Web` in
+`Examples` writes it.
+
 It needs Swift 6.4. The video and SwiftUI outputs need macOS, iOS or visionOS 27; scenes, layout and SVG build anywhere
 Swift does, Linux included.
 
@@ -104,9 +109,11 @@ composition.shown         // the stretches anything of the scene lives in
 
 A picture has only what's there at its moment, and what draws pictures one after another keeps something for a thing
 exactly as long. The stage compares each picture with the last and tells what draws which things are new, which
-changed and from what, which only moved, and which are as they were: what draws compares nothing itself. A shape in a
-picture holds what it is by itself and where it is, apart: one that only moved is the same thing somewhere else, and
-what kept what it drew of it only moves that. `composition.pictures()` makes each picture from the last, working out
+changed and from what, which only moved, and which are as they were. Everything in a picture holds what it is by
+itself and where it is, apart, a blurred, shadowed, masked or glass thing as much as a shape: one that only moved is
+the same thing somewhere else, and what kept what it drew of it only places that. For a thing made from what's behind
+it, the stage also says whether what's behind differs. What an output kept, and whether that's still good at this
+size, stays the output's to know. `composition.pictures()` makes each picture from the last, working out
 again only what the lives say may have changed between the two moments.
 
 What's all behind something solid isn't drawn either, and that's worked out ahead too, beside the lives
@@ -184,7 +191,10 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   ramps, running backwards), and `.loop(every:)` starts it again, with everything given before on that time. `Camera` holds what it
   films, as Motion Canvas' camera does: how close it is, and the point it's on, which comes to its middle; both can
   move, and a camera can sit anywhere, even inside a mask. `Group` groups elements with no layout of its own and gives each of
-  them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time. A part is a struct whose
+  them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time, and only that: what it holds is laid
+  out as it would be with no run around it, so a point means the same point, in a row its own things take their
+  places in the row, and what the run is given goes to each of them. So a group groups, a stack arranges space, and a
+  run arranges time: for things with a time and a space of their own, a stack in a run. A part is a struct whose
   `body` is made of elements, as a SwiftUI view's is. Modifiers apply to what comes before them, as SwiftUI's do:
   `.padding`, `.frame`, `.background`, `.mask`, `.clipped`, `.font`, `.at`, `.offset`, `.scale`, `.rotation`, `.opacity`.
   Text can `.reveal(by:)` its characters, words or lines, as After Effects'
@@ -192,9 +202,12 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Blur, shadow and glass.** `.blur(radius:)` softens an element and `.shadow(color:radius:x:y:)` puts a soft copy of
   its shape behind it, a glow when it isn't moved, both as SwiftUI's. `.glass()` makes an element of glass, what's
   behind seen through its shape, and `.glassEffect(_:in:)` puts a pane of it behind one, `.regular` or `.clear`. Every
-  radius can move along a track.
-- **Only what's seen.** An element wholly behind a solid rectangle isn't in the picture, so nothing is drawn or kept
-  for it. What an output keeps to draw an element with, a layer or a texture, is there while the element is in the
+  radius can move along a track. Glass can be any shape and any size, longer than the scene too: its shape is its own,
+  made once and kept while it only moves or fades, and each frame only what's behind it is read again. Glass that
+  fades is still glass, as much of it shown as it's opaque.
+- **Only what's seen.** An element wholly behind a solid shape isn't in the picture, while it stays behind it or
+  only slides, so nothing is drawn or kept for it: in a drawing it isn't displayed for as long, and one that's never
+  seen isn't written at all. What an output keeps to draw an element with, a layer or a texture, is there while the element is in the
   picture and gone with the first picture it isn't in.
 - **Where things are.** An element sits where layout puts it unless `.at` says otherwise: a point, a point in the
   scene, another element's place (`.place(of:)`), one letter of a text (`.place(of:character:)`), or a mix of them, so it can move from its place in a stack to

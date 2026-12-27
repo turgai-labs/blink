@@ -2,7 +2,9 @@
     package import Blink
 
     /// A basketball bounces in through the dark; in the middle it turns to glass, and a world spreads from the touch.
-    /// A night shows through the letters of the next words, and we fly through one of them into it.
+    /// A night shows through the letters of the next words, and we fly through one of them into it. There the foot of
+    /// the night is water of glass, a swell and shorter waves in front of it, and the name floats on it, is traced
+    /// and blinks on.
     package struct Bounce {
         package let typeface: Typeface
 
@@ -22,8 +24,8 @@
                                 .slowIn(to: Point(x: 960, y: 680), over: .milliseconds(900)))
                         Path("M0 500C240 430 420 560 640 560S1000 590 1280 540V720H0Z", in: size).fill(night)
                         Stack(.vertical) {
-                            words(["every", "world", "starts"], after: 400)
-                            words(["with", "a", "bounce"], after: 800)
+                            words(["say", "what", "moves"], after: 400)
+                            words(["it", "plays"], after: 800)
                         }
                         .scale(Track<Scale>(1).hold(for: .milliseconds(2500)).slowIn(to: 0, over: .milliseconds(300)))
                         .at(Point(x: 640, y: 220))
@@ -37,11 +39,33 @@
                     }
                     // What follows is on the world's time too, from two and a half seconds in.
                     lookInside
-                    Text("make your own").font(title).stroke(.white, width: 4)
+                    // Where the night's nearest hill was is water of clear glass: a long swell, and in front of it
+                    // shorter waves that go slower, as short waves do on deep water. Each is one long shape, sliding.
+                    // Their crests are sharp and their troughs wide, as water's are; the far hill, the sky and the foot
+                    // of the moon show through, bent where a crest passes.
+                    for water in [swell, chop] {
+                        Path(water.outline, in: sea).size(sea).glass(.clear)
+                            .opacity(
+                                Track<Opacity>(0).hold(for: .milliseconds(6000)).linear(to: 1, over: .milliseconds(700))
+                            )
+                            .at(
+                                Track(Point(x: 1280, y: 360)).hold(for: .milliseconds(6000))
+                                    .linear(to: Point(x: 1280 - water.speed * 6.5, y: 360), over: .milliseconds(6500)))
+                    }
+                    // The name floats on the nearer waves, up as a crest passes under its middle and down in the trough
+                    // after. It's traced, then blinks on as a light does: twice, and stays.
+                    Text("Blink").font(title).stroke(.white, width: 4)
                         .trim(to: Track(0).hold(for: .milliseconds(6800)).slowInOut(to: 1, over: .milliseconds(1800)))
-                    Text("make your own").font(title)
+                        .offset(floats)
+                    Text("Blink").font(title)
                         .opacity(
-                            Track<Opacity>(0).hold(for: .milliseconds(8300)).linear(to: 1, over: .milliseconds(600)))
+                            Track<Opacity>(0).hold(for: .milliseconds(8700)).move(to: 1, over: .zero, .linear)
+                                .hold(for: .milliseconds(60)).move(to: 0, over: .zero, .linear)
+                                .hold(for: .milliseconds(80)).move(to: 1, over: .zero, .linear)
+                                .hold(for: .milliseconds(50)).move(to: 0, over: .zero, .linear)
+                                .hold(for: .milliseconds(60)).move(to: 1, over: .zero, .linear)
+                        )
+                        .offset(floats)
                 }
                 Stack(.layered) {
                     Run(from: touch) { Circle().size(ball).glass(.clear) }
@@ -55,6 +79,49 @@
                 }
                 .at(bounce(drop, from: 640, ground: 500, [(1020, 290), (1350, 170)]))
             }
+        }
+
+        /// The water's room: twice as wide as the picture, so a wave can slide a picture's width and still fill it.
+        private var sea: Size { Size(width: 2560, height: 720) }
+
+        /// Water with waves along its top, down to the picture's foot: how far apart its crests are, how high they
+        /// stand over its troughs, where its surface rests, and how fast it goes, in points a second. Each point of
+        /// the surface goes round a circle as a wave passes, which is what makes a crest sharper than a trough:
+        /// Gerstner's wave, with the circles half as wide as would make the crest a point.
+        private func water(crests apart: Double, high: Double, at rest: Double, speed: Double) -> (
+            outline: String, speed: Double
+        ) {
+            let (turn, radius) = (2 * Double.pi / apart, high / 2)
+            var outline = ""
+            for step in stride(from: -apart, through: 2560 + apart, by: apart / 32) {
+                let (x, y) = (
+                    step - 0.5 / turn * Angle.radians(turn * step).sine,
+                    rest - radius * Angle.radians(turn * step).cosine
+                )
+                outline += "\(outline.isEmpty ? "M" : "L")\((x * 10).rounded() / 10) \((y * 10).rounded() / 10)"
+            }
+            return (outline + "V720H\(-apart)Z", speed)
+        }
+        /// A long swell behind, and shorter waves in front: on deep water a wave goes as fast as the root of how far
+        /// apart its crests are, so the short ones fall behind.
+        private var swell: (outline: String, speed: Double) { water(crests: 640, high: 64, at: 396, speed: 185) }
+        private var chop: (outline: String, speed: Double) {
+            water(crests: 400, high: 34, at: 432, speed: 185 * (400.0 / 640).squareRoot())
+        }
+
+        /// How the name rides the nearer waves: up six points as each crest passes under the picture's middle, down
+        /// six in each trough, from where the waves are as they come in.
+        private var floats: Track<Point> {
+            let passes = 400 / chop.speed
+            // A crest is under the middle when the wave has slid so far that a crest's place in it is there.
+            let first = (800 - 640) / chop.speed
+            var track = Track(Point(x: 0, y: 4.6)).hold(for: .milliseconds(6000))
+                .slowInOut(to: Point(x: 0, y: -6), over: .milliseconds(Int64(first * 1000)))
+            for turn in 0..<4 {
+                track = track.slowInOut(
+                    to: Point(x: 0, y: turn % 2 == 0 ? 6 : -6), over: .milliseconds(Int64(passes * 500)))
+            }
+            return track
         }
 
         /// Words side by side, each springing in after the one before.
@@ -82,9 +149,8 @@
                 }
                 Circle().fill(cream).size(Size(width: 150, height: 150)).at(
                     Track(Point(x: 760, y: 560)).hold(for: appears)
-                        .slowInOut(to: Point(x: 900, y: 200), over: .milliseconds(3800)))
+                        .slowInOut(to: Point(x: 900, y: 320), over: .milliseconds(3800)))
                 Path("M0 400C200 330 380 370 600 410S1040 340 1280 380V720H0Z", in: size).fill(blue)
-                Path("M0 450C260 390 460 480 720 430S1100 400 1280 450V720H0Z", in: size).fill(night)
             }
             .mask {
                 Camera(

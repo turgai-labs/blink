@@ -41,7 +41,7 @@ enum Site {
                 page: "intro", title: "Turgai, filled with the steppe",
                 scene: Intro(typeface: typeface, pictures: try Intro.steppe()).scene),
             Entry(
-                page: "bounce", title: "Every world starts with a bounce",
+                page: "bounce", title: "Say what moves, it plays",
                 scene: Bounce(typeface: typeface).scene),
         ]
         for entry in entries {
@@ -54,6 +54,11 @@ enum Site {
             as: "compare.html")
         try write(IndexPage(entries: entries), as: "index.html")
         print("out/web: index.html, compare.html and \(entries.count) scenes")
+        // The bounce as a drawing by itself, a file anything that shows a picture can show: the README does. It plays
+        // once and holds its last picture, so a page that shows it has nothing left to draw after.
+        try SVGRenderer.drawing(of: Composition(Bounce(typeface: typeface).scene, measure: .coreText), playing: .once)
+            .write(to: URL(filePath: "bounce.svg"), atomically: true, encoding: .utf8)
+        print("bounce.svg: the bounce as one drawing")
     }
 
     private static func write(_ page: some HTMLDocument, as name: String) throws {
