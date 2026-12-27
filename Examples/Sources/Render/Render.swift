@@ -38,7 +38,7 @@ enum Output: String, CaseIterable, ExpressibleByArgument {
     case playback
     /// The intro, Turgai filled with the steppe, as a video, and chosen frames from Core Animation and SwiftUI.
     case intro
-    /// A ball that bounces a world into being, as a video, and chosen frames.
+    /// A ball thrown in that lands a world into being, as a video, and chosen frames.
     case bounce
 
     static let out = URL(filePath: "out", directoryHint: .isDirectory)

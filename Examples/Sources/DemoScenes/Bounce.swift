@@ -1,7 +1,7 @@
 #if os(macOS)
     package import Blink
 
-    /// A basketball bounces in through the dark; in the middle it turns to glass, and a world spreads from the touch.
+    /// A basketball is thrown in through the dark; where it lands it turns to glass, and a world spreads from the touch.
     /// A night shows through the letters of the next words, and we fly through one of them into it. There the foot of
     /// the night is water of glass, a swell and shorter waves in front of it, and the name floats on it, is traced
     /// and blinks on.
@@ -13,16 +13,27 @@
         package var scene: Blink.Scene {
             let size = Size(width: 1280, height: 720)
             let ground = Point(x: 640, y: 560)
-            let drop = bounce(from: Point(x: -60, y: 120), ground: 500, [(140, 0), (420, 240), (640, 150)])
+            let drop = bounce(from: Point(x: -60, y: 200), ground: 500, [(640, 0)])
             let touch = Cue("touch", at: .start + drop.length)
-            return Blink.Scene(size: size, length: .seconds(12.5), background: .black) {
+            return Blink.Scene(size: size, length: .seconds(10.4), background: .black) {
                 Run(from: touch) {
                     Stack(.layered) {
-                        Rectangle().fill(.linearGradient([blue, light, sun], from: .top, to: .bottom)).size(size)
-                        Circle().fill(cream).size(Size(width: 130, height: 130)).at(
-                            Track(Point(x: 960, y: 440)).hold(for: .milliseconds(1900))
-                                .slowIn(to: Point(x: 960, y: 680), over: .milliseconds(900)))
-                        Path("M0 500C240 430 420 560 640 560S1000 590 1280 540V720H0Z", in: size).fill(night)
+                        // The sky turns to dusk as the sun goes down: deeper at the top, warm in the middle, and
+                        // from yellow to orange where the sun is.
+                        Rectangle().fill(
+                            .linearGradient(
+                                stops: [
+                                    .init(setting(blue, to: Color(sRGB: 0x2b2f8f)), at: 0),
+                                    .init(setting(light, to: pink), at: 0.5),
+                                    .init(setting(sun, to: orange), at: 1),
+                                ], from: .top, to: .bottom)
+                        ).size(size)
+                        // The sun goes down behind the land where the moon will come up, and the land is the one
+                        // the night has: it's one sky and one horizon, by day and by night.
+                        Circle().fill(cream).size(disc.size).at(
+                            Track(disc.up).hold(for: .milliseconds(1900))
+                                .slowIn(to: disc.down, over: .milliseconds(900)))
+                        Path(horizon, in: size).fill(night)
                         Stack(.vertical) {
                             words(["say", "what", "moves"], after: 400)
                             words(["it", "plays"], after: 800)
@@ -46,20 +57,20 @@
                     for water in [swell, chop] {
                         Path(water.outline, in: sea).size(sea).glass(.clear)
                             .opacity(
-                                Track<Opacity>(0).hold(for: .milliseconds(6000)).linear(to: 1, over: .milliseconds(700))
+                                Track<Opacity>(0).hold(for: .milliseconds(4100)).linear(to: 1, over: .milliseconds(700))
                             )
                             .at(
-                                Track(Point(x: 1280, y: 360)).hold(for: .milliseconds(6000))
+                                Track(Point(x: 1280, y: 360)).hold(for: .milliseconds(4100))
                                     .linear(to: Point(x: 1280 - water.speed * 6.5, y: 360), over: .milliseconds(6500)))
                     }
                     // The name floats on the nearer waves, up as a crest passes under its middle and down in the trough
                     // after. It's traced, then blinks on as a light does: twice, and stays.
                     Text("Blink").font(title).stroke(.white, width: 4)
-                        .trim(to: Track(0).hold(for: .milliseconds(6800)).slowInOut(to: 1, over: .milliseconds(1800)))
+                        .trim(to: Track(0).hold(for: .milliseconds(4900)).slowInOut(to: 1, over: .milliseconds(1800)))
                         .offset(floats)
                     Text("Blink").font(title)
                         .opacity(
-                            Track<Opacity>(0).hold(for: .milliseconds(8700)).move(to: 1, over: .zero, .linear)
+                            Track<Opacity>(0).hold(for: .milliseconds(6800)).move(to: 1, over: .zero, .linear)
                                 .hold(for: .milliseconds(60)).move(to: 0, over: .zero, .linear)
                                 .hold(for: .milliseconds(80)).move(to: 1, over: .zero, .linear)
                                 .hold(for: .milliseconds(50)).move(to: 0, over: .zero, .linear)
@@ -74,11 +85,27 @@
                         Path("M60 0V120M0 60H120M18 18Q60 60 18 102M102 18Q60 60 102 102", in: ball)
                             .stroke(.black, width: 4)
                     }
-                    .rotation(Track(Angle.degrees(-520)).linear(to: .degrees(20), over: drop.length))
+                    .rotation(Track(Angle.degrees(-160)).linear(to: .degrees(20), over: drop.length))
                     .opacity(Track<Opacity>(1).hold(until: touch).linear(to: 0, over: .milliseconds(60)))
                 }
                 .at(bounce(drop, from: 640, ground: 500, [(1020, 290), (1350, 170)]))
             }
+        }
+
+        /// The land's edge against the sky, the same by day and by night.
+        private var horizon: String { "M0 400C200 330 380 370 600 410S1040 340 1280 380V720H0Z" }
+        /// The sun and the moon: as big as each other, up at one place in the sky and down behind the land under it.
+        private var disc: (size: Size, up: Point, down: Point) {
+            (Size(width: 150, height: 150), Point(x: 1175, y: 215), Point(x: 1175, y: 465))
+        }
+
+        /// A colour of the day's sky, turning as the sun sets: held while the sun is up, then changing as it goes down.
+        private func setting(_ color: Color, to dusk: Color) -> Track<Color> {
+            Track(color).hold(for: .milliseconds(1900)).slowIn(to: dusk, over: .milliseconds(900))
+        }
+        /// A colour of the night's sky, turning as the moon rises, once the night shows.
+        private func rising(_ color: Color, to deep: Color, after rises: Length) -> Track<Color> {
+            Track(color).hold(for: rises).slowInOut(to: deep, over: .milliseconds(2800))
         }
 
         /// The water's room: twice as wide as the picture, so a wave can slide a picture's width and still fill it.
@@ -104,9 +131,9 @@
         }
         /// A long swell behind, and shorter waves in front: on deep water a wave goes as fast as the root of how far
         /// apart its crests are, so the short ones fall behind.
-        private var swell: (outline: String, speed: Double) { water(crests: 640, high: 64, at: 396, speed: 185) }
+        private var swell: (outline: String, speed: Double) { water(crests: 640, high: 64, at: 500, speed: 185) }
         private var chop: (outline: String, speed: Double) {
-            water(crests: 400, high: 34, at: 432, speed: 185 * (400.0 / 640).squareRoot())
+            water(crests: 400, high: 34, at: 536, speed: 185 * (400.0 / 640).squareRoot())
         }
 
         /// How the name rides the nearer waves: up six points as each crest passes under the picture's middle, down
@@ -115,7 +142,7 @@
             let passes = 400 / chop.speed
             // A crest is under the middle when the wave has slid so far that a crest's place in it is there.
             let first = (800 - 640) / chop.speed
-            var track = Track(Point(x: 0, y: 4.6)).hold(for: .milliseconds(6000))
+            var track = Track(Point(x: 0, y: 4.6)).hold(for: .milliseconds(4100))
                 .slowInOut(to: Point(x: 0, y: -6), over: .milliseconds(Int64(first * 1000)))
             for turn in 0..<4 {
                 track = track.slowInOut(
@@ -139,23 +166,32 @@
         private var lookInside: some Element {
             let size = Size(width: 1280, height: 720)
             let appears: Length = .milliseconds(2800)
-            let flies = Cue("flies", at: .milliseconds(5600))
+            // Once the words are all there the moon starts to rise, and we start towards the letter at that moment: both
+            // are held for as long on the night's own time.
+            let rises: Length = .milliseconds(3700)
             return Stack(.layered) {
-                Rectangle().fill(.linearGradient([night, violet, pink], from: .top, to: Anchor(x: 0.5, y: 0.55))).size(
-                    size)
+                // The afterglow fades as the moon rises: the pink at the horizon cools to violet, and the violet above
+                // it darkens.
+                Rectangle().fill(
+                    .linearGradient(
+                        stops: [
+                            .init(night, at: 0),
+                            .init(rising(violet, to: Color(sRGB: 0x3b2a78), after: rises), at: 0.5),
+                            .init(rising(pink, to: Color(sRGB: 0xa0559c), after: rises), at: 1),
+                        ], from: .top, to: Anchor(x: 0.5, y: 0.55))
+                ).size(size)
                 for star in 0..<90 {
                     Circle().fill(cream).size(Size(width: 5, height: 5))
                         .at(Point(x: Double((star * star * 37 + star * 211) % 1280), y: Double(star * 97 % 400)))
                 }
-                Circle().fill(cream).size(Size(width: 150, height: 150)).at(
-                    Track(Point(x: 760, y: 560)).hold(for: appears)
-                        .slowInOut(to: Point(x: 900, y: 320), over: .milliseconds(3800)))
-                Path("M0 400C200 330 380 370 600 410S1040 340 1280 380V720H0Z", in: size).fill(blue)
+                Circle().fill(cream).size(disc.size).at(
+                    Track(disc.down).hold(for: rises).slowOut(to: disc.up, over: .milliseconds(2800)))
+                Path(horizon, in: size).fill(blue)
             }
             .mask {
                 Camera(
-                    zoom: Track<Scale>(1).hold(until: flies).slowIn(to: 40, over: .milliseconds(1300)),
-                    on: Track(Placement.inLayout).hold(until: flies)
+                    zoom: Track<Scale>(1).hold(for: rises).slowIn(to: 40, over: .milliseconds(1300)),
+                    on: Track(Placement.inLayout).hold(for: rises)
                         .slowIn(
                             to: .place(of: "look", character: 5, at: Anchor(x: 0.5, y: 0.65)), over: .milliseconds(1300)
                         )
@@ -195,7 +231,7 @@
         }
 
         private var ball: Size { Size(width: 120, height: 120) }
-        private var title: Font { .custom(typeface, size: 150).weight(.bold) }
+        private var title: Font { .custom(typeface, size: 280).weight(.bold) }
         private var orange: Color { Color(sRGB: 0xf07a28) }
         private var blue: Color { Color(sRGB: 0x2864e8) }
         private var light: Color { Color(sRGB: 0x79a7ff) }

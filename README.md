@@ -9,10 +9,10 @@ A Blink scene says what's on screen and how it moves: text, boxes and stacks, wr
 properties move along tracks from named cues. The same scene becomes a video, an SVG drawing that animates itself in a
 web page with no JavaScript, a canvas in a page, or a live SwiftUI view, frame for frame the same.
 
-![A ball bounces in and turns to glass, a world spreads from where it lands, and the name Blink is traced over water of glass](Examples/bounce.svg)
+![A ball is thrown in and turns to glass, a world spreads from where it lands, and the name Blink is traced over water of glass](Examples/bounce.webp)
 
-That picture is a Blink scene as one SVG drawing: a file that plays by itself, once, with no script. `swift run Web` in
-`Examples` writes it.
+That's a recording of one Blink scene. The scene itself as an SVG drawing, a file that plays by itself with no script,
+is [`Examples/bounce.svg`](Examples/bounce.svg): `swift run Web` in `Examples` writes it.
 
 It needs Swift 6.4. The video and SwiftUI outputs need macOS, iOS or visionOS 27; scenes, layout and SVG build anywhere
 Swift does, Linux included.
