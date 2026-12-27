@@ -127,4 +127,24 @@ struct SVGGlassTests {
         let drawing = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
         #expect(drawing.contains("<rect width=\"150\" height=\"74\" rx=\"37\""))
     }
+
+    /// Glass in a shape that fills only the foot of its frame is worked out over that foot, and its map is of that
+    /// foot: the empty frame over it is nothing to a browser.
+    @Test func glassIsWorkedOutOnlyOverWhatItCovers() throws {
+        let scene = Scene(size: Size(width: 400, height: 300), length: .seconds(1)) {
+            Rectangle().size(Size(width: 400, height: 300)).fill(Color(sRGB: 0xff3b30)).at(Point(x: 200, y: 150))
+            Path("M0 240H400V300H0Z", in: Size(width: 400, height: 300)).size(Size(width: 400, height: 300))
+                .glass(.clear).at(Point(x: 200, y: 150))
+        }
+        let drawing = SVGRenderer.drawing(of: Composition(scene, measure: CompositionTests.measure))
+        func number(_ name: String, in element: String) throws -> Double {
+            let found = try #require(element.firstMatch(of: try Regex(" \(name)=\"([-0-9.]+)\"")))
+            let text = try #require(found.output[1].substring)
+            return try #require(Double(text))
+        }
+        let map = String(try #require(drawing.firstMatch(of: /<feImage [^>]*>/)?.output))
+        #expect(try number("y", in: map) == 238 && number("height", in: map) == 64)
+        let filter = String(try #require(drawing.firstMatch(of: /<filter [^>]*>/)?.output))
+        #expect(try number("y", in: filter) >= 200 && number("height", in: filter) <= 102)
+    }
 }

@@ -163,9 +163,29 @@ extension SVGRenderer.Drawing {
             } ?? .constant(Measures(size: sizes.values[0], radius: .zero))
         let softness = measures.map { optics.softness(inner: $0.inner) }
         let halo = measures.map { optics.halo(inner: $0.inner) }
+        // A box whose size or corners move gets its map in nine pieces, which stay exact as it grows; any other glass
+        // gets its whole map at once, one picture, made once: far less for a browser to do each frame.
+        let stretches = box != nil && (Set(sizes.values).count > 1 || measures.values.count > 1)
+        // The whole map is of what the glass covers and no more: a shape that leaves much of its frame empty is as
+        // little to work out as it is.
+        let whole =
+            stretches
+            ? nil
+            : firstShown(layer).flatMap { own in
+                GlassMap(
+                    covered(layer, own: own, width: width, height: height).trimmed(keeping: Self.around),
+                    optics: optics)
+            }
+        let drawn = whole.map { map in
+            Rect(
+                origin: Point(x: map.origin.x + Self.around, y: map.origin.y + Self.around),
+                size: Size(
+                    width: Distance(clamping: map.size.width.points - 2 * Self.around),
+                    height: Distance(clamping: map.size.height.points - 2 * Self.around)))
+        }
         // As far around it as its softening reads at each size, and what bending reads from further in.
         let region =
-            region(of: layer, reading: Map.reach) { size in
+            region(of: layer, over: drawn, reading: Map.reach) { size in
                 let inner = box == nil ? measures.values[0].inner : min(size.width.points, size.height.points) / 2
                 return 3 * max(optics.softness(inner: inner), optics.halo(inner: inner).softness) + 2
             } + [.plain("primitiveUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\"")]
@@ -205,9 +225,6 @@ extension SVGRenderer.Drawing {
         let bend =
             "<feDisplacementMap in=\"soft\" in2=\"map\" scale=\"\(Format.number(Map.reach * 2))\" "
             + "xChannelSelector=\"R\" yChannelSelector=\"G\" result=\"seen\"/>"
-        // A box whose size or corners move gets its map in nine pieces, which stay exact as it grows; any other glass
-        // gets its whole map at once, one picture, made once: far less for a browser to do each frame.
-        let stretches = box != nil && (Set(sizes.values).count > 1 || measures.values.count > 1)
         // Frosted glass isn't bent: a box whose map is in pieces then needs none, and any other glass's map gives only
         // its light and outline.
         let bends = glassDrawing == .exact
@@ -216,9 +233,7 @@ extension SVGRenderer.Drawing {
                 primitives.append(map(measures: measures, sizes: sizes, optics: optics) + bend)
                 lit = true
             }
-        } else if let own = firstShown(layer),
-            let built = GlassMap(covered(layer, own: own, width: width, height: height), optics: optics)
-        {
+        } else if let built = whole {
             let pictures = Self.pictures(of: built)
             // Its whole map at once, and its outline beside it unless it's a box, whose outline is drawn as a line.
             let f = Format.number
@@ -330,29 +345,34 @@ extension SVGRenderer.Drawing {
             "g", [.plain("mask=\"url(#\(name)-shape)\"")],
             holding: split ? SVGRenderer.element("g", [.plain("filter=\"url(#\(name)-colour)\"")], holding: bent) : bent
         )
-        return filter + mask + shadow(optics, of: layer, over: shape, name: name) + glass
+        return filter + mask + shadow(optics, of: layer, over: shape, drawn: drawn, name: name) + glass
             + drawnLight
             + (box == nil ? drawnOutline : outline(name: name, measures: measures, sizes: sizes, timing: timing))
     }
 
     /// Its shadow: its shape blurred, a little below, as dark as measured; under the glass, so it shows only outside.
-    private func shadow(_ optics: GlassOptics, of layer: Layer, over shape: String, name: String) -> String {
+    private func shadow(_ optics: GlassOptics, of layer: Layer, over shape: String, drawn: Rect?, name: String)
+        -> String
+    {
         let (darkness, softness, drop) = optics.shadow
         guard darkness > 0 else { return "" }
         let f = Format.number
         return SVGRenderer.element(
             "filter",
-            [.plain("id=\"\(name)-shadow\"")] + region(of: layer, reading: 0) { _ in 3 * softness + drop },
+            [.plain("id=\"\(name)-shadow\"")]
+                + region(of: layer, over: drawn, reading: 0) { _ in 3 * softness + drop },
             holding: "<feFlood flood-color=\"black\" flood-opacity=\"\(f(darkness, 4))\"/>"
                 + "<feComposite in2=\"SourceAlpha\" operator=\"in\"/>"
                 + "<feGaussianBlur stdDeviation=\"\(f(softness, 2))\"/><feOffset dy=\"\(f(drop, 2))\"/>")
             + "<g filter=\"url(#\(name)-shadow)\">\(shape)</g>"
     }
 
-    /// Where a glass's filter works, in the glass's own space: its frame and a margin around it, as far as the scene
-    /// shows it and what it reads there. A filter costs a browser as much as it covers, so it follows the glass as it
+    /// Where a glass's filter works, in the glass's own space: what it covers of its frame, or its frame when that
+    /// isn't known, and a margin around it, as far as the scene shows it and what it reads there. A filter costs a browser as much as it covers, so it follows the glass as it
     /// grows and leaves the scene, in whole points, each time covering all it does until the next.
-    private func region(of glass: Layer, reading: Double, margin: (Size) -> Double) -> [SVGRenderer.Attribute] {
+    private func region(of glass: Layer, over drawn: Rect?, reading: Double, margin: (Size) -> Double)
+        -> [SVGRenderer.Attribute]
+    {
         let chain = backdrops[glass.identity]?.chain ?? [glass]
         let timings = timings(along: chain)
         /// A point of the scene's in the glass's own space.
@@ -389,10 +409,12 @@ extension SVGRenderer.Drawing {
             func within(_ value: Double, _ all: [Double]) -> Double {
                 min(max(value, all.min()! - reach), all.max()! + reach)
             }
+            let covered = drawn ?? Rect(origin: .zero, size: size)
             return (
-                within(-around, xs).rounded(.down), within(-around, ys).rounded(.down),
-                within(size.width.points + around, xs).rounded(.up),
-                within(size.height.points + around, ys).rounded(.up)
+                within(covered.origin.x - around, xs).rounded(.down),
+                within(covered.origin.y - around, ys).rounded(.down),
+                within(covered.origin.x + covered.size.width.points + around, xs).rounded(.up),
+                within(covered.origin.y + covered.size.height.points + around, ys).rounded(.up)
             )
         }
         let held = sides.values.indices.map { index -> Sides in
@@ -483,12 +505,16 @@ extension SVGRenderer.Drawing {
         return nil
     }
 
+    /// How far around what a glass covers its map goes, in points.
+    private static var around: Double { 2 }
+
     /// What a glass's own layer covers, drawn into pixels over its frame and a margin around it.
     private func covered(_ layer: Layer, own: (own: Moment, scene: Moment), width: Double, height: Double)
         -> Coverage
     {
         var coverage = Coverage(
-            origin: Point(x: -2, y: -2), width: width + 4, height: height + 4, pixels: Map.pixels)
+            origin: Point(x: -Self.around, y: -Self.around), width: width + 2 * Self.around,
+            height: height + 2 * Self.around, pixels: Map.pixels)
         if let outline = layer.outline(own: own.own, scene: own.scene, inputs, glyphs: outlines) {
             coverage.draw(outline)
         }

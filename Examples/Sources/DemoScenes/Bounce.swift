@@ -54,15 +54,18 @@
                     // shorter waves that go slower, as short waves do on deep water. Each is one long shape, sliding.
                     // Their crests are sharp and their troughs wide, as water's are; the far hill, the sky and the foot
                     // of the moon show through, bent where a crest passes.
-                    for water in [swell, chop] {
-                        Path(water.outline, in: sea).size(sea).glass(.clear)
-                            .opacity(
-                                Track<Opacity>(0).hold(for: .milliseconds(4100)).linear(to: 1, over: .milliseconds(700))
-                            )
-                            .at(
-                                Track(Point(x: 1280, y: 360)).hold(for: .milliseconds(4100))
-                                    .linear(to: Point(x: 1280 - water.speed * 6.5, y: 360), over: .milliseconds(6500)))
-                    }
+                    // Only the swell's top is glass: glass bends what's behind it near its edge alone, so a band along
+                    // the surface is all of it that would show as glass. Its body under that is a plain colour, and so
+                    // are the nearer waves, with a light line along their crests.
+                    let comes = Track<Opacity>(0).hold(for: .milliseconds(4100)).linear(to: 1, over: .milliseconds(700))
+                    Path(swell.top.outline, in: swell.top.room).size(swell.top.room).glass(.clear)
+                        .opacity(comes).at(slides(swell.top.middle, at: swell.speed))
+                    Path(swell.body.outline, in: swell.body.room).fill(Color(sRGB: 0x3c7df7)).size(swell.body.room)
+                        .opacity(comes).at(slides(swell.body.middle, at: swell.speed))
+                    Path(chop.body.outline, in: chop.body.room).fill(Color(sRGB: 0x5b9dfb)).size(chop.body.room)
+                        .opacity(comes).at(slides(chop.body.middle, at: chop.speed))
+                    Path(chop.line.outline, in: chop.line.room).stroke(Color(sRGB: 0xcfe3ff), width: 1.5)
+                        .size(chop.line.room).opacity(comes).at(slides(chop.line.middle, at: chop.speed))
                     // The name floats on the nearer waves, up as a crest passes under its middle and down in the trough
                     // after. It's traced, then blinks on as a light does: twice, and stays.
                     Text("Blink").font(title).stroke(.white, width: 4)
@@ -108,32 +111,72 @@
             Track(color).hold(for: rises).slowInOut(to: deep, over: .milliseconds(2800))
         }
 
-        /// The water's room: twice as wide as the picture, so a wave can slide a picture's width and still fill it.
-        private var sea: Size { Size(width: 2560, height: 720) }
+        /// A shape of the water: its outline, the room that's in, and where the room's middle is in the picture. A room
+        /// is twice as wide as the picture, so a wave can slide a picture's width and still fill it, and only as tall
+        /// as its shape: glass is worked out over all its room.
+        private typealias Part = (outline: String, room: Size, middle: Double)
 
-        /// Water with waves along its top, down to the picture's foot: how far apart its crests are, how high they
-        /// stand over its troughs, where its surface rests, and how fast it goes, in points a second. Each point of
-        /// the surface goes round a circle as a wave passes, which is what makes a crest sharper than a trough:
-        /// Gerstner's wave, with the circles half as wide as would make the crest a point.
-        private func water(crests apart: Double, high: Double, at rest: Double, speed: Double) -> (
-            outline: String, speed: Double
-        ) {
-            let (turn, radius) = (2 * Double.pi / apart, high / 2)
-            var outline = ""
-            for step in stride(from: -apart, through: 2560 + apart, by: apart / 32) {
-                let (x, y) = (
-                    step - 0.5 / turn * Angle.radians(turn * step).sine,
-                    rest - radius * Angle.radians(turn * step).cosine
-                )
-                outline += "\(outline.isEmpty ? "M" : "L")\((x * 10).rounded() / 10) \((y * 10).rounded() / 10)"
+        /// Waves whose crests are so far apart and stand so high over their troughs, resting at a height in the
+        /// picture, going so fast, in points a second. Each point of the surface goes round a circle as a wave passes,
+        /// which is what makes a crest sharper than a trough: Gerstner's wave, with the circles half as wide as would
+        /// make the crest a point.
+        private struct Waves {
+            let (apart, high, rest, speed): (Double, Double, Double, Double)
+
+            /// The surface's points, so far under itself, counted from a height.
+            private func surface(under depth: Double, from top: Double) -> [String] {
+                let (turn, radius) = (2 * Double.pi / apart, high / 2)
+                return stride(from: -apart, through: 2560 + apart, by: apart / 32).map { step in
+                    let (x, y) = (
+                        step - 0.5 / turn * Angle.radians(turn * step).sine,
+                        rest - radius * Angle.radians(turn * step).cosine + depth - top
+                    )
+                    return "\((x * 10).rounded() / 10) \((y * 10).rounded() / 10)"
+                }
             }
-            return (outline + "V720H\(-apart)Z", speed)
+            private func part(from top: Double, to foot: Double, _ outline: String) -> Part {
+                (outline, Size(width: 2560, height: Distance(clamping: foot - top)), (top + foot) / 2)
+            }
+            /// Just over the highest crest.
+            private var over: Double { (rest - high / 2 - 2).rounded(.down) }
+
+            /// A band along the surface, so deep.
+            func top(deep: Double) -> Part {
+                part(
+                    from: over, to: (rest + high / 2 + deep + 2).rounded(.up),
+                    "M" + surface(under: 0, from: over).joined(separator: "L") + "L"
+                        + surface(under: deep, from: over).reversed().joined(separator: "L") + "Z")
+            }
+            /// All the water from so far under the surface down to the picture's foot.
+            func body(under depth: Double) -> Part {
+                let top = (over + depth).rounded(.down)
+                return part(
+                    from: top, to: 720,
+                    "M" + surface(under: depth, from: top).joined(separator: "L") + "V\(720 - top)H\(-apart)Z")
+            }
+            /// The surface alone, as a line.
+            var line: Part {
+                part(
+                    from: over, to: (rest + high / 2 + 2).rounded(.up),
+                    "M" + surface(under: 0, from: over).joined(separator: "L"))
+            }
         }
-        /// A long swell behind, and shorter waves in front: on deep water a wave goes as fast as the root of how far
-        /// apart its crests are, so the short ones fall behind.
-        private var swell: (outline: String, speed: Double) { water(crests: 640, high: 64, at: 500, speed: 185) }
-        private var chop: (outline: String, speed: Double) {
-            water(crests: 400, high: 34, at: 536, speed: 185 * (400.0 / 640).squareRoot())
+        /// A long swell behind: a band of glass along its surface, and its body from the band's middle down, so the
+        /// band's only edge to see is the water's surface.
+        private var swell: (top: Part, body: Part, speed: Double) {
+            let waves = Waves(apart: 640, high: 64, rest: 500, speed: 185)
+            return (waves.top(deep: 28), waves.body(under: 14), waves.speed)
+        }
+        /// Shorter waves in front: on deep water a wave goes as fast as the root of how far apart its crests are, so
+        /// the short ones fall behind.
+        private var chop: (body: Part, line: Part, speed: Double) {
+            let waves = Waves(apart: 400, high: 34, rest: 536, speed: 185 * (400.0 / 640).squareRoot())
+            return (waves.body(under: 0), waves.line, waves.speed)
+        }
+        /// A part of the water sliding with its waves, from where they come in.
+        private func slides(_ middle: Double, at speed: Double) -> Track<Point> {
+            Track(Point(x: 1280, y: middle)).hold(for: .milliseconds(4100))
+                .linear(to: Point(x: 1280 - speed * 6.5, y: middle), over: .milliseconds(6500))
         }
 
         /// How the name rides the nearer waves: up six points as each crest passes under the picture's middle, down

@@ -24,6 +24,26 @@ public struct Coverage {
         covered = Array(repeating: false, count: columns * rows)
     }
 
+    /// The part of it that holds all that's covered and so many points around that, as far as it goes; all of it when
+    /// nothing's covered. What a shape leaves empty in its frame is nothing to make a map of, or to work glass out
+    /// over.
+    public func trimmed(keeping margin: Double) -> Coverage {
+        let held = (0..<rows).filter { row in covered[(row * columns)..<((row + 1) * columns)].contains(true) }
+        guard let top = held.first, let bottom = held.last else { return self }
+        let across = (0..<columns).filter { column in (top...bottom).contains { covered[$0 * columns + column] } }
+        guard let left = across.first, let right = across.last else { return self }
+        let around = Int((margin * pixels).rounded(.up))
+        let (xs, ys) = (
+            max(0, left - around)...min(columns - 1, right + around),
+            max(0, top - around)...min(rows - 1, bottom + around)
+        )
+        return Coverage(
+            origin: Point(
+                x: origin.x + Double(xs.lowerBound) / pixels, y: origin.y + Double(ys.lowerBound) / pixels),
+            columns: xs.count, rows: ys.count, pixels: pixels,
+            covered: ys.flatMap { row in covered[(row * columns + xs.lowerBound)...(row * columns + xs.upperBound)] })
+    }
+
     /// A pixel's middle, in the space it's drawn in.
     public func middle(_ column: Int, _ row: Int) -> Point {
         Point(x: origin.x + (Double(column) + 0.5) / pixels, y: origin.y + (Double(row) + 0.5) / pixels)
