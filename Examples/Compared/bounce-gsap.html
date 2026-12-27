@@ -1,0 +1,94 @@
+<!doctype html><meta charset="utf-8"><title>GSAP: bounce</title>
+<style>
+  @font-face { font-family: Geist; src: url("../../Fonts/Geist/Geist%5Bwght%5D.ttf"); font-weight: 100 900; }
+  body { margin: 0; background: #000; } svg { display: block; width: 100vw; }
+  text { font-family: Geist; text-anchor: middle; }
+</style>
+<svg viewBox="0 0 1280 720">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2864e8"/><stop offset=".5" stop-color="#79a7ff"/><stop offset="1" stop-color="#ffd75e"/></linearGradient>
+    <linearGradient id="dusk" x1="0" y1="0" x2="0" y2=".55"><stop offset="0" stop-color="#112530"/><stop offset=".5" stop-color="#6b3fa0"/><stop offset="1" stop-color="#f2708f"/></linearGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="9"/></filter>
+    <clipPath id="spread"><circle id="spreading" cx="640" cy="560" r="0"/></clipPath>
+    <clipPath id="lens"><circle id="lensHole" cx="640" cy="500" r="60"/></clipPath>
+    <mask id="letters"><g id="camera"><text id="look" x="640" y="438.1" font-size="220" font-weight="900" fill="#fff"></text></g></mask>
+    <!-- the world that spreads from the touch: drawn once, seen twice -->
+    <g id="world">
+      <rect width="1280" height="720" fill="url(#sky)"/>
+      <circle id="sun" cx="960" cy="440" r="65" fill="#fff3d6"/>
+      <path d="M0 500C240 430 420 560 640 560S1000 590 1280 540V720H0Z" fill="#112530"/>
+      <g id="words" font-size="110" font-weight="700" fill="#fff"></g>
+    </g>
+  </defs>
+  <rect width="1280" height="720"/>
+  <g id="afterTouch" visibility="hidden">
+    <use href="#world" clip-path="url(#spread)"/>
+    <g id="rings" fill="none" stroke="#fff" stroke-width="3"><circle cx="640" cy="560" r="0"/><circle cx="640" cy="560" r="0"/><circle cx="640" cy="560" r="0"/></g>
+    <g clip-path="url(#lens)"><use href="#world" filter="url(#soft)"/></g>
+    <g mask="url(#letters)">
+      <rect width="1280" height="720" fill="url(#dusk)"/>
+      <g fill="#fff3d6"><circle cx="0" cy="0" r="2.5"/><circle cx="248" cy="97" r="2.5"/><circle cx="570" cy="194" r="2.5"/><circle cx="966" cy="291" r="2.5"/><circle cx="156" cy="388" r="2.5"/><circle cx="700" cy="85" r="2.5"/><circle cx="38" cy="182" r="2.5"/><circle cx="730" cy="279" r="2.5"/><circle cx="216" cy="376" r="2.5"/><circle cx="1056" cy="73" r="2.5"/><circle cx="690" cy="170" r="2.5"/><circle cx="398" cy="267" r="2.5"/><circle cx="180" cy="364" r="2.5"/><circle cx="36" cy="61" r="2.5"/><circle cx="1246" cy="158" r="2.5"/><circle cx="1250" cy="255" r="2.5"/><circle cx="48" cy="352" r="2.5"/><circle cx="200" cy="49" r="2.5"/><circle cx="426" cy="146" r="2.5"/><circle cx="726" cy="243" r="2.5"/><circle cx="1100" cy="340" r="2.5"/><circle cx="268" cy="37" r="2.5"/><circle cx="790" cy="134" r="2.5"/><circle cx="106" cy="231" r="2.5"/><circle cx="776" cy="328" r="2.5"/><circle cx="240" cy="25" r="2.5"/><circle cx="1058" cy="122" r="2.5"/><circle cx="670" cy="219" r="2.5"/><circle cx="356" cy="316" r="2.5"/><circle cx="116" cy="13" r="2.5"/><circle cx="1230" cy="110" r="2.5"/><circle cx="1138" cy="207" r="2.5"/><circle cx="1120" cy="304" r="2.5"/><circle cx="1176" cy="1" r="2.5"/><circle cx="26" cy="98" r="2.5"/><circle cx="230" cy="195" r="2.5"/><circle cx="508" cy="292" r="2.5"/><circle cx="860" cy="389" r="2.5"/><circle cx="6" cy="86" r="2.5"/><circle cx="506" cy="183" r="2.5"/><circle cx="1080" cy="280" r="2.5"/><circle cx="448" cy="377" r="2.5"/><circle cx="1170" cy="74" r="2.5"/><circle cx="686" cy="171" r="2.5"/><circle cx="276" cy="268" r="2.5"/><circle cx="1220" cy="365" r="2.5"/><circle cx="958" cy="62" r="2.5"/><circle cx="770" cy="159" r="2.5"/><circle cx="656" cy="256" r="2.5"/><circle cx="616" cy="353" r="2.5"/><circle cx="650" cy="50" r="2.5"/><circle cx="758" cy="147" r="2.5"/><circle cx="940" cy="244" r="2.5"/><circle cx="1196" cy="341" r="2.5"/><circle cx="246" cy="38" r="2.5"/><circle cx="650" cy="135" r="2.5"/><circle cx="1128" cy="232" r="2.5"/><circle cx="400" cy="329" r="2.5"/><circle cx="1026" cy="26" r="2.5"/><circle cx="446" cy="123" r="2.5"/><circle cx="1220" cy="220" r="2.5"/><circle cx="788" cy="317" r="2.5"/><circle cx="430" cy="14" r="2.5"/><circle cx="146" cy="111" r="2.5"/><circle cx="1216" cy="208" r="2.5"/><circle cx="1080" cy="305" r="2.5"/><circle cx="1018" cy="2" r="2.5"/><circle cx="1030" cy="99" r="2.5"/><circle cx="1116" cy="196" r="2.5"/><circle cx="1276" cy="293" r="2.5"/><circle cx="230" cy="390" r="2.5"/><circle cx="538" cy="87" r="2.5"/><circle cx="920" cy="184" r="2.5"/><circle cx="96" cy="281" r="2.5"/><circle cx="626" cy="378" r="2.5"/><circle cx="1230" cy="75" r="2.5"/><circle cx="628" cy="172" r="2.5"/><circle cx="100" cy="269" r="2.5"/><circle cx="926" cy="366" r="2.5"/><circle cx="546" cy="63" r="2.5"/><circle cx="240" cy="160" r="2.5"/><circle cx="8" cy="257" r="2.5"/><circle cx="1130" cy="354" r="2.5"/><circle cx="1046" cy="51" r="2.5"/><circle cx="1036" cy="148" r="2.5"/><circle cx="1100" cy="245" r="2.5"/><circle cx="1238" cy="342" r="2.5"/><circle cx="170" cy="39" r="2.5"/><circle cx="456" cy="136" r="2.5"/><circle cx="816" cy="233" r="2.5"/></g>
+      <circle id="moon" cx="760" cy="560" r="75" fill="#fff3d6"/>
+      <path d="M0 400C200 330 380 370 600 410S1040 340 1280 380V720H0Z" fill="#2864e8"/>
+      <path d="M0 450C260 390 460 480 720 430S1100 400 1280 450V720H0Z" fill="#112530"/>
+    </g>
+    <text id="outline" x="640" y="413.25" font-size="150" font-weight="700" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="1400" stroke-dashoffset="1400">make your own</text>
+    <text id="filled" x="640" y="413.25" font-size="150" font-weight="700" fill="#fff" opacity="0">make your own</text>
+  </g>
+  <g id="ball">
+    <circle id="edge" r="60" fill="none" stroke="#fff" stroke-width="3" visibility="hidden"/>
+    <g id="basketball"><circle r="60" fill="#f07a28"/><path transform="translate(-60,-60)" d="M60 0V120M0 60H120M18 18Q60 60 18 102M102 18Q60 60 102 102" fill="none" stroke="#000" stroke-width="4"/></g>
+  </g>
+</svg>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/CustomEase.min.js"></script>
+<script>
+document.fonts.load('700 110px Geist').then(() => document.fonts.load('900 220px Geist')).then(() => {
+  gsap.registerPlugin(CustomEase);
+  // Blink's three curves, as GSAP writes a curve of its own.
+  const slowOut = CustomEase.create('slowOut', '0,0,0.58,1'), slowIn = CustomEase.create('slowIn', '0.42,0,1,1'), slowInOut = CustomEase.create('slowInOut', '0.42,0,0.58,1');
+  const $ = id => document.getElementById(id), svgNS = "http://www.w3.org/2000/svg";
+  // Layout by hand: two rows of words, 30 apart, centred on 640, with the browser saying how wide each is.
+  const rows = [["every", "world", "starts"], ["with", "a", "bounce"]], wordNodes = [];
+  rows.forEach((row, r) => {
+    const made = row.map(word => { const t = document.createElementNS(svgNS, "text"); t.textContent = word; $("words").appendChild(t); return t; });
+    const widths = made.map(t => t.getComputedTextLength()); let x = 640 - (widths.reduce((a, b) => a + b, 0) + 30 * (row.length - 1)) / 2;
+    made.forEach((t, i) => { const g = document.createElementNS(svgNS, "g"); $("words").appendChild(g); g.appendChild(t); t.setAttribute("y", 39.05);
+      gsap.set(g, { x: x + widths[i] / 2, y: 148.5 + 143 * r, scale: 0, transformOrigin: "0 0" }); x += widths[i] + 30; wordNodes.push({ g, after: (r ? 0.8 : 0.4) + 0.13 * i }); });
+  });
+  // "look inside", a letter at a time, and where its sixth letter is, to fly into.
+  const letters = [..."look inside"].map(c => { const s = document.createElementNS(svgNS, "tspan"); s.textContent = c; s.setAttribute("opacity", 0); $("look").appendChild(s); return s; });
+  const into = $("look").getExtentOfChar(5), target = { x: into.x + into.width / 2, y: into.y + into.height * 0.65 };
+
+  // The ball's arcs: each one a curve bent through a point, at an even pace along it, as a thrown thing goes.
+  const arcs = [[[-60, 120], [40, 120], [140, 500]], [[140, 500], [280, 20], [420, 500]], [[420, 500], [530, 200], [640, 500]], [[640, 500], [830, -80], [1020, 500]], [[1020, 500], [1185, 160], [1350, 500]]];
+  const heights = [380, 240, 150, 290, 170], times = heights.map((h, i) => Math.sqrt(2 * h / 1400) * (i ? 2 : 1));
+  const touch = times[0] + times[1] + times[2];
+  const at = (arc, t) => [0, 1].map(k => (1 - t) * (1 - t) * arc[0][k] + 2 * (1 - t) * t * arc[1][k] + t * t * arc[2][k]);
+  // Where the ball is at a time: on whichever arc that time is in.
+  const place = seconds => { let from = 0;
+    for (let i = 0; i < arcs.length; i++) { if (seconds < from + times[i] || i === arcs.length - 1) return at(arcs[i], Math.min(1, Math.max(0, (seconds - from) / times[i]))); from += times[i]; } };
+  const camera = { on: 0 };
+  const story = gsap.timeline({ repeat: -1, onUpdate: () => { const [x, y] = place(story.time());
+    $("ball").setAttribute("transform", `translate(${x},${y})`); $("lensHole").setAttribute("cx", x); $("lensHole").setAttribute("cy", y); } });
+  story.fromTo("#basketball", { rotation: -520 }, { rotation: 20, duration: touch, ease: "none" }, 0)
+    .to("#basketball", { opacity: 0, duration: 0.06, ease: "none" }, touch)
+    .set(["#afterTouch", "#edge"], { visibility: "visible" }, touch)
+    .to("#spreading", { attr: { r: 900 }, duration: 1, ease: slowOut }, touch)
+    .to("#sun", { attr: { cy: 680 }, duration: 0.9, ease: slowIn }, touch + 1.9);
+  wordNodes.forEach(({ g, after }) => story.to(g, { scale: 1, duration: 0.7, ease: "back.out(2.6)" }, touch + after));
+  story.to("#words", { scale: 0, duration: 0.3, ease: slowIn, svgOrigin: "640 220" }, touch + 2.5);
+  [...$("rings").children].forEach((ring, i) => story.to(ring, { attr: { r: (i + 1) * 130 }, duration: 1.2, ease: slowOut }, touch)
+    .fromTo(ring, { opacity: 0.9 }, { opacity: 0, duration: 1.2, ease: "none" }, touch));
+  letters.forEach((s, i) => story.set(s, { attr: { opacity: 1 } }, touch + 2.8 + 0.9 * (i + 1) / letters.length));
+  story.to("#moon", { attr: { cx: 900, cy: 200 }, duration: 3.8, ease: slowInOut }, touch + 2.8)
+    // The camera: closer, and onto the letter, which comes to the middle.
+    .to(camera, { on: 1, duration: 1.3, ease: slowIn, onUpdate: () => { const zoom = 1 + 39 * camera.on, x = target.x + (640 - target.x) * camera.on, y = target.y + (360 - target.y) * camera.on;
+        $("camera").setAttribute("transform", `translate(${x},${y}) scale(${zoom}) translate(${-target.x},${-target.y})`); } }, touch + 5.6)
+    .to("#outline", { attr: { "stroke-dashoffset": 0 }, duration: 1.8, ease: slowInOut }, touch + 6.8)
+    .to("#filled", { opacity: 1, duration: 0.6, ease: "none" }, touch + 8.3)
+    .to({}, { duration: 0.001 }, 12.499);
+  window.scenePlayer = { seek: seconds => { story.pause(); story.seek(seconds, false); }, play: () => { story.play(); } };
+  document.body.dataset.ready = "yes";
+});
+</script>

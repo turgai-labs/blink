@@ -276,6 +276,32 @@ Blink is declarative: a scene says what is there and how it moves, and nothing e
    take SwiftUI's transitions; time is Fran's continuous time (Elliott and Hudak, 1997), with frames only where
    something is drawn.
 
+## Compared
+
+The same two scenes made with Blink, Lottie, Motion and GSAP, playing in Safari on a Mac with an M4. Memory is the
+page's and the graphics process's together.
+
+| A few chips coming in | Memory | Frames a second |
+|---|---|---|
+| An empty page | 30–31 MB | 60 |
+| Plain CSS | 33 MB | 60 |
+| Blink, as page elements | 33–34 MB | 60 |
+| Motion 15.0 | 36 MB | 60 |
+| Blink, as one SVG drawing | 94–102 MB | 60 |
+| GSAP 3.15 | 94 MB | 57–60 |
+| Lottie 5.13 | 109–110 MB | 60 |
+
+| An earlier bounce, before its water | Memory | Frames a second |
+|---|---|---|
+| Blink, as one SVG drawing | 132 MB | 60 |
+| Blink, as page elements | 132 MB | 60 |
+| Lottie 5.13 | 167–169 MB | 60 |
+| GSAP 3.15 | 172–173 MB | 38–43 |
+| Motion 15.0 | 180–191 MB | 35–40 |
+
+The other three were written by hand to match Blink's, and their glass is a blurred copy of the scene. The pages and
+what measures them are in [`Examples/Compared`](Examples/Compared): `./run.sh` there.
+
 ## Try it
 
 The examples are a package of their own, beside Blink's, as the Composable Architecture keeps its examples:

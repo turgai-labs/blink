@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>The browser alone</title>
+<style>
+  body { margin: 0; background: #000; }
+  /* one unit of the scene, which is 1920 wide, whatever the window is */
+  .scene { position: relative; width: 100vw; aspect-ratio: 16 / 9; overflow: hidden; container-type: inline-size; --u: calc(100cqw / 1920); }
+  .object { position: absolute; left: calc(var(--u) * 840); top: calc(var(--u) * 560); width: calc(var(--u) * 240); aspect-ratio: 1; border-radius: 50%; background: color(display-p3 0.2211 0.387 0.8779); }
+  .row { position: absolute; left: calc(var(--u) * 960); top: calc(var(--u) * 300); translate: -50% -50%; display: flex; gap: calc(var(--u) * 16); }
+  .chip { padding: calc(var(--u) * 14) calc(var(--u) * 30); border-radius: calc(var(--u) * 22); background: color(display-p3 0.0853 0.1432 0.184); color: #fff;
+          font: 600 calc(var(--u) * 40) system-ui, -apple-system, sans-serif; white-space: nowrap; }
+@keyframes fly0{0%,40%{translate:0 0;animation-timing-function:cubic-bezier(0.42,0,0.58,1)}60%,100%{translate:calc(var(--u)*198.38) calc(var(--u)*380.00)}}.chip:nth-child(1){animation:fly0 4s infinite}@keyframes fly1{0%,40%{translate:0 0;animation-timing-function:cubic-bezier(0.42,0,0.58,1)}60%,100%{translate:calc(var(--u)*95.44) calc(var(--u)*380.00)}}.chip:nth-child(2){animation:fly1 4s infinite}@keyframes fly2{0%,40%{translate:0 0;animation-timing-function:cubic-bezier(0.42,0,0.58,1)}60%,100%{translate:calc(var(--u)*-14.88) calc(var(--u)*380.00)}}.chip:nth-child(3){animation:fly2 4s infinite}@keyframes fly3{0%,40%{translate:0 0;animation-timing-function:cubic-bezier(0.42,0,0.58,1)}60%,100%{translate:calc(var(--u)*-163.62) calc(var(--u)*380.00)}}.chip:nth-child(4){animation:fly3 4s infinite}</style>
+<div class="scene"><div class="object"></div><div class="row"><div class="chip">Is</div><div class="chip">it</div><div class="chip">on</div><div class="chip">time?</div></div></div>
+<script>
+  window.scenePlayer = { seek: seconds => document.getAnimations().forEach(a => { a.pause(); a.currentTime = seconds * 1000; }), play: () => document.getAnimations().forEach(a => a.play()) };
+</script>

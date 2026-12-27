@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>GSAP</title>
+<style>
+  body { margin: 0; background: #000; }
+  /* one unit of the scene, which is 1920 wide, whatever the window is */
+  .scene { position: relative; width: 100vw; aspect-ratio: 16 / 9; overflow: hidden; container-type: inline-size; --u: calc(100cqw / 1920); }
+  .object { position: absolute; left: calc(var(--u) * 840); top: calc(var(--u) * 560); width: calc(var(--u) * 240); aspect-ratio: 1; border-radius: 50%; background: color(display-p3 0.2211 0.387 0.8779); }
+  .row { position: absolute; left: calc(var(--u) * 960); top: calc(var(--u) * 300); translate: -50% -50%; display: flex; gap: calc(var(--u) * 16); }
+  .chip { padding: calc(var(--u) * 14) calc(var(--u) * 30); border-radius: calc(var(--u) * 22); background: color(display-p3 0.0853 0.1432 0.184); color: #fff;
+          font: 600 calc(var(--u) * 40) system-ui, -apple-system, sans-serif; white-space: nowrap; }
+</style>
+<div class="scene"><div class="object"></div><div class="row"><div class="chip">Is</div><div class="chip">it</div><div class="chip">on</div><div class="chip">time?</div></div></div>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.1/dist/gsap.min.js"></script>
+<script>
+  // Layout is the browser's: where each chip has to go is read from it.
+  const object = document.querySelector(".object").getBoundingClientRect();
+  const to = chip => { const from = chip.getBoundingClientRect(); return { x: object.left + object.width / 2 - from.left - from.width / 2, y: object.top + object.height / 2 - from.top - from.height / 2 }; };
+  const story = gsap.timeline({ repeat: -1 });
+  for (const chip of document.querySelectorAll(".chip")) story.to(chip, { ...to(chip), duration: 0.8, ease: "sine.inOut" }, 1.6);
+  story.to({}, { duration: 1.6 }, 2.4);
+  window.scenePlayer = { seek: seconds => { story.pause(seconds); }, play: () => { story.play(); } };
+</script>
