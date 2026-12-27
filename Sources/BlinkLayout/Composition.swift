@@ -197,7 +197,7 @@ public struct Composition {
     /// can't ask a text engine draws text's shape from.
     public let outlines: [Measure.Glyph.Shape: Layer.Path]
     /// When each thing can't be seen for what's in front of it: worked out once, from the scene.
-    package let covered: Covered
+    package fileprivate(set) var covered: Covered
 
     /// Lays a scene out, with text as big as a renderer's engine makes it. Text with no font of its own or around it is
     /// in the system's at 17 points, SwiftUI's body size.
@@ -275,6 +275,14 @@ public struct Composition {
     /// The scene at a frame, ready to draw.
     public func picture(at frame: Frame, _ inputs: Inputs = .none) -> Picture {
         picture(at: scene.rate.moment(of: frame), inputs)
+    }
+
+    /// The same scene with everything drawn, whatever it's behind: what a picture that leaves things out is checked
+    /// against, as what's left out mustn't be missed.
+    package var withNothingCovered: Composition {
+        var all = self
+        all.covered = .none
+        return all
     }
 
     /// The scene at any moment, on a frame or between frames, ready to draw.

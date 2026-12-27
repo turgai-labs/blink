@@ -14,22 +14,27 @@ extension Composition {
         fileprivate(set) var layers: [ObjectIdentifier: [ClosedRange<Moment>]] = [:]
         /// The same by what each is.
         package fileprivate(set) var things: [Identity: [ClosedRange<Moment>]] = [:]
+        /// The layers that can't be seen at the scene's last moment, which is in no stretch: a stretch goes up to its
+        /// end and not to it, and what covers up to the scene's end may have gone by then.
+        fileprivate var last: Set<ObjectIdentifier> = []
         fileprivate let end: Moment
 
-        var isEmpty: Bool { layers.isEmpty }
+        var isEmpty: Bool { layers.isEmpty && last.isEmpty }
         /// Nothing behind anything.
         static var none: Self { Covered(end: .start) }
 
-        /// Whether a layer is behind something at a moment: from the start of a stretch up to its end, and at its end
-        /// too when that's the scene's.
+        /// Whether a layer is behind something at a moment: from the start of a stretch up to its end.
         func holds(_ layer: ObjectIdentifier, at moment: Moment) -> Bool {
+            guard moment < end else { return last.contains(layer) }
             guard let stretches = layers[layer] else { return false }
-            return stretches.contains {
-                !(moment < $0.lowerBound) && (moment < $0.upperBound || !($0.upperBound < end))
-            }
+            return stretches.contains { !(moment < $0.lowerBound) && moment < $0.upperBound }
         }
 
         fileprivate mutating func note(_ layer: Layer, _ stretch: ClosedRange<Moment>) {
+            guard stretch.lowerBound < end else {
+                last.insert(layer.key)
+                return
+            }
             var stretches = layers[layer.key] ?? []
             if let last = stretches.last, !(last.upperBound < stretch.lowerBound) {
                 stretches[stretches.count - 1] = last.lowerBound...max(last.upperBound, stretch.upperBound)
@@ -109,6 +114,31 @@ extension Composition {
         guard !filled.isEmpty else { return covered }
         let instant = Duration(attoseconds: 1)
 
+        // The filled things by where they reach, in squares the room is cut into: a thing is asked only of those that
+        // reach into a square it does, and of those whose reach isn't known.
+        let side = max(room.size.width.points, room.size.height.points, 1) / 32
+        func squares(_ reach: Rect) -> (columns: ClosedRange<Int>, rows: ClosedRange<Int>) {
+            func square(_ offset: Double) -> Int { max(0, min(31, Int((offset / side).rounded(.down)))) }
+            let (left, top) = (square(reach.origin.x - room.origin.x), square(reach.origin.y - room.origin.y))
+            let right = square(reach.origin.x + reach.size.width.points - room.origin.x)
+            let bottom = square(reach.origin.y + reach.size.height.points - room.origin.y)
+            return (left...max(left, right), top...max(top, bottom))
+        }
+        var (inSquare, anywhere): ([[Int]], [Int]) = (Array(repeating: [], count: 32 * 32), [])
+        for index in filled {
+            guard let reach = things[index].reach else {
+                anywhere.append(index)
+                continue
+            }
+            let (columns, rows) = squares(reach)
+            for row in rows { for column in columns { inSquare[row * 32 + column].append(index) } }
+        }
+        func near(_ reach: Rect) -> [Int] {
+            let (columns, rows) = squares(reach)
+            var found = Set(anywhere)
+            for row in rows { for column in columns { found.formUnion(inSquare[row * 32 + column]) } }
+            return found.sorted()
+        }
         // What each solid thing covers in each stretch it's been asked of, for all the things behind it.
         struct Stretch: Hashable {
             let front: Int
@@ -118,12 +148,16 @@ extension Composition {
         // From the front: by the time a thing is looked at, it's known when each glass in front of it is covered.
         for thing in things.reversed() {
             // What could cover it: filled, in front of it, in no mask it isn't in too, and reaching where it does.
-            let fronts = filled.filter { front in
+            let fronts = (thing.reach.map(near) ?? filled).filter { front in
                 guard thing.last < front, things[front].masks.allSatisfy(thing.holders.contains) else { return false }
                 guard let one = thing.reach, let other = things[front].reach else { return true }
                 return one.meets(other)
             }
-            guard !fronts.isEmpty else { continue }
+            // What's inside something with a filter on it isn't looked at by itself: the filter's picture is made from
+            // it, and may show where it doesn't. All that has the filter on it is looked at as one thing.
+            guard !fronts.isEmpty, !thing.holders.contains(where: { !things[$0].layer.filters.isEmpty }) else {
+                continue
+            }
             /// The glass between it and something in front of it, and whether one shows in a stretch: it's there, and
             /// not covered itself. Then what's in front of the glass hides nothing behind it.
             func between(_ front: Int) -> ArraySlice<Int> {
@@ -144,14 +178,16 @@ extension Composition {
                     let reach = thing.layer.reach(during: sight.stretch, on: thing.timing)
                 else { return }
                 let corners = Picture.corners(of: reach).map(chain.space.point)
-                let isMoving = thing.layer.reach(during: from...from, on: thing.timing) != reach
+                // Where it is as the stretch begins, when it moves in it: all it reaches is more than that.
+                let first = thing.layer.reach(during: from...from, on: thing.timing)
+                let begins = first == reach ? nil : first.map { Picture.corners(of: $0).map(chain.space.point) }
                 // Those a shorter stretch could say more of: the rest are sure of nothing in any part of this one.
                 var unsure: [Int] = []
                 for front in fronts where !between(front).contains(where: { shows($0, sight) }) {
                     let key = Stretch(front: front, from: from, until: until)
                     let solid = solids[key] ?? sight.solid(of: things[front], among: things)
                     solids[key] = solid
-                    switch sight.cover(solid, over: corners, isMoving: isMoving) {
+                    switch sight.cover(solid, over: corners, beginning: begins) {
                     case .covers:
                         covered.note(thing.layer, from...until)
                         return
@@ -181,6 +217,8 @@ extension Composition {
             for (from, until) in zip(moments, moments.dropFirst()) {
                 look(from: from, until: until, halved: 0, at: fronts)
             }
+            // And the scene's last moment, by itself.
+            look(from: whole.upperBound, until: whole.upperBound, halved: 0, at: fronts)
         }
         return covered
     }
@@ -271,28 +309,42 @@ extension Composition {
             return .slides(steady: steady(path, of: layer, in: chain, on: own), reach: swept, first: first)
         }
 
-        /// What a solid thing in front does to an outline behind it. With whether the thing behind moves in the
-        /// stretch: then a shorter one could say more.
-        func cover(_ solid: Solid, over corners: [Point], isMoving: Bool) -> Cover {
+        /// What a solid thing in front does to an outline behind it. With where the thing behind is as the stretch
+        /// begins, when it moves in it: then a shorter stretch could say more.
+        func cover(_ solid: Solid, over corners: [Point], beginning: [Point]?) -> Cover {
             switch solid {
             case .none: return .cannot
             case .stays(let shape):
                 if isHidden(corners, behind: shape) { return .covers }
-                // It stays: a shorter stretch says more only of a thing behind it that moves, and reaches under it.
-                guard isMoving, let behind = Picture.box(around: corners), let over = Picture.box(around: shape) else {
-                    return .cannot
-                }
-                return behind.meets(over) ? .might : .cannot
+                // It stays: a shorter stretch says more only of a thing behind it that moves, reaches under it, and
+                // is small enough to be all under it at some moment.
+                guard let beginning, let behind = Picture.box(around: corners), let over = Picture.box(around: shape),
+                    behind.meets(over), let small = Picture.box(around: beginning), fits(small, in: over)
+                else { return .cannot }
+                return .might
             case .slides(let steady, let reach, let first):
                 if let steady, isHidden(corners, behind: Picture.corners(of: steady)) { return .covers }
-                // It slides: sure of more in a shorter stretch, when it reaches where the thing is, and as much of
-                // the thing as is in the room fits in it.
-                guard let behind = Picture.box(around: corners), reach.meets(behind), let seen = behind.shared(room),
-                    seen.size.width.points <= first.size.width.points,
-                    seen.size.height.points <= first.size.height.points
+                // It slides: sure of more in a shorter stretch, when it reaches where the thing is and is big enough
+                // to have the thing all under it at some moment.
+                guard let behind = Picture.box(around: corners), reach.meets(behind),
+                    fits(beginning.flatMap(Picture.box(around:)) ?? behind, in: first)
                 else { return .cannot }
                 return .might
             }
+        }
+
+        /// Whether as much of a box as is in the room is small enough to be all behind another, with a point to spare
+        /// at each edge that isn't the room's.
+        private func fits(_ box: Rect, in cover: Rect) -> Bool {
+            guard let seen = box.shared(room) else { return false }
+            let (right, bottom) = (seen.origin.x + seen.size.width.points, seen.origin.y + seen.size.height.points)
+            let across =
+                (seen.origin.x > room.origin.x ? 1.0 : 0) + (right < room.origin.x + room.size.width.points ? 1.0 : 0)
+            let down =
+                (seen.origin.y > room.origin.y ? 1.0 : 0)
+                + (bottom < room.origin.y + room.size.height.points ? 1.0 : 0)
+            return seen.size.width.points + across <= cover.size.width.points
+                && seen.size.height.points + down <= cover.size.height.points
         }
 
         /// The box around a shape at one place.

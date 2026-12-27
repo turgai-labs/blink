@@ -144,10 +144,21 @@
             _ scene: Blink.Scene, at frames: [Frame], to directory: URL,
             inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
         ) async throws -> [URL] {
+            try await stills(
+                of: Composition(scene, measure: .coreText), at: frames, to: directory, inputs: inputs,
+                isolation: isolation)
+        }
+
+        /// The same of a scene that's laid out already.
+        @discardableResult
+        func stills(
+            of composition: Composition, at frames: [Frame], to directory: URL,
+            inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
+        ) async throws -> [URL] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var stage = Stage(
-                try LayerOutput(scene: scene, scale: 1, depth: .sRGB8, device: device, commands: commands))
-            let composition = Composition(scene, measure: .coreText)
+                try LayerOutput(
+                    scene: composition.scene, scale: 1, depth: .sRGB8, device: device, commands: commands))
             let videoFrames = VideoFrames()
             var urls: [URL] = []
             var pictures = composition.pictures()

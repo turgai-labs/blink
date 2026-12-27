@@ -153,6 +153,42 @@ struct LivesTests {
         #expect(composition.picture(at: Self.at(3)).everyItem.count == 1)
     }
 
+    /// A box whose shadow falls beside it, under a panel that covers the box and not the shadow: the box stays, as
+    /// its shadow is made from it.
+    @Test func whatsBehindSomethingStaysWhileWhatsMadeFromItShows() {
+        let composition = Self.composition {
+            Stack(.layered) {
+                Rectangle().size(Self.dot).fill(.white)
+            }
+            .shadow(color: .white, radius: 2, x: 45, y: 0).at(Point(x: 200, y: 100))
+            Rectangle().size(Size(width: 32, height: 32)).fill(.black).at(Point(x: 200, y: 100))
+        }
+        // The shadowed stack, the box in it, and the panel.
+        #expect(composition.picture(at: Self.at(1)).everyItem.count == 3)
+        #expect(composition.covered.things.isEmpty)
+    }
+
+    /// A panel that's over something for all of the scene but its last moment, when its run has ended: what was behind
+    /// it is in the picture of that moment.
+    @Test func whatStopsCoveringAsTheSceneEndsShowsWhatsBehindIt() {
+        let composition = Composition(
+            Scene(size: Size(width: 400, height: 200), length: .seconds(3)) {
+                Rectangle().size(Self.dot).fill(.white).at(Point(x: 100, y: 100))
+                Run(from: .start, end: .after(.seconds(3))) {
+                    Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 0, y: 25))
+                }
+            }, measure: CompositionTests.measure)
+        #expect(composition.picture(at: Self.at(2.9)).everyItem.count == 1)
+        let last = composition.picture(at: Self.at(3)).everyItem
+        #expect(last.count == 1 && last.first?.identity == composition.layers[0].identity)
+        // And one that's still there as the scene ends covers to the end.
+        let stays = Self.composition {
+            Rectangle().size(Self.dot).fill(.white).at(Point(x: 100, y: 100))
+            Rectangle().size(Size(width: 200, height: 150)).fill(.black).at(Point(x: 100, y: 100))
+        }
+        #expect(stays.picture(at: Self.at(7)).everyItem.map(\.identity) == [stays.layers[1].identity])
+    }
+
     /// Working out what's behind what goes by what the scene says happens, not by how long it is: a scene a thousand
     /// times as long, with the same things doing the same, takes about as long.
     @Test func howLongASceneIsDoesntMakeItLongerToWorkOut() {
