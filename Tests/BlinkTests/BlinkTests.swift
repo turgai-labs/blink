@@ -1310,6 +1310,21 @@ struct LineTests {
         #expect(shown?.to == 0.5)
     }
 
+    /// A line that's still to be drawn on isn't there at all, from either end, and is as soon as any of it shows.
+    @Test func aLineTrimmedToNothingIsntThere() {
+        func drawn(from: Double, to: Double) -> Int {
+            lines(
+                Scene(length: .seconds(1)) {
+                    Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0))
+                        .trim(from: .constant(from), to: .constant(to))
+                }
+            ).count
+        }
+        #expect(drawn(from: 0, to: 0) == 0)
+        #expect(drawn(from: 1, to: 1) == 0)
+        #expect(drawn(from: 0, to: 0.1) == 1)
+    }
+
     @Test func anArrowheadSitsAtTheEndOfWhatShows() {
         let scene = Scene(length: .seconds(1)) {
             Line(from: .point(x: 0, y: 0), to: .point(x: 100, y: 0)).arrow(at: .end, size: 10)

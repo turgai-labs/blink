@@ -1382,7 +1382,8 @@ public struct Picture: Hashable, Sendable {
             let edge = line.coat.stroke.map {
                 Stroke(width: value($0.width).scaled(scale), cap: $0.cap, from: drawing.from, to: drawing.to)
             }
-            items.append(path(drawing.path, stroke: edge, coat: 0))
+            // As a shape's edge: while none of it shows it isn't there. An arrowhead longer than what shows still is.
+            if edge?.shows ?? true { items.append(path(drawing.path, stroke: edge, coat: 0)) }
             if let heads = drawing.heads { items.append(path(heads, stroke: nil, coat: 1)) }
         case .shape(let shape):
             let geometry = shape.geometry(at: moment, inputs, in: size)
