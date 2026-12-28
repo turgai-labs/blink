@@ -99,6 +99,21 @@ struct SVGMovingTests {
         #expect(drawings[1].contains("width:20%;height:20%;translate:400% 400%"))
     }
 
+    /// A drawing's style holds no tag: a rule's `<`, as in `syntax:"<number>"`, is written as text. In a page a tag
+    /// there would cut the style short, and Chrome would hold none of the keyframes after it.
+    @Test func aDrawingsStyleHoldsNoTag() {
+        let appears = Track(Opacity(0)).linear(to: .solid, over: .seconds(1))
+        let page = SceneSVG(
+            Self.composition {
+                Rectangle().size(Self.dot).fill(.black).rotation(Self.turn).at(Point(x: 20, y: 50))
+                Rectangle().size(Self.dot).fill(.white).opacity(appears).at(Point(x: 80, y: 50))
+            }, playing: .scrolling(ScrollSection("story"))
+        ).render()
+        let styles = page.matches(of: /<defs><style>(.*?)<\/style>/).map { String($0.output.1) }
+        #expect(styles.contains { $0.contains("@property --blink-shown{syntax:\"&lt;number&gt;\"") })
+        #expect(styles.allSatisfy { !$0.contains("<") })
+    }
+
     /// With nothing to set apart, a page's drawing is a file's.
     @Test func whatHasNothingToSetApartIsOneDrawing() {
         let still = Self.composition { Rectangle().size(Self.dot).fill(.white) }

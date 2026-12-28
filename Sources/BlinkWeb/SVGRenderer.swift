@@ -93,7 +93,10 @@ public enum SVGRenderer {
         /// that's clear is there too, as Chrome works more on a drawing whose only marks move.
         func behind() -> String {
             let rules = faces + (drawing.scrolling?.rules ?? [])
-            let definitions = (rules.isEmpty ? "" : "<style>\(rules.joined())</style>") + pictures.joined()
+            // An SVG's style is text like any other of its text, in a page too: a `<` in a rule, as in a property's
+            // `syntax:"<number>"`, would start a tag there, and Chrome reads a style only up to the first tag in it.
+            let definitions =
+                (rules.isEmpty ? "" : "<style>\(Format.escaped(rules.joined()))</style>") + pictures.joined()
             let background =
                 "<rect width=\"\(width)\" height=\"\(height)\" fill=\"\(Format.color(scene.background))\"/>"
             return (definitions.isEmpty ? "" : "<defs>\(definitions)</defs>")
