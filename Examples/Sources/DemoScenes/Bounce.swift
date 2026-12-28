@@ -50,6 +50,21 @@
                     }
                     // What follows is on the world's time too, from two and a half seconds in.
                     lookInside
+                    // The name stands in the water, behind it: its foot shows through the glass along the swell's top,
+                    // bent as each crest passes, and is under the water below that. It rises and falls a little with
+                    // the waves. It's traced, then blinks on as a light does: twice, and stays.
+                    Text("Blink").font(title).stroke(.white, width: 4)
+                        .trim(to: Track(0).hold(for: .milliseconds(4900)).slowInOut(to: 1, over: .milliseconds(1800)))
+                        .offset(floats)
+                    Text("Blink").font(title)
+                        .opacity(
+                            Track<Opacity>(0).hold(for: .milliseconds(6800)).move(to: 1, over: .zero, .linear)
+                                .hold(for: .milliseconds(60)).move(to: 0, over: .zero, .linear)
+                                .hold(for: .milliseconds(80)).move(to: 1, over: .zero, .linear)
+                                .hold(for: .milliseconds(50)).move(to: 0, over: .zero, .linear)
+                                .hold(for: .milliseconds(60)).move(to: 1, over: .zero, .linear)
+                        )
+                        .offset(floats)
                     // Where the night's nearest hill was is water of clear glass: a long swell, and in front of it
                     // shorter waves that go slower, as short waves do on deep water. Each is one long shape, sliding.
                     // Their crests are sharp and their troughs wide, as water's are; the far hill, the sky and the foot
@@ -66,20 +81,6 @@
                         .opacity(comes).at(slides(chop.body.middle, at: chop.speed))
                     Path(chop.line.outline, in: chop.line.room).stroke(Color(sRGB: 0xcfe3ff), width: 1.5)
                         .size(chop.line.room).opacity(comes).at(slides(chop.line.middle, at: chop.speed))
-                    // The name floats on the nearer waves, up as a crest passes under its middle and down in the trough
-                    // after. It's traced, then blinks on as a light does: twice, and stays.
-                    Text("Blink").font(title).stroke(.white, width: 4)
-                        .trim(to: Track(0).hold(for: .milliseconds(4900)).slowInOut(to: 1, over: .milliseconds(1800)))
-                        .offset(floats)
-                    Text("Blink").font(title)
-                        .opacity(
-                            Track<Opacity>(0).hold(for: .milliseconds(6800)).move(to: 1, over: .zero, .linear)
-                                .hold(for: .milliseconds(60)).move(to: 0, over: .zero, .linear)
-                                .hold(for: .milliseconds(80)).move(to: 1, over: .zero, .linear)
-                                .hold(for: .milliseconds(50)).move(to: 0, over: .zero, .linear)
-                                .hold(for: .milliseconds(60)).move(to: 1, over: .zero, .linear)
-                        )
-                        .offset(floats)
                 }
                 Stack(.layered) {
                     Run(from: touch) { Circle().size(ball).glass(.clear) }
@@ -161,11 +162,11 @@
                     "M" + surface(under: 0, from: over).joined(separator: "L"))
             }
         }
-        /// A long swell behind: a band of glass along its surface, and its body from the band's middle down, so the
-        /// band's only edge to see is the water's surface.
+        /// A long swell behind: a band of glass along its surface, forty points of it to see, and its body from there
+        /// down, over the band's lower edge, so the band's only edge to see is the water's surface.
         private var swell: (top: Part, body: Part, speed: Double) {
             let waves = Waves(apart: 640, high: 64, rest: 500, speed: 185)
-            return (waves.top(deep: 28), waves.body(under: 14), waves.speed)
+            return (waves.top(deep: 54), waves.body(under: 40), waves.speed)
         }
         /// Shorter waves in front: on deep water a wave goes as fast as the root of how far apart its crests are, so
         /// the short ones fall behind.
@@ -179,17 +180,14 @@
                 .linear(to: Point(x: 1280 - speed * 6.5, y: middle), over: .milliseconds(6500))
         }
 
-        /// How the name rides the nearer waves: up six points as each crest passes under the picture's middle, down
-        /// six in each trough, from where the waves are as they come in.
+        /// How the name stands in the swell: lowered so its foot is in the water, up six points as each crest passes
+        /// under the picture's middle and down six in each trough. A crest is there as the waves come in.
         private var floats: Track<Point> {
-            let passes = 400 / chop.speed
-            // A crest is under the middle when the wave has slid so far that a crest's place in it is there.
-            let first = (800 - 640) / chop.speed
-            var track = Track(Point(x: 0, y: 4.6)).hold(for: .milliseconds(4100))
-                .slowInOut(to: Point(x: 0, y: -6), over: .milliseconds(Int64(first * 1000)))
+            let (lowered, passes) = (75.0, 640 / swell.speed)
+            var track = Track(Point(x: 0, y: lowered - 6)).hold(for: .milliseconds(4100))
             for turn in 0..<4 {
                 track = track.slowInOut(
-                    to: Point(x: 0, y: turn % 2 == 0 ? 6 : -6), over: .milliseconds(Int64(passes * 500)))
+                    to: Point(x: 0, y: lowered + (turn % 2 == 0 ? 6 : -6)), over: .milliseconds(Int64(passes * 500)))
             }
             return track
         }
