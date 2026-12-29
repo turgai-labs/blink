@@ -125,6 +125,13 @@ browser keeps a surface as big as a drawing for one that's only empty, and none 
 Safari. Where a page puts a drawing in a box of its own, it's that box the browser keeps a surface for, and only the
 page can hide it, by `composition.shown`.
 
+Which of the two a page should use depends on where the scene is. `SceneSVG` puts a scene in the page as elements of
+the page, each piece that moves one of its own, which a browser can move without drawing it again: right for a scene
+in front. Each piece that's moving is a surface of its own, though, and so is whatever the page draws over it. A
+pattern repeated behind a page is better as `SVGRenderer.drawing(of:playing:)`, one drawing that moves by itself, set
+as the page's CSS background: on [turg.ai](https://turg.ai) that took some 250 MB off what the page held as it's
+scrolled, in Safari's engine and in Chrome, with the pattern moving as before.
+
 A scene that follows the page's scrolling comes in pieces. With `SceneScript.source` in the page once, after its scenes,
 only the pieces that can be seen where it's scrolled to are in the page, and the browser keeps nothing of the others;
 without it the scene looks the same, with all of them there. A video with several files,
