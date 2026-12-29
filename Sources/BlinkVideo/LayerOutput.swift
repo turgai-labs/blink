@@ -367,6 +367,13 @@
                         && was?.placement.rotation == filtered.placement.rotation
                 case .new, .changed: false
                 }
+            // What's kept of a shape it no longer has goes now, whether or not it's drawn this time: off the picture
+            // nothing's made of it, and what the stage says of the next picture is against this one, not against
+            // the one its shape was last made for.
+            if !isSameShape, var own = kept.take() {
+                own.shape = nil
+                kept = consume own
+            }
             // Not showing yet: what it was isn't behind what it becomes.
             (layer.frame, layer.contents) = (.zero, nil)
             defer { settle(layer) }

@@ -240,7 +240,19 @@ struct CanvasOutput: ~Copyable, Output {
     ) throws(JSException) {
         let surface = surface
         let context = surface.context
-        guard let (area, part) = try part(for: filtered) else { return }
+        guard let (area, part) = try part(for: filtered) else {
+            // Off the canvas nothing's made of it: what's kept of a shape it no longer has goes all the same, as what
+            // the stage says of the next picture is against this one.
+            switch difference {
+            case .same: break
+            case .moved(.filtered(let was))
+            where was.placement.scale == filtered.placement.scale
+                && was.placement.rotation == filtered.placement.rotation:
+                break
+            case .new, .changed, .moved: kept = nil
+            }
+            return
+        }
         let held = try layer(for: part)
         // Glass's shape is what it holds as opaque as it is by itself: how faded it's shown is the finished glass's.
         if case .glass = filtered.filter {

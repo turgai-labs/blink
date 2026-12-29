@@ -65,6 +65,27 @@ struct GlassKeptTests {
         }
     }
 
+    /// Glass that changes shape while it's off the picture comes back as what it is: what was kept of its shape before
+    /// it left isn't it any more.
+    @Test(.enabled("needs a GPU") { MTLCreateSystemDefaultDevice() != nil })
+    func glassThatChangesOffThePictureComesBackAsItIs() async throws {
+        let (here, away) = (Point(x: 100, y: 60), Point(x: 400, y: 60))
+        let place = Track(here).hold(for: .milliseconds(100)).linear(to: away, over: .milliseconds(100))
+            .hold(for: .milliseconds(400)).linear(to: here, over: .milliseconds(100))
+        let corners = Track<Distance>(0).hold(for: .milliseconds(300)).linear(to: 35, over: .milliseconds(200))
+        let composition = Self.composition(
+            RoundedRectangle(cornerRadius: corners).size(Size(width: 70, height: 70)).glass(.clear).at(place))
+        let folder = FileManager.default.temporaryDirectory.appending(path: "blink-glass-\(UUID().uuidString)")
+        defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
+        let moments = [0, 250, 400, 550, 800].map { composition.scene.frame(at: .start + .milliseconds($0)) }
+        let after = try await VideoRenderer().stills(of: composition, at: moments, to: folder.appending(path: "after"))
+        let alone = try await VideoRenderer().stills(
+            of: composition, at: [moments[4]], to: folder.appending(path: "alone"))
+        let (one, other) = (try Self.pixels(of: after[4]), try Self.pixels(of: #require(alone.first)))
+        let furthest = zip(one, other).map { abs(Int($0) - Int($1)) }.max() ?? 0
+        #expect(furthest <= 4, "back in the picture it's \(furthest) of 255 off what it is")
+    }
+
     /// Glass that's fading is still glass: at a quarter as opaque it still bends what's behind it, a quarter as much
     /// seen, and isn't gone.
     @Test(.enabled("needs a GPU") { MTLCreateSystemDefaultDevice() != nil })
