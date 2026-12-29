@@ -190,7 +190,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   changed: `.playbackRate` runs it faster or slower, `.currentTime` is a track of which moment of it shows (freezes,
   ramps, running backwards), and `.loop(every:)` starts it again, with everything given before on that time. `Camera` holds what it
   films, as Motion Canvas' camera does: how close it is, and the point it's on, which comes to its middle; both can
-  move, and a camera can sit anywhere, even inside a mask. `Group` groups elements with no layout of its own and gives each of
+  move, and a camera can sit anywhere, even inside a mask. `Camera(zoom:offset:)` is on a point so far from its
+  middle. `Ground(size:)` is a space of a size, with elements placed on it by its points. `Group` groups elements with no layout of its own and gives each of
   them what it's given, as SwiftUI's does. `Run` is a stretch of the scene with its own time, and only that: what it holds is laid
   out as it would be with no run around it, so a point means the same point, in a row its own things take their
   places in the row, and what the run is given goes to each of them. So a group groups, a stack arranges space, and a

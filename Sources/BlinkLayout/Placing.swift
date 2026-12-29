@@ -7,6 +7,9 @@ extension Composition {
         timing: Timing, loudness: Loudness, font: Font, _ measure: Measure, _ tree: inout LayerTree
     ) -> [Layer] {
         nodes.enumerated().map { place, node in
+            // A run is as big as the room, and lines up what it holds as the room does: it's only a time.
+            var node = node
+            if case .run = node.content { node.alignment = alignment }
             let frame = frame(node, offered: room, font: font, measure)
             let slot = Rect(
                 origin: Point(
@@ -194,7 +197,8 @@ extension Composition {
         case .line, .shape, .audio: return []
         // Filling the room it's offered, its elements in the middle.
         case .camera(_, let held): (nodes, room, alignment) = (held, inner, .center)
-        case .group(let held), .part(_, let held), .run(_, let held): (nodes, room, alignment) = (held, size, .center)
+        case .run(_, let held): (nodes, room, alignment) = (held, size, node.alignment ?? .center)
+        case .group(let held), .part(_, let held): (nodes, room, alignment) = (held, size, .center)
         case .frame(_, _, let placed, let held): (nodes, room, alignment) = (held, size, placed)
         case .stack(let direction, let spacing, let held):
             return stack(

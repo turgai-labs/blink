@@ -1,5 +1,7 @@
 /// Anything in a scene, as an element is in a shot: a text, a box, a stack, a run, or a part you make of elements. A part
 /// is a struct whose `body` says what it's made of, as a SwiftUI view's does; its inputs are its stored properties.
+/// A part holds its body, in a space of its own: a place given inside its body is a place in the part, and not in what
+/// holds the part. So a part is placed from outside, `Chip().at(point)`, as it's scaled and faded from there.
 /// Laid out, an element becomes a layer: what renderers read.
 public protocol Element: Movable {
     associatedtype Moved: Element = Elements
@@ -95,6 +97,9 @@ public struct Node: Element {
     public internal(set) var matched: MatchedGeometry?
     /// How what's in it comes and goes, when it's a run that animates it.
     public internal(set) var change: Run.Change?
+    /// How what holds a run lines up what's in it: a run is a time and not a space, so what it holds is placed as it
+    /// would be with no run around it. None for what isn't a run, or is held in the middle.
+    package var alignment: Anchor?
     /// The modifiers given so far, to know when another one has to wrap the node first.
     var given: Set<Modifier> = []
 
@@ -467,6 +472,23 @@ public struct Group: Element {
 
     public var body: Elements { Elements(_nodes) }
     public var _nodes: [Node] { nodes }
+}
+
+/// Ground of a size, with elements placed on it by its points, from its top left: a space of its own, as big as it's
+/// said to be whatever it holds. What isn't placed sits in its middle, and what's bigger than it hangs over its edges
+/// and moves nothing. A frame, holding all it's given as one.
+public struct Ground: Element {
+    let size: Size
+    let nodes: [Node]
+
+    public init(size: Size, @ElementBuilder _ elements: () -> Elements) {
+        (self.size, nodes) = (size, elements().nodes)
+    }
+
+    public var body: Elements { Elements(_nodes) }
+    public var _nodes: [Node] {
+        [Node(.frame(width: size.width, height: size.height, alignment: .center, nodes))]
+    }
 }
 
 /// Elements one after another, side by side, one under another or on top of each other, `spacing` points apart along
