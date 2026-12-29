@@ -252,6 +252,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **One rule for playing.** `Playhead` is where a scene is as it plays: paused at a moment, or playing on from one. It
   has no clock: whoever shows the scene gives it the time and reads the moment, round to the start in a loop or held
   on the last frame once. The page's player and SwiftUI's both play by it.
+- **More pixels than points.** `render(scene, to:, scale: 2)` and `stills(…, scale: 2)` draw a scene with so many
+  pixels to each of its points: a 1080p scene as 4K, every letter and edge drawn at that size.
 - **Types keep it honest.** Moments and lengths are never negative, opacities stay between 0 and 1, distances never go
   below zero, and only a scene makes its frames.
 

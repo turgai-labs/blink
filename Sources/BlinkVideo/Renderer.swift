@@ -29,7 +29,7 @@
         /// - Returns: how many frames were written.
         @discardableResult
         public func render(
-            _ scene: Blink.Scene, to url: URL, format: Format = .hevc, draft: Draft = .full,
+            _ scene: Blink.Scene, to url: URL, format: Format = .hevc, draft: Draft = .full, scale: Scale = .none,
             inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
         ) async throws -> Int {
             let files = FileManager.default
@@ -37,7 +37,8 @@
                 path: ".\(url.deletingPathExtension().lastPathComponent)-\(UUID().uuidString).\(url.pathExtension)")
             let written: Int
             do {
-                written = try await write(scene, to: partial, format: format, draft: draft, inputs: inputs)
+                written = try await write(
+                    scene, to: partial, format: format, draft: draft, scale: scale, inputs: inputs)
             } catch {
                 // What was written of it goes; the file it was to replace was never touched.
                 if files.fileExists(atPath: partial.path(percentEncoded: false)) {
@@ -59,14 +60,15 @@
         /// draft of every nth frame lasts as long as the scene and keeps with its sound, its rate a fraction if it
         /// must be.
         private func write(
-            _ scene: Blink.Scene, to url: URL, format: Format, draft: Draft, inputs: (Frame) -> Inputs,
+            _ scene: Blink.Scene, to url: URL, format: Format, draft: Draft, scale: Scale, inputs: (Frame) -> Inputs,
             isolation: isolated (any Actor)? = #isolation
         ) async throws -> Int {
             let fileType = Encoding.fileType(format.codec)
             let composition = Composition(scene, measure: .coreText)
             var stage = Stage(
                 try LayerOutput(
-                    scene: scene, scale: draft.scale, depth: format.depth, device: device, commands: commands))
+                    scene: scene, scale: draft.scale * Self.pixels(scale), depth: format.depth, device: device,
+                    commands: commands))
             let framesPerSecond = Double(scene.rate.perSecond) / Double(draft.everyNthFrame)
             let (width, height) = withEffect(Showing(), by: &stage) { $0.output { ($0.width, $0.height) } }
             let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
@@ -141,24 +143,28 @@
         /// Writes chosen frames as PNG pictures in Display P3, named by frame: `frame-0120.png`.
         @discardableResult
         public func stills(
-            _ scene: Blink.Scene, at frames: [Frame], to directory: URL,
+            _ scene: Blink.Scene, at frames: [Frame], to directory: URL, scale: Scale = .none,
             inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
         ) async throws -> [URL] {
             try await stills(
-                of: Composition(scene, measure: .coreText), at: frames, to: directory, inputs: inputs,
+                of: Composition(scene, measure: .coreText), at: frames, to: directory, scale: scale, inputs: inputs,
                 isolation: isolation)
         }
+
+        /// How many pixels a point of the scene is drawn as: a scale, and never so small that nothing's drawn.
+        private static func pixels(_ scale: Scale) -> Double { max(0.01, scale.factor) }
 
         /// The same of a scene that's laid out already.
         @discardableResult
         func stills(
-            of composition: Composition, at frames: [Frame], to directory: URL,
+            of composition: Composition, at frames: [Frame], to directory: URL, scale: Scale = .none,
             inputs: (Frame) -> Inputs = { _ in .none }, isolation: isolated (any Actor)? = #isolation
         ) async throws -> [URL] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             var stage = Stage(
                 try LayerOutput(
-                    scene: composition.scene, scale: 1, depth: .sRGB8, device: device, commands: commands))
+                    scene: composition.scene, scale: Self.pixels(scale), depth: .sRGB8, device: device,
+                    commands: commands))
             let videoFrames = VideoFrames()
             var urls: [URL] = []
             var pictures = composition.pictures()

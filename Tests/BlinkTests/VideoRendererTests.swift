@@ -59,6 +59,30 @@
             #expect(middle[0] > 150 && middle[1] < 100 && middle[2] < 100)
         }
 
+        /// A scene of 100 points square, drawn with three pixels to a point, is a picture of 300: sharper, not bigger in
+        /// the scene.
+        @Test func aStillIsDrawnWithSoManyPixelsToAPoint() async throws {
+            let folder = Self.folder
+            defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) } }
+            let scene = Scene(size: Size(width: 100, height: 100), length: .seconds(1), background: .black) {
+                Rectangle().size(Size(width: 50, height: 100)).fill(.white).at(Point(x: 25, y: 50))
+            }
+            let still = try #require(
+                try await VideoRenderer().stills(scene, at: [scene.frame(at: .start)], to: folder, scale: 3).first)
+            let image = try #require(
+                CGImageSourceCreateWithURL(still as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            #expect(image.width == 300 && image.height == 300)
+            var pixels = [UInt8](repeating: 0, count: 8)
+            let context = try #require(
+                CGContext(
+                    data: &pixels, width: 2, height: 1, bitsPerComponent: 8, bytesPerRow: 8,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            // The picture's row in the middle, two pixels either side of where the box ends.
+            context.draw(image, in: CGRect(x: -149, y: -150, width: 300, height: 300))
+            #expect(pixels[0] > 240 && pixels[4] < 15)
+        }
+
         /// A draft of every fourth frame of a scene at 30 frames a second shows each frame at its own time in the
         /// scene, 7.5 frames a second: its last, the scene's 57th frame, at 56/30 of a second.
         @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a GPU"))
