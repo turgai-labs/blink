@@ -611,7 +611,7 @@
             guard before != item else { return layer }
             let last: Picture.Text? = if case .text(let text)? = before { text } else { nil }
             if last?.string != text.string || last?.font != text.font || last?.scale != text.scale {
-                let drawn = Self.glyphs(of: text.string, in: text.font.coreText, scale: text.scale, pixels: scale)
+                let drawn = Self.glyphs(of: text.string, in: text.font, scale: text.scale, pixels: scale)
                 layer.path = drawn.outlines
                 layer.sublayers = drawn.pictures.map { picture in
                     let holder = CALayer()
@@ -655,11 +655,13 @@
         /// spaced as it is unscaled; from the line's top left, its baseline the font's ascent down. Outlines stay sharp
         /// at any size, where a text layer's bitmap can't grow past what Core Animation can make. A glyph in colours of its
         /// own, as an emoji is, has no outline: it's a picture, with so many `pixels` to a point of the scene.
-        private static func glyphs(of string: String, in font: CTFont, scale: Double, pixels: Double) -> (
+        private static func glyphs(of string: String, in font: Blink.Font, scale: Double, pixels: Double) -> (
             outlines: CGPath, pictures: [(image: CGImage, frame: CGRect)]
         ) {
+            let tracking = font.tracking * font.size.points
+            let font = font.coreText
             let line = CTLineCreateWithAttributedString(
-                CFAttributedStringCreate(nil, string as CFString, [kCTFontAttributeName: font] as CFDictionary))
+                CFAttributedStringCreate(nil, string as CFString, Blink.Font.attributes(font, tracking: tracking)))
             let path = CGMutablePath()
             var pictures: [(image: CGImage, frame: CGRect)] = []
             let baseline = CTFontGetAscent(font)

@@ -52,6 +52,32 @@ struct TextShapeTests {
         #expect(drawing.contains(">-&gt;</tspan>"))
     }
     #if canImport(CoreText)
+        /// The room is between the characters, none after the last: three have two gaps, at any size.
+        @Test(arguments: [(Distance(40), -0.05), (80, -0.05), (40, 0.1), (40, 0)])
+        func trackingAddsRoomBetweenCharacters(_ size: Distance, _ tracking: Double) throws {
+            let font = Font.system(size: size)
+            let plain = try #require(Measure.coreText.lines("HHH", font, nil).first)
+            let set = try #require(Measure.coreText.lines("HHH", font.tracking(tracking), nil).first)
+            let room = tracking * size.points
+            #expect(abs(set.size.width.points - plain.size.width.points - 2 * room) < 0.01)
+            #expect(set.size.height == plain.size.height)
+            #expect(set.starts.count == 3)
+            for (place, (one, other)) in zip(set.starts, plain.starts).enumerated() {
+                #expect(abs(one.across - other.across - Double(place) * room) < 0.01)
+            }
+        }
+        @Test func aRecordedMeasureTellsTrackingsApart() {
+            let (record, font) = (Measure.Record(), Font.system(size: 40))
+            let measure = Measure.coreText.recording(into: record)
+            let widths = [0, -0.04].map { measure.lines("Turgai", font.tracking($0), nil)[0].size.width }
+            let again = Measure.replaying(record.answers)
+            #expect(widths[0] > widths[1])
+            #expect([0, -0.04].map { again.lines("Turgai", font.tracking($0), nil)[0].size.width } == widths)
+        }
+        /// Weight and tracking are each kept as the other is given.
+        @Test func aFontKeepsItsTrackingAtAnotherWeight() {
+            #expect(Font.system(size: 20).tracking(0.06).weight(.bold) == .system(size: 20, weight: .bold).tracking(0.06))
+        }
         /// Parted, joined letters and emoji fall apart.
         @Test(arguments: [("AV", [0, 1]), ("a👩‍👩‍👧b", [0, 1, 2]), ("سلام", [0])])
         func coreTextKeepsTogetherWhatItDrawsJoined(_ string: String, _ starts: [Int]) {

@@ -15,13 +15,14 @@
             let faces = Faces()
             return Measure(
                 { string, font, width in
+                    let tracking = font.tracking * font.size.points
                     let font = faces.font(font)
                     let height = Distance(
                         clamping: CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font))
                     // Core Text sets a line's letters its ascent down from its top.
                     let baseline = Distance(clamping: CTFontGetAscent(font))
                     return string.split(separator: "\n", omittingEmptySubsequences: false).flatMap { paragraph in
-                        lines(of: String(paragraph), in: font, width: width, faces: faces).map {
+                        lines(of: String(paragraph), in: font, tracking: tracking, width: width, faces: faces).map {
                             Line(
                                 $0.string, size: Size(width: Distance(clamping: $0.width), height: height),
                                 baseline: baseline, offsets: $0.offsets, glyphs: $0.glyphs, starts: $0.starts)
@@ -67,13 +68,15 @@
         }
 
         /// A paragraph's lines, as Core Text's typesetter breaks them to fit a width; one line when there's none.
-        private static func lines(of paragraph: String, in font: CTFont, width: Distance?, faces: Faces) -> [(
+        private static func lines(
+            of paragraph: String, in font: CTFont, tracking: Double, width: Distance?, faces: Faces
+        ) -> [(
             string: String, width: Double, offsets: [Double], glyphs: [Glyph], starts: [Start]
         )] {
             let units = Array(paragraph.utf16)
             guard !units.isEmpty,
                 let attributed = CFAttributedStringCreate(
-                    nil, paragraph as CFString, [kCTFontAttributeName: font] as CFDictionary)
+                    nil, paragraph as CFString, Font.attributes(font, tracking: tracking))
             else { return [("", 0, [0], [], [Start(character: 0, at: 0)])] }
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
             var lines: [(string: String, width: Double, offsets: [Double], glyphs: [Glyph], starts: [Start])] = []
@@ -85,7 +88,11 @@
                 let line = CTTypesetterCreateLine(typesetter, CFRange(location: start, length: count))
                 var string = String(decoding: units[start..<start + count], as: UTF16.self)
                 while string.last?.isWhitespace == true { string.removeLast() }
-                let width = CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)
+                // The room is between its characters, none after the last: Core Text counts room added there as trailing
+                // white space, but not room taken away.
+                let width =
+                    CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line)
+                    - (string.isEmpty ? 0 : min(0, tracking))
                 // Where Core Text sets each character, by where it starts among the line's UTF-16 units.
                 var offsets = string.indices.map { index in
                     Double(
@@ -172,6 +179,14 @@
     }
 
     extension Font {
+        /// How Core Text sets text in a font with so many points of room added between its characters: as the typeface
+        /// has it when there's none, with its own ligatures and kerning.
+        public static func attributes(_ font: CTFont, tracking: Double) -> CFDictionary {
+            tracking == 0
+                ? [kCTFontAttributeName: font] as CFDictionary
+                : [kCTFontAttributeName: font, kCTTrackingAttributeName: tracking as CFNumber] as CFDictionary
+        }
+
         /// The font as Core Text draws it: what video and SwiftUI draw with, and what measures text.
         public var coreText: CTFont {
             switch face {

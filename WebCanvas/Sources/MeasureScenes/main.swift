@@ -22,7 +22,7 @@ func source(of answers: [Measure.Answer], named name: String, glyphs: Bool = fal
         return """
                     Measure.Answer(
                         string: \(String(reflecting: answer.string)), typeface: \(answer.typeface.map { String(reflecting: $0) } ?? "nil"),
-                        size: Distance(clamping: \(answer.size.points)), weight: Font.Weight(clamping: \(answer.weight.value)),
+                        size: Distance(clamping: \(answer.size.points)), weight: Font.Weight(clamping: \(answer.weight.value)), tracking: \(answer.tracking),
                         width: \(literal(answer.width)),
                         lines: [
             \(lines)

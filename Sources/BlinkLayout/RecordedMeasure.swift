@@ -9,21 +9,23 @@ extension Measure {
         public let typeface: String?
         public let size: Distance
         public let weight: Font.Weight
+        public let tracking: Double
         /// The width the lines had to fit; none when they had all the room.
         public let width: Distance?
         public let lines: [Line]
 
         public init(
-            string: String, typeface: String?, size: Distance, weight: Font.Weight, width: Distance?, lines: [Line]
+            string: String, typeface: String?, size: Distance, weight: Font.Weight, tracking: Double = 0,
+            width: Distance?, lines: [Line]
         ) {
-            (self.string, self.typeface, self.size, self.weight, self.width, self.lines) = (
-                string, typeface, size, weight, width, lines
+            (self.string, self.typeface, self.size, self.weight, self.tracking, self.width, self.lines) = (
+                string, typeface, size, weight, tracking, width, lines
             )
         }
 
         fileprivate func answers(_ string: String, _ font: Font, _ width: Distance?) -> Bool {
             self.string == string && typeface == font.typefaceName && size == font.size && weight == font.weight
-                && self.width == width
+                && tracking == font.tracking && self.width == width
         }
     }
 
@@ -49,7 +51,7 @@ extension Measure {
                     record.add(
                         Answer(
                             string: string, typeface: font.typefaceName, size: font.size, weight: font.weight,
-                            width: width, lines: lines))
+                            tracking: font.tracking, width: width, lines: lines))
                 }
                 for line in lines {
                     for glyph in line.glyphs where record.outlines[glyph.shape] == nil {

@@ -35,9 +35,12 @@ public struct Font: Hashable, Sendable {
     public let face: Face
     public let size: Distance
     public let weight: Weight
+    /// The room added between its characters, or taken from between them, as a fraction of its size: 0 is as the
+    /// typeface has it. Measured in the size, as CSS's `em` is, it holds for the font at any size.
+    public let tracking: Double
 
-    private init(face: Face, size: Distance, weight: Weight) {
-        (self.face, self.size, self.weight) = (face, size, weight)
+    private init(face: Face, size: Distance, weight: Weight, tracking: Double = 0) {
+        (self.face, self.size, self.weight, self.tracking) = (face, size, weight, tracking)
     }
 
     /// The platform's own typeface, as SwiftUI's `Font.system(size:weight:)`.
@@ -49,8 +52,12 @@ public struct Font: Hashable, Sendable {
         Font(face: .typeface(typeface), size: size, weight: .regular)
     }
     /// The same font at another weight, as SwiftUI's `Font.weight(_:)`.
-    public func weight(_ weight: Weight) -> Font { Font(face: face, size: size, weight: weight) }
-
+    public func weight(_ weight: Weight) -> Font { Font(face: face, size: size, weight: weight, tracking: tracking) }
+    /// The same font set tighter, below 0, or looser, above it, by a fraction of its size, as CSS's `letter-spacing` in
+    /// `em`: big letters want less room between them, small capitals more. One that isn't a number adds none.
+    public func tracking(_ tracking: Double) -> Font {
+        Font(face: face, size: size, weight: weight, tracking: tracking.isFinite ? tracking : 0)
+    }
 }
 
 /// A font of our own, under a name we give it, and where its file is: the file's bytes, which every output can draw

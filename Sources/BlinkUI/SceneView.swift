@@ -136,9 +136,13 @@
             // spaced as it is unscaled.
             writing.translateBy(x: text.center.x, y: text.center.y)
             writing.scaleBy(x: text.scale, y: text.scale)
+            // SwiftUI adds the font's tracking after the last character too, which the line's measure hasn't: its middle
+            // is half of that further along.
+            let tracking = text.font.tracking * text.font.size.points
             writing.draw(
-                SwiftUI.Text(text.string).font(SwiftUI.Font(text.font.coreText)).foregroundStyle(swiftUI(text.color)),
-                at: .zero, anchor: .center)
+                SwiftUI.Text(text.string).font(SwiftUI.Font(text.font.coreText)).tracking(tracking)
+                    .foregroundStyle(swiftUI(text.color)),
+                at: CGPoint(x: tracking / 2, y: 0), anchor: .center)
         }
 
         /// A shape that's no rounded rectangle.
