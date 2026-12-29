@@ -42,7 +42,7 @@ public struct Size: Hashable, Sendable {
 }
 
 /// How much a group enlarges what it holds: 1 keeps it, 0 shrinks it to nothing. Never negative.
-public struct Scale: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral {
+public struct Scale: Hashable, ExpressibleByFloatLiteral, ExpressibleByIntegerLiteral, Sendable {
     public let factor: Double
 
     public init(clamping factor: Double) { self.factor = factor.isFinite ? max(0, factor) : 0 }
@@ -173,7 +173,7 @@ public enum ColorSpace {
 }
 
 /// Which point of an element's frame sits at its position: a fraction across and down it, 0...1 each way.
-public struct Anchor: Hashable {
+public struct Anchor: Hashable, Sendable {
     public let x: Double
     public let y: Double
 
@@ -194,7 +194,7 @@ public struct Anchor: Hashable {
 }
 
 /// Room around an element, inside its frame: what its background covers beyond it.
-public struct Insets: Hashable {
+public struct Insets: Hashable, Sendable {
     public let top: Distance
     public let leading: Distance
     public let bottom: Distance
@@ -217,9 +217,9 @@ public struct Insets: Hashable {
 /// point in the scene, or where another element is; layout works each out. `.inLayout` is its place, `.point` a point,
 /// and a sum moves from one to another, or between them: `.between(.inLayout, .place(of: "object")) + .offset(y: -240)`
 /// is halfway from its place to the object's, lifted.
-public struct Placement: Hashable {
+public struct Placement: Hashable, Sendable {
     /// A point layout works out.
-    public enum Reference: Hashable {
+    public enum Reference: Hashable, Sendable {
         /// Its place in layout.
         case slot
         /// Where the element of that name is, or a point of its frame: one of its sides, corners or its middle.
@@ -234,7 +234,7 @@ public struct Placement: Hashable {
     }
 
     /// Points of the scene, summed: how much of them altogether, and the sum of each times how much of it.
-    public struct InScene: Hashable {
+    public struct InScene: Hashable, Sendable {
         public let weight: Double
         public let sum: Point
 
@@ -298,7 +298,7 @@ public struct Placement: Hashable {
 
 /// How big a shape is: a share of the frame it fills, plus a fixed size. A background fills the frame of the element it's
 /// behind; a shape on its own fills the frame its starting size gives it. `.natural` fills it, a size is just that size.
-public struct Extent: Hashable {
+public struct Extent: Hashable, Sendable {
     /// How much of the frame the shape fills, 1 all of it.
     public let share: Double
     public let fixed: Size

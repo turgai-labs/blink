@@ -72,9 +72,9 @@ public struct SceneGroup {
 /// or past an edge: it comes in from its insertion's look and goes out to its removal's. An element in a run comes in
 /// as the run starts and goes out as it's cut, over the run's animation; a scene in a group comes in over the time it
 /// overlaps the scene before, which goes out over the same time, as the transition the scene comes in with says.
-public struct Transition: Hashable {
+public struct Transition: Hashable, Sendable {
     /// How something looks off stage.
-    struct Look: Hashable {
+    struct Look: Hashable, Sendable {
         var opacity: Opacity = .solid
         var scale: Scale = .none
         /// The edge it's past, by its whole width or height; none when it's in its place.
@@ -151,7 +151,7 @@ struct Transitioning {
 }
 
 /// A side of a scene or an element.
-public enum Edge: Hashable {
+public enum Edge: Hashable, Sendable {
     case top, leading, bottom, trailing
 
     /// The way out past it, as a share of a width across and a height down.

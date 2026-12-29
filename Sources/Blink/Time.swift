@@ -100,7 +100,7 @@ extension Duration {
     }
 }
 
-public struct Cue: Hashable, CustomStringConvertible {
+public struct Cue: Hashable, CustomStringConvertible, Sendable {
     public let name: String
     public let moment: Moment
 
@@ -109,6 +109,27 @@ public struct Cue: Hashable, CustomStringConvertible {
     public init(_ name: String, after cue: Cue, by gap: Length) { self.init(name, at: cue.moment + gap) }
 
     public var description: String { "\(name) at \(moment)" }
+}
+
+/// A beat's pace, for a scene cut to music: so many beats a minute, the first at a moment of the scene. It names a
+/// moment by its beat, as a score does by its bar, so what's cued on a beat is still on it when the tempo's another.
+public struct Tempo: Hashable, Sendable {
+    public let beatsPerMinute: Double
+    /// When beat 0 is.
+    public let first: Moment
+
+    /// A tempo, if it has a pace: more than no beats a minute.
+    public init?(beatsPerMinute: Double, first: Moment = .start) {
+        guard beatsPerMinute.isFinite, beatsPerMinute > 0 else { return nil }
+        (self.beatsPerMinute, self.first) = (beatsPerMinute, first)
+    }
+
+    /// How long so many beats last.
+    public func length(beats: Double) -> Length { .seconds((beats.isFinite ? max(0, beats) : 0) * 60 / beatsPerMinute) }
+    /// When a beat is, counted from 0: a fraction is between two.
+    public func moment(ofBeat beat: Double) -> Moment { first + length(beats: beat) }
+    /// A cue on a beat.
+    public func cue(_ name: String, onBeat beat: Double) -> Cue { Cue(name, at: moment(ofBeat: beat)) }
 }
 
 /// How many frames make a second.

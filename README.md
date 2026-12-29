@@ -225,7 +225,8 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   values of values, and a function of time is one too (sampled where Swift can't run).
 - **Tracks and cues.** A track is where a value starts, then moves: `hold`, `linear`, `slowIn`, `slowOut`, `slowInOut`,
   `spring`, any Bézier, bent through a point or smooth through stops. A `Cue` names a moment; moves that start from it
-  move when it moves.
+  move when it moves: `.slowInOut(to: 1, at: drop, over: .seconds(0.4))` holds until the cue and moves from it. A
+  `Tempo` names moments by their beat, `tempo.cue("drop", onBeat: 32)`, for a scene cut to music.
 - **Transitions.** An element in a `Run` comes in as the run starts and goes out once it's cut, as SwiftUI's
   `.transition` says, when the run animates the change: `Run(from: title, until: next) { Text("Hello")
   .transition(.opacity) }.animation(.slowInOut, over: .seconds(0.4))`. `.move(edge:)` moves it by its own size and

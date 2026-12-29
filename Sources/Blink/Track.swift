@@ -122,7 +122,7 @@ extension Extent: Interpolatable {
 }
 
 /// A cubic Bézier from (0, 0) to (1, 1) through two control points, as CSS's `cubic-bezier` and SVG's `keySplines`.
-public struct Bezier: Hashable {
+public struct Bezier: Hashable, Sendable {
     public let x1: Double
     public let y1: Double
     public let x2: Double
@@ -185,7 +185,7 @@ public struct Bezier: Hashable {
 }
 
 /// How much a spring overshoots before it settles: 0 not at all, up to 0.95 a lot.
-public struct Bounce: Hashable, ExpressibleByFloatLiteral {
+public struct Bounce: Hashable, ExpressibleByFloatLiteral, Sendable {
     public let amount: Double
 
     public init(clamping amount: Double) { self.amount = amount.isFinite ? min(0.95, max(0, amount)) : 0 }
@@ -369,6 +369,26 @@ public struct Track<Value: Interpolatable> {
             preconditionFailure("\(cue) comes before this track's moves end, at \(length)")
         }
         return hold(for: gap)
+    }
+    /// A move that starts at a cue, what the track has held until then: a key at a moment, as a film's are set against
+    /// its sound. The cue can't come before the moves so far end.
+    public func move(to value: Value, at cue: Cue, over length: Length, _ curve: Curve) -> Track {
+        hold(until: cue).move(to: value, over: length, curve)
+    }
+    public func linear(to value: Value, at cue: Cue, over length: Length) -> Track {
+        move(to: value, at: cue, over: length, .linear)
+    }
+    public func slowIn(to value: Value, at cue: Cue, over length: Length) -> Track {
+        move(to: value, at: cue, over: length, .slowIn)
+    }
+    public func slowOut(to value: Value, at cue: Cue, over length: Length) -> Track {
+        move(to: value, at: cue, over: length, .slowOut)
+    }
+    public func slowInOut(to value: Value, at cue: Cue, over length: Length) -> Track {
+        move(to: value, at: cue, over: length, .slowInOut)
+    }
+    public func spring(to value: Value, at cue: Cue, over length: Length, bounce: Bounce = 0.3) -> Track {
+        move(to: value, at: cue, over: length, .spring(bounce))
     }
     public func linear(to value: Value, over length: Length) -> Track { move(to: value, over: length, .linear) }
     public func slowIn(to value: Value, over length: Length) -> Track { move(to: value, over: length, .slowIn) }

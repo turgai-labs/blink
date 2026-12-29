@@ -1,6 +1,6 @@
 /// Where ids name one thing, as SwiftUI's `Namespace`: elements given the same id in the same one are matched. Two made
 /// with the same name are the same.
-public struct Namespace: Hashable {
+public struct Namespace: Hashable, Sendable {
     public let name: String
 
     public init(_ name: String) { self.name = name }
@@ -8,7 +8,7 @@ public struct Namespace: Hashable {
 
 /// What's matched between elements: where they are and how big, their frames; their outlines, corners and all; and,
 /// when asked for, their colours.
-public struct MatchedGeometryProperties: OptionSet, Hashable {
+public struct MatchedGeometryProperties: OptionSet, Hashable, Sendable {
     public let rawValue: Int
 
     public init(rawValue: Int) { self.rawValue = rawValue }
@@ -25,9 +25,9 @@ public struct MatchedGeometryProperties: OptionSet, Hashable {
 }
 
 /// An element matched with others: what it's known by, and what it takes of theirs.
-public struct MatchedGeometry: Hashable {
+public struct MatchedGeometry: Hashable, Sendable {
     /// An id in a namespace.
-    public struct Key: Hashable {
+    public struct Key: Hashable, Sendable {
         public let id: String
         public let namespace: Namespace
     }
