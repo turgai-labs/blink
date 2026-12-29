@@ -154,19 +154,20 @@ extension LayerTree {
                 return last.map { start < $0.start } ?? false ? last : (other.identity, start)
             }
             var (insertion, removal): (MatchedMove.Change?, MatchedMove.Change?) = (nil, nil)
-            if let before, let start = Length(run.start.since(shift)) {
+            // A change that takes no time carries nothing: each is in its own frame at once.
+            if let before, change.insertion > .zero, let start = Length(run.start.since(shift)) {
                 insertion = MatchedMove.Change(
                     other: space.frame(of: before.identity, at: run.start),
                     own: space.frame(of: element.identity, at: run.start + change.insertion),
                     start: .start + start, length: change.insertion, curve: change.curve)
             }
-            if let cut = run.cut, let after = others.last(where: { $0.run?.start == cut }),
-                let start = Length(cut.since(shift))
+            if let cut = run.cut, change.removal.length > .zero,
+                let after = others.last(where: { $0.run?.start == cut }), let start = Length(cut.since(shift))
             {
                 removal = MatchedMove.Change(
                     other: space.frame(of: after.identity, at: cut + (after.run?.change?.insertion ?? .zero)),
                     own: space.frame(of: element.identity, at: cut),
-                    start: .start + start, length: change.length, curve: change.curve)
+                    start: .start + start, length: change.removal.length, curve: change.removal.curve)
             }
             guard insertion != nil || removal != nil else { return }
             moves[element.identity] = MatchedMove(

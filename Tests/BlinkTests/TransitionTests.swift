@@ -82,3 +82,76 @@ struct TransitionTests {
         #expect(Self.boxes(scene, at: .seconds(3.1)).map(\.size) == [Size(width: 20, height: 20)])
     }
 }
+
+/// A transition by a set distance, and a run whose elements go out another way than they come in.
+struct TransitionLengthTests {
+    /// `.offset` comes in from so far off its place, whatever its size: `.move` would go by the box's own 20.
+    @Test func anElementComesFromASetDistance() {
+        let scene = TransitionTests.scene(.offset(y: 8))
+        let centers = [1, 1.25, 2, 3.25].map { TransitionTests.boxes(scene, at: .seconds($0)).map(\.center) }
+        #expect(
+            centers == [
+                [Point(x: 100, y: 108)], [Point(x: 100, y: 104)], [Point(x: 100, y: 100)], [Point(x: 100, y: 104)],
+            ])
+    }
+
+    @Test func aSetDistanceAndAnEdgeAreBothGone() {
+        let scene = TransitionTests.scene(.offset(x: 6).combined(with: .move(edge: .bottom)).combined(with: .opacity))
+        let first = TransitionTests.boxes(scene, at: .seconds(1.25))
+        #expect(first.map(\.center) == [Point(x: 103, y: 110)])
+        #expect(first.map(\.opacity) == [0.5])
+    }
+
+    /// In over a quarter of a second, out over a whole one: it's there a second longer than its run.
+    @Test func elementsGoOutAnotherWayThanTheyComeIn() {
+        let scene = Scene(size: Size(width: 400, height: 300), length: .seconds(6)) {
+            Run(from: Cue("in", at: .seconds(1)), until: Cue("out", at: .seconds(3))) {
+                Rectangle().size(Size(width: 40, height: 20)).fill(.white).at(Placement.scene(x: 100, y: 100))
+                    .transition(.opacity)
+            }
+            .animation(insertion: .linear, over: .milliseconds(250), removal: .linear, over: .seconds(1))
+        }
+        let opacities = [1, 1.125, 1.25, 3, 3.5, 3.75, 4].map {
+            TransitionTests.boxes(scene, at: .seconds($0)).map(\.opacity)
+        }
+        #expect(opacities == [[], [0.5], [1], [1], [0.5], [0.25], []])
+    }
+}
+
+/// A run is a time and not a space: what it holds is where it would be with no run around it, however what holds the
+/// run lines things up.
+struct RunPlacesNothingTests {
+    static func center(_ alignment: Anchor, inRuns runs: Int, framed: Bool = false) -> [Point] {
+        let box = Rectangle().size(Size(width: 20, height: 20)).fill(.white)
+        @ElementBuilder func held(_ runs: Int) -> Elements {
+            switch runs {
+            case 0: box
+            case 1: Run(from: Moment.start) { box }
+            default: Run(from: Moment.start) { Run(from: Moment.start) { box } }
+            }
+        }
+        let scene = Scene(size: Size(width: 400, height: 200), length: .seconds(1)) {
+            if framed {
+                held(runs).frame(width: 400, height: 200, alignment: alignment)
+            } else {
+                Stack(.layered(alignment: alignment)) {
+                    Rectangle().size(Size(width: 400, height: 200)).fill(.black)
+                    held(runs)
+                }
+            }
+        }
+        return TransitionTests.boxes(scene, at: .start).filter { $0.size.width.points < 400 }.map(\.center)
+    }
+
+    @Test(arguments: [Anchor.topLeading, .center, .bottomTrailing, .top])
+    func whatARunHoldsIsWhereItWouldBeWithoutIt(_ alignment: Anchor) {
+        let direct = Self.center(alignment, inRuns: 0)
+        #expect(Self.center(alignment, inRuns: 1) == direct)
+        #expect(Self.center(alignment, inRuns: 2) == direct)
+        #expect(direct == [Point(x: 10 + 380 * alignment.x, y: 10 + 180 * alignment.y)])
+    }
+
+    @Test func whatARunHoldsInAFrameIsLinedUpAsTheFrameSays() {
+        #expect(Self.center(.bottomTrailing, inRuns: 1, framed: true) == [Point(x: 390, y: 190)])
+    }
+}

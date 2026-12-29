@@ -188,7 +188,15 @@ struct Pair<A: Interpolatable, B: Interpolatable>: Interpolatable {
     @inlinable static func interpolate(_ from: Pair, _ to: Pair, _ progress: Double) -> Pair {
         Pair(A.interpolate(from.first, to.first, progress), B.interpolate(from.second, to.second, progress))
     }
+    /// As both its parts do.
+    @usableFromInline
+    static func preservesInterpolation(_ from: Pair, _ to: Pair, within reach: ClosedRange<Double>?) -> Bool {
+        A.preservesInterpolation(from.first, to.first, within: reach)
+            && B.preservesInterpolation(from.second, to.second, within: reach)
+    }
 }
+
+extension Pair: Equatable where A: Equatable, B: Equatable {}
 
 extension Animated: ExpressibleByFloatLiteral where Value: ExpressibleByFloatLiteral {
     public init(floatLiteral value: Value.FloatLiteralType) { self = .constant(Value(floatLiteral: value)) }

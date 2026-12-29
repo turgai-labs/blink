@@ -42,7 +42,8 @@ public struct SceneGroup {
         // How far past an edge of the group a scene is: a whole width or height.
         let shifted = course(Point.zero) { look in
             let outward = look.edge?.outward ?? .zero
-            return Point(x: outward.x * size.width.points, y: outward.y * size.height.points)
+            return Point(
+                x: outward.x * size.width.points + look.offset.x, y: outward.y * size.height.points + look.offset.y)
         }
         let group = Node(
             .frame(
@@ -55,7 +56,15 @@ public struct SceneGroup {
             $0.scale = course(Scale.none) { $0.scale }
             $0.opacity = course(Opacity.solid) { $0.opacity }
         }
-        return Node(.run(Run.Window(start: start, end: .after(scene.length)), [group]))
+        // A scene comes and goes as a run's elements do: in over its own transition, and out from when the next starts,
+        // over the next one's. So what's matched in both, by its id, is carried from the one to the other.
+        let coming = scene.transition.map { (curve: $0.curve, length: min($0.length, scene.length)) }
+        let going = removal.map { (curve: $0.curve, length: min($0.length, scene.length)) }
+        let change = Run.Change(
+            curve: coming?.curve ?? .linear, length: coming?.length ?? .zero,
+            removal: going ?? (coming?.curve ?? .linear, coming?.length ?? .zero),
+            cut: going.map { scene.length - $0.length })
+        return Node(.run(Run.Window(start: start, end: .after(scene.length)), [group])).changed { $0.change = change }
     }
 }
 
@@ -70,10 +79,15 @@ public struct Transition: Hashable {
         var scale: Scale = .none
         /// The edge it's past, by its whole width or height; none when it's in its place.
         var edge: Edge? = nil
+        /// How far from its place it is, in points.
+        var offset: Point = .zero
 
-        /// Both at once: opacities and scales multiplied, the other's edge where this has none.
+        /// Both at once: opacities and scales multiplied, the other's edge where this has none, as far from its place
+        /// as both together.
         func combined(with other: Look) -> Look {
-            Look(opacity: opacity * other.opacity, scale: scale * other.scale, edge: edge ?? other.edge)
+            Look(
+                opacity: opacity * other.opacity, scale: scale * other.scale, edge: edge ?? other.edge,
+                offset: Point(x: offset.x + other.offset.x, y: offset.y + other.offset.y))
         }
     }
 
@@ -93,6 +107,11 @@ public struct Transition: Hashable {
     /// Coming in from past an edge, and going out past the opposite one: what comes in pushes what goes out.
     public static func push(from edge: Edge) -> Transition {
         Transition(insertion: Look(edge: edge), removal: Look(edge: edge.opposite))
+    }
+    /// Coming in from so far off its place, and going out to there, as SwiftUI's `offset`: a set distance, where
+    /// `move` goes by its own size.
+    public static func offset(x: Double = 0, y: Double = 0) -> Transition {
+        Transition(Look(offset: Point(x: x.isFinite ? x : 0, y: y.isFinite ? y : 0)))
     }
     /// Growing from a scale, and shrinking to it.
     public static func scale(_ from: Scale = Scale(clamping: 0)) -> Transition { Transition(Look(scale: from)) }

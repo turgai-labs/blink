@@ -225,3 +225,48 @@ struct MatchedGeometryTests {
         }
     }
 }
+
+/// Scenes in a group are runs too: what has the same id in a scene and the next is carried from one to the other, over
+/// the transition the next comes in with.
+struct MatchedAcrossScenesTests {
+    static var hero: Namespace { Namespace("hero") }
+    static func scene(_ size: Size, at point: Point, seconds: Int) -> Scene {
+        Scene(size: Size(width: 800, height: 600), length: .seconds(seconds)) {
+            Rectangle().size(size).fill(.white).at(Placement.scene(x: point.x, y: point.y))
+                .matchedGeometryEffect(id: "card", in: Self.hero)
+        }
+    }
+    /// A small box for two seconds, then a large one that fades in over the first's last second.
+    static func group(_ transition: Transition? = .opacity) -> Scene {
+        SceneGroup(size: Size(width: 800, height: 600)) {
+            Self.scene(Size(width: 40, height: 20), at: Point(x: 100, y: 100), seconds: 2)
+            let next = Self.scene(Size(width: 200, height: 100), at: Point(x: 500, y: 300), seconds: 3)
+            if let transition { next.transition(transition, over: .seconds(1), .linear) } else { next }
+        }
+        .scene
+    }
+    /// The white boxes, and not the scenes' own black grounds.
+    static func cards(_ scene: Scene, at seconds: Double) -> [Picture.Rectangle] {
+        TransitionTests.boxes(scene, at: .seconds(seconds)).filter { $0.size.width.points < 800 }
+    }
+
+    @Test func whatIsMatchedIsCarriedFromASceneToTheNext() {
+        let group = Self.group()
+        #expect(Self.cards(group, at: 0.5).map(\.center) == [Point(x: 100, y: 100)])
+        #expect(Self.cards(group, at: 0.5).map(\.size) == [Size(width: 40, height: 20)])
+        // Halfway through the change, both are halfway between their frames, one fading out as the other fades in.
+        let halfway = Self.cards(group, at: 1.5)
+        #expect(halfway.map(\.center) == [Point(x: 300, y: 200), Point(x: 300, y: 200)])
+        #expect(halfway.map(\.size) == [Size(width: 120, height: 60), Size(width: 120, height: 60)])
+        #expect(halfway.map(\.opacity) == [0.5, 0.5])
+        #expect(Self.cards(group, at: 2).map(\.center) == [Point(x: 500, y: 300)])
+        #expect(Self.cards(group, at: 3).map(\.size) == [Size(width: 200, height: 100)])
+    }
+
+    /// A scene that cuts in takes no time to come: what's matched is in its own frame at once.
+    @Test func aSceneThatCutsInCarriesNothing() {
+        let group = Self.group(nil)
+        #expect(Self.cards(group, at: 1.9).map(\.center) == [Point(x: 100, y: 100)])
+        #expect(Self.cards(group, at: 2).map(\.center) == [Point(x: 500, y: 300)])
+    }
+}

@@ -228,7 +228,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   move when it moves.
 - **Transitions.** An element in a `Run` comes in as the run starts and goes out once it's cut, as SwiftUI's
   `.transition` says, when the run animates the change: `Run(from: title, until: next) { Text("Hello")
-  .transition(.opacity) }.animation(.slowInOut, over: .seconds(0.4))`. `.move(edge:)` moves it by its own size.
+  .transition(.opacity) }.animation(.slowInOut, over: .seconds(0.4))`. `.move(edge:)` moves it by its own size and
+  `.offset(y: 8)` by a set distance; `.animation(insertion:over:removal:over:)` has it go out another way than it
+  comes in.
 - **Shapes that change.** An outline is a value, as a colour is, so it moves as any other: `Morph(from: star, to: .circle,
   progress: track)` is a shape on its way from one to the other, filled or stroked. Rectangles, capsules and circles
   blend into each other in exact numbers; any other two by their points, corners kept.
@@ -238,7 +240,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 - **Matched geometry.** Elements given the same `.matchedGeometryEffect(id:in:)` take each other's frames as one run
   gives way to another: the one coming in starts in the frame of the one before and ends in its own, wherever layout put
   them. A box or any shape fills the frame, its outline becoming the other's: a circle becomes a card. Text, as big as
-  what it says, is scaled to fit it. `properties: [.geometry, .color]` matches colours too.
+  what it says, is scaled to fit it. `properties: [.geometry, .color]` matches colours too. Scenes in a group are
+  runs too: what has the same id in a scene and the next is carried from one to the other over the transition the
+  next comes in with.
 - **Scene groups.** `SceneGroup` plays scenes one after another; a scene comes in with the same transitions,
   `.transition(.push(from: .trailing), over: .milliseconds(600))`, overlapping the scene before, which goes out as the
   transition says.
