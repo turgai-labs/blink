@@ -396,6 +396,11 @@ public struct Text: Shape {
     public private(set) var alignment: HorizontalAlignment = .leading
     /// Room between its lines.
     public private(set) var lineSpacing: Distance = .zero
+    /// The most lines it's set in; any number when it's none.
+    public private(set) var lineLimit: Int?
+    /// How small it may be set to fit the width it's offered and its line limit, as a share of its font's size: 1 is
+    /// never smaller.
+    public private(set) var minimumScaleFactor: Double = 1
     /// How it shows, piece by piece, and how much of it shows; all of it when it isn't revealed.
     public private(set) var reveal: (unit: Unit, fraction: Animated<Double>)?
     /// The path it's set along, and how far along it it starts; none when it's set in lines.
@@ -455,6 +460,21 @@ public struct Text: Shape {
         return text
     }
     public func on(_ path: Path, from start: Track<Double>) -> Text { on(path, from: .track(start)) }
+    /// The most lines it's set in, as SwiftUI's `lineLimit`: one or more, or none for as many as it takes. What
+    /// doesn't fit them isn't set, unless it may be set smaller.
+    public func lineLimit(_ limit: Int?) -> Text {
+        var text = self
+        text.lineLimit = limit.map { max(1, $0) }
+        return text
+    }
+    /// How small it may be set to fit, as SwiftUI's `minimumScaleFactor`: where its lines don't fit the width it's
+    /// offered within its line limit at its font's size, it's set smaller, as little as it takes, and never smaller
+    /// than this share of that size. Its font's size is the one it's meant to have: this only says how far it may give.
+    public func minimumScaleFactor(_ factor: Double) -> Text {
+        var text = self
+        text.minimumScaleFactor = factor.isFinite ? min(1, max(0.01, factor)) : 1
+        return text
+    }
     public func lineSpacing(_ spacing: Distance) -> Text {
         var text = self
         text.lineSpacing = spacing

@@ -174,7 +174,10 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
 | `BlinkUI` | `SceneView`: the scene in SwiftUI, playing or held at a frame | Apple |
 | `BlinkWebCanvas`, a package of its own in `WebCanvas` | Scenes drawn on a page's canvas by Blink itself, as Embedded Swift in WebAssembly, with their video and sound | Browsers |
 
-- **Elements.** `Text` is text, one line or more, in the font around it unless it has its own. `Rectangle`,
+- **Elements.** `Text` is text, one line or more, in the font around it unless it has its own, set tighter or looser
+  with the font's `.tracking(-0.04)`, a fraction of its size as CSS's `em` is. `.lineLimit(1)` says how many lines it may
+  have and `.minimumScaleFactor(0.75)` how small it may be set to fit them in the width it's offered, as SwiftUI's
+  do: its font's size is the one it's meant to have, and it's set smaller only as far as it's let. `Rectangle`,
   `RoundedRectangle`, `Capsule`, `Circle`, `Path` and any you make are shapes: every shape is filled, stroked, sized,
   drawn on, matched and put behind things by the same modifiers, and painted, inside or along its edge, with a colour, a
   `.linearGradient`, an image or a video: `Circle().fill(photo)`. `Text` is one too, its letters the outline:

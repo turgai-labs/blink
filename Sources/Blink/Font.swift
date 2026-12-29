@@ -51,6 +51,12 @@ public struct Font: Hashable, Sendable {
     public static func custom(_ typeface: Typeface, size: Distance) -> Font {
         Font(face: .typeface(typeface), size: size, weight: .regular)
     }
+    /// The same font so many times as big: its weight and the room between its characters with it.
+    public func scaled(by factor: Double) -> Font {
+        Font(
+            face: face, size: Distance(clamping: size.points * (factor.isFinite ? max(0, factor) : 1)), weight: weight,
+            tracking: tracking)
+    }
     /// The same font at another weight, as SwiftUI's `Font.weight(_:)`.
     public func weight(_ weight: Weight) -> Font { Font(face: face, size: size, weight: weight, tracking: tracking) }
     /// The same font set tighter, below 0, or looser, above it, by a fraction of its size, as CSS's `letter-spacing` in

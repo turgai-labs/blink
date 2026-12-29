@@ -394,11 +394,36 @@ extension Composition {
     static func lines(_ text: Text, offered room: Size, font: Font, _ measure: Measure) -> (
         text: Layer.Text, size: Size
     ) {
-        // Along a path, one line, unwrapped: where it breaks, a space.
-        let measured =
-            text.path == nil
-            ? measure.lines(text.string, font, room.width > .zero ? room.width : nil)
-            : measure.lines(String(text.string.map { $0.isNewline ? " " : $0 }), font, nil)
+        let offered = room.width > .zero ? room.width : nil
+        // Whether its lines at a size fit: no more of them than it may have, none wider than what it's offered. One
+        // line is set unbroken, so it's as wide as all it says.
+        func set(_ font: Font) -> (lines: [Measure.Line], fits: Bool) {
+            let lines = measure.lines(text.string, font, text.lineLimit == 1 ? nil : offered)
+            let isShort = text.lineLimit.map { lines.count <= $0 } ?? true
+            let isNarrow = offered.map { width in lines.allSatisfy { $0.size.width.points <= width.points + 0.01 } } ?? true
+            return (lines, isShort && isNarrow)
+        }
+        // The size it's meant to have, or where that doesn't fit and it may give, the biggest that does: found between
+        // the smallest it may be and its own, to a hundredth of its size.
+        var (font, measured) = (font, [Measure.Line]())
+        if text.path != nil {
+            // Along a path, one line, unwrapped: where it breaks, a space.
+            measured = measure.lines(String(text.string.map { $0.isNewline ? " " : $0 }), font, nil)
+        } else {
+            var whole = set(font)
+            if !whole.fits, text.minimumScaleFactor < 1 {
+                var (small, big) = (text.minimumScaleFactor, 1.0)
+                var fitted = (font: font.scaled(by: small), set: set(font.scaled(by: small)))
+                while fitted.set.fits, big - small > 0.01 {
+                    let middle = (small + big) / 2
+                    let tried = set(font.scaled(by: middle))
+                    if tried.fits { (small, fitted) = (middle, (font.scaled(by: middle), tried)) } else { big = middle }
+                }
+                (font, whole) = (fitted.font, fitted.set)
+            }
+            // What's past its last line isn't set.
+            measured = text.lineLimit.map { Array(whole.lines.prefix($0)) } ?? whole.lines
+        }
         let width = measured.map({ $0.size.width.points }).max() ?? 0
         var top = 0.0
         let lines = measured.map { line in
