@@ -532,6 +532,8 @@ extension SVGRenderer {
                 case .glass(let look):
                     // Glass is drawn of its own: what's behind it copied, and filtered through its shape.
                     return glass(look, over: inner, layer: layer, filter: filter.offset, timing: timing)
+                // A group is one picture in SVG already: its opacity is on the group, and fades all of it together.
+                case .whole: return inner
                 }
                 // A Gaussian is as good as nothing three deviations out.
                 let spread = 3 * (radius.values.map(\.points).max() ?? 0) + reach

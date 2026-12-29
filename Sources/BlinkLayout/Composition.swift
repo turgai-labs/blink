@@ -918,11 +918,13 @@ public struct Picture: Hashable, Sendable {
         case shadow(color: Color, radius: Distance, offset: Point)
         /// What's drawn behind the items, seen through glass in their shape.
         case glass(Glass)
+        /// The items' picture as it is: one picture, as opaque as the filtered thing is, all of it together.
+        case whole
 
         /// Whether it's made from what's drawn behind its items, and not only from them.
         public var readsBehind: Bool {
             switch self {
-            case .blur, .shadow: false
+            case .blur, .shadow, .whole: false
             case .glass: true
             }
         }
@@ -1108,6 +1110,7 @@ public struct Picture: Hashable, Sendable {
                             $0.joined($0.grown(by: 3 * radius.points).moved(x: offset.x, y: offset.y))
                         }
                     case .glass(let look): area(of: filtered, look)
+                    case .whole: reach(of: filtered.items)
                     }
                 }
             guard let own else { continue }
@@ -1460,6 +1463,7 @@ public struct Picture: Hashable, Sendable {
                             y: (turn.sine * offset.x + turn.cosine * offset.y) * scale.factor))
                 case .glass(let glass):
                     .glass(Glass(variant: glass.variant, tint: glass.tint.map(value), scale: scale.factor))
+                case .whole: .whole
                 }
             var held: [Item] = []
             // What a filter holds is a list of its own: remembered with the layer, not by itself. And it's the layer by

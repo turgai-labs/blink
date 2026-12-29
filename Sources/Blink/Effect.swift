@@ -23,11 +23,14 @@ public enum Filter {
     case shadow(color: Animated<Color>, radius: Animated<Distance>, offset: Point)
     /// Glass in the shape of the picture: what's drawn behind it, seen through it.
     case glass(Glass)
+    /// Nothing done to its pixels: the picture as it is, and one picture. What's given after it is given to the whole
+    /// of it at once.
+    case whole
 
     /// Whether it's made from what's drawn behind the picture it's on, and not only from that picture.
     public var readsBehind: Bool {
         switch self {
-        case .blur, .shadow: false
+        case .blur, .shadow, .whole: false
         case .glass: true
         }
     }
@@ -50,6 +53,16 @@ public enum EffectBuilder {
     public static func buildEither(first part: [Filter]) -> [Filter] { part }
     public static func buildEither(second part: [Filter]) -> [Filter] { part }
     public static func buildFinalResult(_ filters: [Filter]) -> Effects { Effects(filters) }
+}
+
+/// An element and what it holds as one picture, with nothing done to it: what's given after is given to the whole of
+/// it. Faded, all of it fades together, and nothing of it shows through anything else of it, where things faded each
+/// by itself show what's behind them in the element too. SwiftUI's `compositingGroup`.
+public struct Whole: Effect {
+    public init() {}
+
+    public var body: Effects { Effects(_filters) }
+    public var _filters: [Filter] { [.whole] }
 }
 
 /// Softens a picture, each point spread over those around it: a Gaussian blur whose standard deviation is the radius,
@@ -99,6 +112,9 @@ extension Element {
     }
 
     /// Softens the element, as SwiftUI's `blur(radius:)`.
+    /// The element and what it holds drawn as one picture, so an opacity given after this fades all of it together, as
+    /// SwiftUI's `compositingGroup` does.
+    public func compositingGroup() -> some Element { effect(Whole()) }
     public func blur(radius: Animated<Distance>) -> some Element { effect(Blur(radius: radius)) }
     public func blur(radius: some AnimatedConvertible<Distance>) -> some Element { effect(Blur(radius: radius)) }
 

@@ -308,7 +308,13 @@
                 holder.frame = bounds
                 return (holder, .filtered(holder: holder))
             }.layer
+            // As opaque as it is: what it holds is, each thing by itself, unless it's one picture, which fades together.
+            holder.opacity = 1
             switch filtered.filter {
+            case .whole:
+                holder.filters = nil
+                holder.shadowOpacity = 0
+                (holder.allowsGroupOpacity, holder.opacity) = (true, Float(filtered.opacity.value))
             case .blur(let radius):
                 softens = (true, true)
                 holder.shadowOpacity = 0
@@ -331,7 +337,11 @@
             let (outer, drawn) = (parent, place)
             (parent, place) = (holder, 0)
             defer { (parent, place) = (outer, drawn) }
-            try stage.draw(filtered.items, on: &self)
+            if case .whole = filtered.filter {
+                try stage.draw(filtered.shape, on: &self)
+            } else {
+                try stage.draw(filtered.items, on: &self)
+            }
         }
 
         /// What's drawn behind its items, seen through glass in their shape: all that's been drawn so far, copied in

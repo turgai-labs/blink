@@ -113,6 +113,34 @@
             Issue.record("differs by up to \(difference) of 255: see \(sheet.path(percentEncoded: false))")
         }
 
+        /// Two white boxes, one over half of the other, faded to half on black. Each faded by itself, where both are
+        /// is lighter, as the one behind shows through the one in front. As one picture they fade together, and are one
+        /// grey all over.
+        @Test(.enabled("needs a GPU") { MTLCreateSystemDefaultDevice() != nil }, arguments: Output.allCases)
+        func whatIsOnePictureFadesTogether(_ output: Output) async throws {
+            func scene(isWhole: Bool) -> Blink.Scene {
+                Scene(size: Size(width: 480, height: 270), length: .seconds(1), background: .black) {
+                    let boxes = Ground(size: Size(width: 480, height: 270)) {
+                        Rectangle().size(Size(width: 160, height: 120)).fill(.white).at(Point(x: 200, y: 135))
+                        Rectangle().size(Size(width: 160, height: 120)).fill(.white).at(Point(x: 280, y: 135))
+                    }
+                    if isWhole { boxes.compositingGroup().opacity(0.5) } else { boxes.opacity(0.5) }
+                }
+            }
+            /// How light it is in the first box alone, where both are, and in the second alone.
+            func greys(_ pixels: Pixels) -> [Int] {
+                [150, 240, 330].map { Int(pixels.colours[(135 * Pixels.width + $0) * 4]) }
+            }
+            let together = greys(try await Self.draw(scene(isWhole: true), at: .start, by: output))
+            #expect(abs(together[0] - together[1]) <= Self.tolerance && abs(together[1] - together[2]) <= Self.tolerance)
+            #expect((100...200).contains(together[1]))
+            // A drawing's group is one picture whatever it's given: only the others fade each thing by itself.
+            guard output != .svg else { return }
+            let apart = greys(try await Self.draw(scene(isWhole: false), at: .start, by: output))
+            #expect(apart[1] > apart[0] + 30 && abs(apart[0] - apart[2]) <= Self.tolerance)
+            #expect(abs(apart[0] - together[0]) <= Self.tolerance)
+        }
+
         private static func bytes(of path: String) throws -> [UInt8] {
             [UInt8](try Data(contentsOf: repository.appending(path: path)))
         }

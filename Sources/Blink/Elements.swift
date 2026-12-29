@@ -284,7 +284,10 @@ public struct Node: Element {
     /// The node given a filter, after those it has, on the picture of everything given before it. Only a time of
     /// its own goes further out: a filter given after one wraps the node, so the filter isn't on that time.
     func filtered(_ filter: Filter) -> Node {
-        var node = given.contains(.timing) ? wrapped() : self
+        // One picture is of the node as it was faded, each thing of it by itself, as SwiftUI's is: an opacity given
+        // before stays inside it, and only one given after is the whole's.
+        let isWhole = if case .whole = filter { true } else { false }
+        var node = given.contains(.timing) || (isWhole && given.contains(.opacity)) ? wrapped() : self
         node.filters.append(filter)
         node.given.insert(.filters)
         return node

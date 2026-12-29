@@ -532,6 +532,8 @@ extension Layer {
                 let shadow: (softness: Double, drop: Double) =
                     optics.shadow.darkness > 0 ? (optics.shadow.softness, optics.shadow.drop) : (0, 0)
                 reach = reach.grown(by: 3 * max(shadow.softness, softest) + shadow.drop + 1)
+            // Its picture as it is goes no further than what it holds.
+            case .whole: break
             }
         }
         return reach

@@ -153,7 +153,7 @@ extension Layer {
             case .shadow(let color, let radius, _):
                 add(color)
                 add(radius)
-            case .glass: break
+            case .glass, .whole: break
             }
         }
         switch content {

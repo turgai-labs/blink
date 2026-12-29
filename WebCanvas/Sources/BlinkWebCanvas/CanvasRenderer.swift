@@ -255,10 +255,10 @@ struct CanvasOutput: ~Copyable, Output {
         }
         let held = try layer(for: part)
         // Glass's shape is what it holds as opaque as it is by itself: how faded it's shown is the finished glass's.
-        if case .glass = filtered.filter {
-            try draw(filtered.shape, on: held, at: part, &stage)
-        } else {
-            try draw(filtered.items, on: held, at: part, &stage)
+        // One picture's too: it's the whole that fades.
+        switch filtered.filter {
+        case .glass, .whole: try draw(filtered.shape, on: held, at: part, &stage)
+        case .blur, .shadow: try draw(filtered.items, on: held, at: part, &stage)
         }
         try surface.place()
         try context.setGlobalAlpha(1)
@@ -300,6 +300,10 @@ struct CanvasOutput: ~Copyable, Output {
             } else {
                 try pageConsole.error("Blink: this page has no WebGL 2 to draw glass with")
             }
+        case .whole:
+            try context.setGlobalAlpha(filtered.opacity.value)
+            try draw(part, of: held.canvas, on: context)
+            try context.setGlobalAlpha(1)
         case .blur(let radius) where radius.points < 0.01:
             try draw(part, of: held.canvas, on: context)
         case .blur(let radius) where try hasFilter():
@@ -472,6 +476,7 @@ struct CanvasOutput: ~Copyable, Output {
         case .glass(let look): (area, edge) = (Picture.area(of: filtered, look), 1)
         // With the shadow itself, which Safari draws only within the part.
         case .shadow: area = Picture.reach(of: [.filtered(filtered)])
+        case .whole: area = Picture.reach(of: filtered.items)
         case .blur(let radius):
             area = Picture.reach(of: filtered.items)
             if try !hasFilter() {

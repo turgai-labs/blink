@@ -158,6 +158,7 @@ extension Layer {
             case .shadow(let color, let radius, _): changes(color) || changes(radius)
             // It shows what's behind it, which it doesn't know of.
             case .glass: true
+            case .whole: false
             }
         }
         if changes(size) || filters.contains(where: changes) { return true }

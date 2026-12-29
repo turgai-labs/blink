@@ -204,7 +204,9 @@ Scene ──layout, once──▶ Composition ──at any moment──▶ Pictu
   Text can `.reveal(by:)` its characters, words or lines, as After Effects'
   text animators do.
 - **Blur, shadow and glass.** `.blur(radius:)` softens an element and `.shadow(color:radius:x:y:)` puts a soft copy of
-  its shape behind it, a glow when it isn't moved, both as SwiftUI's. `.glass()` makes an element of glass, what's
+  its shape behind it, a glow when it isn't moved, both as SwiftUI's. `.compositingGroup()` has an element and what
+  it holds drawn as one picture, so an opacity given after it fades all of it together, nothing of it showing
+  through anything else of it. `.glass()` makes an element of glass, what's
   behind seen through its shape, and `.glassEffect(_:in:)` puts a pane of it behind one, `.regular` or `.clear`. Every
   radius can move along a track. Glass can be any shape and any size, longer than the scene too: its shape is its own,
   made once and kept while it only moves or fades, and each frame only what's behind it is read again. Glass that

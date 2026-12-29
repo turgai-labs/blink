@@ -67,6 +67,11 @@
             // drawn into, as on the layer's own it would work on each item alone.
             switch filtered.filter {
             case .glass(let look): return draw(glass: filtered, look, difference, with: &kept, on: &stage)
+            // One picture, as opaque as the whole is: what it holds is drawn as opaque as it is by itself.
+            case .whole:
+                filtering.opacity = filtered.opacity.value
+                filtering.drawLayer { layer in inside(layer) { stage.draw(filtered.shape, on: &$0) } }
+                return
             case .blur(let radius): filtering.addFilter(.blur(radius: radius.points))
             case .shadow(let color, let radius, let offset):
                 filtering.addFilter(
